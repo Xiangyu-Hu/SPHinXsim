@@ -1242,6 +1242,7 @@ class TestShellPreview:
 
             def add_mesh(self, mesh, **kwargs):
                 self.meshes.append(mesh)
+                return SimpleNamespace(SetVisibility=lambda visible: None)
 
         runtime = cli_mod._ShellPreviewRuntime()
         runtime.plotter = FakePlotter()
@@ -1477,6 +1478,9 @@ class TestShellPreview:
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
                 return None
 
+            def install_visibility_controls(self, plotter):
+                return None
+
             def _configure_default_view(self, plotter, ndim):
                 return None
 
@@ -1533,13 +1537,16 @@ class TestShellPreview:
         class FakeVisualizer:
             used_cpp_bounds = False
 
-            def __init__(self, _config, _project_root, *, config_path, off_screen):
+            def __init__(self, _config, _project_root, *, config_path, off_screen, visibility):
                 visualizer_paths.append(config_path)
 
             def _spatial_dim(self):
                 return 2
 
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
+                return None
+
+            def install_visibility_controls(self, plotter):
                 return None
 
             def _configure_default_view(self, plotter, ndim):
@@ -1630,6 +1637,9 @@ class TestShellPreview:
                 return 2
 
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
+                return None
+
+            def install_visibility_controls(self, plotter):
                 return None
 
             def _configure_default_view(self, plotter, ndim):
@@ -1826,6 +1836,7 @@ class TestScreenshot:
         cfg = SimulationConfig(**_minimal_fluid_config())
 
         class WidgetlessPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, mesh, **kwargs):
@@ -1982,6 +1993,7 @@ class TestScreenshot:
         show_calls: list[int] = []
 
         class ShowMockPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, mesh, **kwargs):
@@ -2052,6 +2064,7 @@ class TestScreenshot:
         cfg = SimulationConfig(**_minimal_fluid_config())
 
         class CacheRefreshPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, *args, **kwargs):

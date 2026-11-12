@@ -169,6 +169,12 @@ class Session:
         manifest = json.loads((source / result["manifest"]).read_text())
         scene = work / "native-view"
         scene.mkdir(exist_ok=True)
+        for stale in scene.glob("Shape*.vtp"):
+            stale.unlink()
+        atomic_json(scene / "geometry-surfaces.json", {
+            item["id"]: {key: item[key] for key in ("representation", "empty", "original", "thickness", "message") if key in item}
+            for item in manifest["geometry"]
+        })
         for item in manifest["geometry"]:
             if "indices" in item:
                 vertices = np.fromfile(source / item["positions"]["file"], dtype="<f4").reshape(-1, 3)
@@ -176,22 +182,29 @@ class Session:
                 faces = np.column_stack((np.full(len(triangles), 3), triangles)).ravel()
                 pv.PolyData(vertices, faces).save(scene / ("Shape" + item["id"] + ".vtp"))
         config = SimulationConfig.model_validate_json((work / "effective-config.json").read_text())
-        visualizer = ConfigVisualizer(config, work, config_path=work / "effective-config.json", off_screen=False)
+        visualizer = ConfigVisualizer(config, work, config_path=work / "effective-config.json", off_screen=False,
+                                      visibility=self.runtime._preview_visibility)
         bodies = {name: source / frames[-1]["source"] for name, frames in manifest["bodies"].items() if frames}
         plotter = self.runtime.plotter
         camera = plotter.camera_position
         previous = dict(plotter.renderer.actors)
+        previous_visualizer = self.runtime._preview_visualizer
         plotter.suppress_rendering = True
         try:
             plotter.clear()
             visualizer._populate_plotter(plotter, scene, bodies)
+            self.runtime._preview_visualizer = visualizer
+            visualizer.install_visibility_controls(plotter)
             self.runtime._install_annotation_hover(visualizer)
-            if self.manifest is None:
+            if previous_visualizer is None:
                 visualizer._configure_default_view(plotter, visualizer._spatial_dim())
                 plotter.reset_camera(render=False)
             else:
                 plotter.camera_position = camera
         except Exception:
+            self.runtime._preview_visualizer = previous_visualizer
+            if previous_visualizer is not None:
+                previous_visualizer.install_visibility_controls(plotter)
             plotter.clear()
             for actor in previous.values():
                 plotter.renderer.add_actor(actor, reset_camera=False, render=False)

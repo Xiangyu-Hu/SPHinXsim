@@ -24,7 +24,8 @@ pip install pyvistaqt PySide6
 The compiled C++ extension (`_sphinxsys_core_2d` or `_sphinxsys_core_3d`) is
 required for preview geometry generation. The preview always attempts to build
 VTP meshes first and automatically falls back to cached shape bounds when VTP
-files are not produced.
+files are not produced for a basic shape. Derived shapes never fall back to a
+bounding box: an unavailable surface is reported explicitly.
 
 ## What it shows
 
@@ -44,6 +45,77 @@ Each shape and oriented box is labelled with an annotation that includes:
 - **Body shapes**: material type, density, sound speed, thermal boundary type (when applicable).
 - **Oriented boxes**: BC type (emitter, bi-directional), inflow speed or pressure, and particle-relaxation constraints targeting that oriented box.
 - **Gravity**: shown in the lower-left corner when a gravity vector is defined.
+
+## Composite surfaces and offset references
+
+`complex_shape` exports the final filled region in 2D and the final boundary
+mesh in 3D for ordered union/subtraction of disjoint or strictly contained
+components. Internal union faces are omitted; subtraction cavities have inward
+facing boundary triangles. The 2D path reuses the native polygon operations and
+hole-aware triangulator. The 3D path selects component mesh boundaries without
+volumetric sampling or a mandatory C++ VTK dependency.
+
+Partially intersecting, touching, coincident, open or inconsistently oriented
+3D component surfaces are not supported by this exporter. Relation checks have
+bounded work; unsupported or over-budget surfaces produce a diagnostic rather
+than a misleading mesh. Display failure does not change the solver geometry or
+cancel particle generation. This is not a general CAD validator or repair tool.
+
+`extrude_shape` means a surface offset, not directional CAD extrusion. Its
+preview shows the **original reference surface**, with the resolved offset
+thickness and direction. The original shape name remains stable. Positive
+thickness expands, negative thickness contracts, and `"boundary"` resolves to
+four particle spacings. Finite integer and floating-point thickness values are
+accepted; numeric strings, booleans and arbitrary strings are rejected.
+
+Actual offset geometry still comes from the existing level-set particle
+generation/relaxation algorithm. A composite depending on an offset also displays
+an explicitly labelled construction reference; for example,
+`extrude(STL) - STL` is not presented as a resolved wall mesh. Use particle preview
+to inspect the actual wall. This change does not accelerate level-set generation.
+
+The build writes `geometry-surfaces.json` beside the `Shape<Name>.vtp` files.
+Entries use `representation: "actual"`, `"reference"` or `"unsupported"`, with
+an optional diagnostic `message`, offset `original`/`thickness`, or `empty: true`
+for a resolved empty region. Coordinates and thickness use the existing physical
+length scaling. Copy this metadata together with the VTPs when consuming native
+geometry outside the preview; a VTP filename alone cannot certify a final offset
+surface. `actual` describes the input mesh representation, not a guarantee of
+physical accuracy or an exact analytic curved surface.
+
+Runtime geometry export preserves these optional fields. Reference surfaces are
+excluded from solid-penetration checks and reported as unavailable for that
+check. Legacy output without the metadata remains readable under its previous
+contract; it does not become newly certified by the absence of a reference flag.
+
+### Visibility
+
+The persistent Qt preview has a **Visibility** dock with an individual checkbox
+for each body, auxiliary shape and oriented box. Hiding an item also hides its
+associated in-scene annotations. Construction-only inputs are initially hidden
+when a final body uses them; they remain available in the dock. Plain PyVista
+windows provide per-item checkboxes instead. Screenshot mode does not add these
+interactive controls.
+
+Refreshing the same configuration in the persistent window preserves camera and
+visibility choices by stable shape/region name. New items receive defaults;
+loading another configuration starts fresh choices. Visibility does not edit the
+configuration, regenerate particles or affect computation. In particle mode,
+body checkboxes control their particles without resurrecting hidden geometry.
+Live particle updates preserve those choices as actors are replaced.
+
+### Reproducible hollow-container example
+
+```bash
+sphinxsim preview examples/surface_visualization/hollow-box.json
+sphinxsim preview examples/surface_visualization/hollow-box.json --screenshot hollow-box.png
+```
+
+The example subtracts an explicitly defined inner box from an outer box. Its
+hollow surface is independent of offset references. In the persistent window,
+hide `Liquid` to inspect the cavity and toggle `InspectionRegion` to verify that
+the region and its label disappear together. Use `--with-particles` separately to
+inspect particle distribution; it can take longer than geometry preview.
 
 ## CLI usage
 

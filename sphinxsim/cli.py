@@ -892,6 +892,9 @@ class _ShellPreviewRuntime:
         self.write_config = write_config or _write_validated_config
         self.plotter: Any | None = None
         self.last_signature: str | None = None
+        self._preview_visibility: dict[str, bool] = {}
+        self._preview_path: Path | None = None
+        self._preview_visualizer: Any | None = None
         self._using_background_plotter = False
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
@@ -921,6 +924,7 @@ class _ShellPreviewRuntime:
         self._stop_live_refresh()
         self.discard_pending_simulation()
         self.plotter = None
+        self._preview_visualizer = None
         self._json_editor = None
         self.last_signature = None
         self._using_background_plotter = False
@@ -1051,7 +1055,7 @@ class _ShellPreviewRuntime:
                 continue
             if getattr(mesh, "n_points", None) == 0:
                 continue
-            self.plotter.add_mesh(
+            particle_actor = self.plotter.add_mesh(
                 mesh,
                 name=f"particle-preview-{body_name}",
                 color=self._live_particle_colours.get(body_name),
@@ -1060,6 +1064,10 @@ class _ShellPreviewRuntime:
                 point_size=_PARTICLE_POINT_SIZE,
                 label=_particle_label(body_name),
             )
+            if self._preview_visualizer is not None:
+                self._preview_visualizer.register_particle_actor(body_name, particle_actor)
+            else:
+                particle_actor.SetVisibility(self._preview_visibility.get(f"shape:{body_name}", True))
 
         if self._live_replay_mode and not self._live_playback_queue:
             self._stop_live_refresh()
@@ -1755,7 +1763,11 @@ class _ShellPreviewRuntime:
         def collect_payload() -> dict[str, Any]:
             payload = editor_state["payload"]
             for path, original_value, widget, _ in editor_state["fields"]:
-                if isinstance(original_value, bool):
+                if (len(path) == 4 and path[:2] == ("geometries", "shapes") and path[-1] == "thickness"
+                        and payload["geometries"]["shapes"][path[2]]["type"] == "extrude_shape"):
+                    text = widget.text().strip()
+                    value = "boundary" if text == "boundary" else json.loads(text)
+                elif isinstance(original_value, bool):
                     value = widget.isChecked()
                 else:
                     if isinstance(original_value, str):
@@ -2113,6 +2125,7 @@ class _ShellPreviewRuntime:
                 points,
                 labels,
                 point_size=0,
+                show_points=False,
                 font_size=int(font_size),
                 text_color=text_color,
                 always_visible=True,
@@ -2120,6 +2133,8 @@ class _ShellPreviewRuntime:
         except Exception:
             return actor
 
+        if self._preview_visualizer is not None:
+            self._preview_visualizer.replace_visibility_actor(actor, new_actor, *entry.get("visibility_keys", ()))
         entry["actor"] = new_actor
         return new_actor
 
@@ -2216,6 +2231,9 @@ class _ShellPreviewRuntime:
             best_inside_score = float("inf")
             best_anchor_distance_sq = float(16 * 16)
             for idx, entry in enumerate(spec_entries):
+                actor = entry.get("actor")
+                if actor is not None and hasattr(actor, "GetVisibility") and not actor.GetVisibility():
+                    continue
                 points = entry.get("points") or []
                 if not points:
                     continue
@@ -2328,11 +2346,17 @@ class _ShellPreviewRuntime:
 
         from sphinxsim.visualization.preview import ConfigVisualizer
 
+        same_project = self._preview_path == resolved_config_path
+        camera = self.plotter.camera_position if same_project and self.plotter is not None else None
+        if not same_project:
+            self._preview_visibility = {}
+        self._preview_path = resolved_config_path
         visualizer = ConfigVisualizer(
             config,
             PROJECT_ROOT,
             config_path=resolved_config_path,
             off_screen=False,
+            visibility=self._preview_visibility,
         )
 
         ndim = visualizer._spatial_dim()
@@ -2406,6 +2430,7 @@ class _ShellPreviewRuntime:
             if draw_sidebar is not None:
                 draw_sidebar(self.plotter)
             visualizer._populate_plotter(self.plotter, vtp_dir, latest_particle_vtps)
+            self._preview_visualizer = visualizer
             if with_particles:
                 self._animation_run_completed = False
                 pending_simulation = visualizer.take_particle_simulation()
@@ -2436,7 +2461,11 @@ class _ShellPreviewRuntime:
                     self._animation_run_completed = False
             if configure_layout is not None:
                 configure_layout(self.plotter)
-            visualizer._configure_default_view(self.plotter, ndim)
+            if camera is None:
+                visualizer._configure_default_view(self.plotter, ndim)
+            else:
+                self.plotter.camera_position = camera
+            visualizer.install_visibility_controls(self.plotter)
             self.plotter.add_axes()
             self.plotter.show_grid(font_size=10, color=(0.25, 0.25, 0.25), bold=False)
 

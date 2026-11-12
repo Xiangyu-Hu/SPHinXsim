@@ -73,8 +73,12 @@ def composite_mesh(name, shapes, source, dimension=3):
     from vtkmodules.vtkFiltersCore import vtkCleanPolyData, vtkPolyDataNormals, vtkTriangleFilter
 
     cache = {}
+    metadata_paths = list(source.rglob("geometry-surfaces.json"))
+    representations = json.loads(metadata_paths[0].read_text()) if metadata_paths else {}
 
     def build(key):
+        if representations.get(key, {}).get("representation") in ("reference", "unsupported"):
+            raise ValueError(f"Surface is not an actual composite operand: {key}")
         if key in cache:
             return cache[key]
         paths = list(source.rglob(f"Shape{key}.vtp"))
@@ -156,10 +160,17 @@ class Exporter:
         shapes = {s["name"]:s for s in self.config["geometries"]["shapes"]}
         regions = {r["name"]: r for r in self.config["geometries"].get("oriented_boxes", [])}
         length_scale = next((d["value"] for d in self.config.get("characteristic_dimensions",[]) if d["name"]=="Length"),1)
+        metadata_paths = list(self.source.rglob("geometry-surfaces.json"))
+        representations = json.loads(metadata_paths[0].read_text()) if metadata_paths else {}
         names = [name for name in shapes if name in fluids | continua | solids] + list(regions)
         for name in names:
             paths = list(self.source.rglob(f"Shape{name}.vtp"))
             item = {"id": name, "role": "boundary" if name in regions else "fluid" if name in fluids else "continuum" if name in continua else "solid"}
+            representation = representations.get(name, {})
+            item.update(representation)
+            if representation.get("representation") == "unsupported" or representation.get("empty"):
+                self.geometry.append(item)
+                continue
             if paths:
                 data = read_polydata(paths[0])
                 triangles = vtkTriangleFilter(); triangles.SetInputData(data); triangles.Update()

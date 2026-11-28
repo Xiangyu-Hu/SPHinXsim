@@ -15,6 +15,7 @@ bool addExtraMaterial(EntityManager &config_manager, SPHBody &sph_body,
 {
     return false;
 }
+#ifdef SPHINXSIM_PROJECT
 //=================================================================================================//
 double getProjectPhysicalTime(SPHSimulation &sim)
 {
@@ -77,5 +78,6 @@ std::map<std::string, double> getProjectSimbodyState(
         {"angular_velocity_z", static_cast<double>(state.angular_velocity_[2])},
     };
 }
+#endif
 //=================================================================================================//
 } // namespace SPH

@@ -28,6 +28,7 @@ bool addExtraSolidRelaxation1stHalf(
     EntityManager &config_manager, ParticleDynamicsGroup &solid_relaxation_1st_half,
     MainMethods &main_methods, InnerRelationType &inner_relation);
 
+#ifdef SPHINXSIM_PROJECT
 double getProjectPhysicalTime(SPHSimulation &sim);
 
 void setProjectSimbodyForce(
@@ -39,6 +40,7 @@ void setProjectSimbodyForce(
 std::map<std::string, double> getProjectSimbodyState(
     SPHSimulation &sim,
     const std::string &body_name);
+#endif
 } // namespace SPH
 
 #endif // SPHINXSIM_PROJECT_H

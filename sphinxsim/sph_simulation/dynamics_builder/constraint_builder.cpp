@@ -105,11 +105,6 @@ void ConstraintBuilder::addConstraint(
     }
 
 #ifdef SPHINXSIM_PROJECT
-    if (type == "kinematic_controlled")
-    {
-        addExtraBodyConstraint(sim, main_methods, real_body, config);
-        return;
-    }
     if (addExtraBodyConstraint(sim, main_methods, real_body, config))
     {
         return;

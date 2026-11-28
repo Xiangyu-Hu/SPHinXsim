@@ -9,6 +9,8 @@ from uuid import uuid4
 import numpy as np
 import pytest
 
+pytest.importorskip("gymnasium")
+
 from sphinxsim.agent import (
     AgentCAEAgentService,
     AgentTaskStore,

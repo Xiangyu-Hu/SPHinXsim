@@ -7,6 +7,8 @@ from uuid import uuid4
 
 import pytest
 
+pytest.importorskip("gymnasium")
+
 from sphinxsim.agent import (
     AgentCAE,
     AgentCAEAgentService,
@@ -164,6 +166,7 @@ def test_facade_rl_start_report_and_live_results(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("SPHINXSIM_LLM_PROVIDER", "mock")
+    monkeypatch.delenv("SPHINXSIM_RUN_REAL_RL", raising=False)
     workspace = build_temp_path / f"facade_rl_{uuid4().hex}"
     agent = AgentCAE(PROJECT_ROOT, workspace)
 

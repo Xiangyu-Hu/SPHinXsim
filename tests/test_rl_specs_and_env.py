@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
-import gymnasium as gym
-from gymnasium.utils.env_checker import check_env
 import numpy as np
 from pydantic import ValidationError
 import pytest
+
+gym = pytest.importorskip("gymnasium")
+from gymnasium.utils.env_checker import check_env
 
 from sphinxsim.rl import (
     SPHinXsimGymEnv,
@@ -130,3 +134,29 @@ def test_env_handles_slew_rate_and_non_finite_backend_divergence() -> None:
         assert reward == pytest.approx(-spec.reward.divergence_penalty)
     finally:
         env.close()
+
+
+def test_cli_and_capabilities_work_when_gymnasium_is_absent() -> None:
+    """Guard the wheel-smoke CI job where optional .[rl] (gymnasium) is not installed."""
+    code = (
+        "import json, os, sys; "
+        f"sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
+        "sys.modules['gymnasium'] = None; "
+        "import sphinxsim.agent; "
+        "from sphinxsim.cli import main; "
+        "assert main(['capabilities', '--json']) == 0"
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    constraint_names = {c["name"] for c in payload["data"]["capabilities"]["constraints"]}
+    assert "kinematic_controlled" in constraint_names

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("gymnasium")
+
 from sphinxsim.rl import (
     RLAlgorithmSpec,
     SPHinXsimGymEnv,

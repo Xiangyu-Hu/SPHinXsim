@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"
@@ -17,6 +18,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"

@@ -384,15 +384,15 @@ class CrossEntropyTrainer:
     def load_checkpoint(self, directory: str | Path) -> None:
         src = Path(directory).resolve()
         meta = json.loads((src / "checkpoint_meta.json").read_text(encoding="utf-8"))
-        data = np.load(src / "checkpoint_weights.npz")
-        self.mean = data["mean"].astype(np.float64)
-        self.std = data["std"].astype(np.float64)
+        with np.load(src / "checkpoint_weights.npz") as data:
+            self.mean = data["mean"].astype(np.float64)
+            self.std = data["std"].astype(np.float64)
+            self.elite_archive = [
+                (float(r), t.astype(np.float64))
+                for r, t in zip(data["archive_returns"], data["archive_thetas"])
+            ]
         self.episodes_completed = int(meta["episodes_completed"])
         self.rng.bit_generator.state = meta["rng_state"]
-        self.elite_archive = [
-            (float(r), t.astype(np.float64))
-            for r, t in zip(data["archive_returns"], data["archive_thetas"])
-        ]
         self.policy.set_flat_params(self.mean)
 
     def export_policy(
@@ -645,11 +645,11 @@ class NumPyPPOTrainer:
     def load_checkpoint(self, directory: str | Path) -> None:
         src = Path(directory).resolve()
         meta = json.loads((src / "checkpoint_meta.json").read_text(encoding="utf-8"))
-        data = np.load(src / "checkpoint_weights.npz")
-        self.actor.set_flat_params(data["actor_params"])
-        self.best_actor_params = data["best_actor_params"].astype(np.float64)
-        self.log_std = data["log_std"].astype(np.float64)
-        self.value_weights = data["value_weights"].astype(np.float64)
+        with np.load(src / "checkpoint_weights.npz") as data:
+            self.actor.set_flat_params(data["actor_params"])
+            self.best_actor_params = data["best_actor_params"].astype(np.float64)
+            self.log_std = data["log_std"].astype(np.float64)
+            self.value_weights = data["value_weights"].astype(np.float64)
         self.episodes_completed = int(meta["episodes_completed"])
         self.best_eval_score = float(meta["best_eval_score"])
         self.rng.bit_generator.state = meta["rng_state"]
@@ -832,8 +832,8 @@ def load_exported_policy(directory: str | Path) -> ExportedPolicyRunner:
             tuple(manifest["hidden_sizes"]),
             np.random.default_rng(0),
         )
-        weights = np.load(src / "policy_weights.npz")
-        policy.set_flat_params(weights["flat_params"])
+        with np.load(src / "policy_weights.npz") as weights:
+            policy.set_flat_params(weights["flat_params"])
         return ExportedPolicyRunner(
             manifest,
             lambda obs: np.clip(policy.forward(obs), -1.0, 1.0),

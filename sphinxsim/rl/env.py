@@ -7,8 +7,15 @@ import math
 from pathlib import Path
 from typing import Any
 
-import gymnasium as gym
-from gymnasium import spaces
+try:
+    import gymnasium as gym
+    from gymnasium import spaces
+
+    _GymEnvBase = gym.Env
+except ImportError:  # pragma: no cover - exercised when optional .[rl] extra is absent
+    gym = None  # type: ignore[assignment]
+    spaces = None  # type: ignore[assignment]
+    _GymEnvBase = object  # type: ignore[assignment,misc]
 import numpy as np
 
 from .backends import (
@@ -26,7 +33,7 @@ from .specs import (
 )
 
 
-class SPHinXsimGymEnv(gym.Env[np.ndarray, np.ndarray]):
+class SPHinXsimGymEnv(_GymEnvBase):
     """Gymnasium v1.0+ environment driven by a validated :class:`GymEnvSpec`."""
 
     metadata = {"render_modes": ["rgb_array"], "render_fps": 10}
@@ -40,6 +47,11 @@ class SPHinXsimGymEnv(gym.Env[np.ndarray, np.ndarray]):
         work_root: str | Path | None = None,
         render_mode: str | None = None,
     ) -> None:
+        if gym is None or spaces is None:
+            raise ImportError(
+                "SPHinXsimGymEnv requires 'gymnasium'. Install optional extra with: "
+                "python -m pip install 'sphinxsim[rl]'"
+            )
         super().__init__()
         if render_mode not in (None, "rgb_array"):
             raise ValueError(f"Unsupported render_mode: {render_mode!r}")
@@ -380,7 +392,9 @@ class SPHinXsimGymEnv(gym.Env[np.ndarray, np.ndarray]):
 
 
 def register_gymnasium_envs() -> None:
-    """Idempotently register SPHinXsim environments in the Gymnasium registry."""
+    """Idempotently register SPHinXsim environments when Gymnasium is installed."""
+    if gym is None:
+        return
     from gymnasium.envs.registration import register, registry
 
     if "SPHinXsim/Configured-v0" not in registry:

@@ -9,7 +9,6 @@ import sys
 
 import numpy as np
 
-from .env import SPHinXsimGymEnv
 from .specs import GymEnvSpec, default_sloshing_suppression_env_spec
 from .trainers import load_exported_policy
 
@@ -47,6 +46,7 @@ def configure_rl_parser(subparsers, project_root: Path) -> None:
 def cmd_rl_check_env(args: argparse.Namespace) -> int:
     try:
         from gymnasium.utils.env_checker import check_env
+        from .env import SPHinXsimGymEnv
 
         spec = (
             GymEnvSpec.model_validate_json(Path(args.spec).read_text(encoding="utf-8"))
@@ -90,6 +90,8 @@ def cmd_rl_check_env(args: argparse.Namespace) -> int:
 
 def cmd_rl_rollout(args: argparse.Namespace) -> int:
     try:
+        from .env import SPHinXsimGymEnv
+
         bundle = Path(args.policy_dir).resolve()
         env_spec = GymEnvSpec.model_validate_json(
             (bundle / "env_spec.json").read_text(encoding="utf-8")

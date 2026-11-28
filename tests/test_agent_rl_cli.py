@@ -9,6 +9,10 @@ import subprocess
 import sys
 from uuid import uuid4
 
+import pytest
+
+pytest.importorskip("gymnasium")
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SLOSHING_CONFIG = (
@@ -19,6 +23,10 @@ SLOSHING_CONFIG = (
 def run_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["SPHINXSIM_LLM_PROVIDER"] = "mock"
+    env.pop("SPHINXSIM_RUN_REAL_RL", None)
+    env["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (str(PROJECT_ROOT), env.get("PYTHONPATH", "")))
+    )
     return subprocess.run(
         [sys.executable, "-m", "sphinxsim", *arguments],
         cwd=PROJECT_ROOT,

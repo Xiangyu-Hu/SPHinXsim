@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from sphinxsim.rl.env import SPHinXsimGymEnv
 from sphinxsim.rl.specs import (
     ActuatorKind,
     GymEnvSpec,
@@ -536,6 +535,8 @@ class RLWorkflowDriver(SharedCasePreflightMixin):
         )
         workflow_dir = self.workflow_result_path(state.workflow_id).parent
         env_work_dir = workflow_dir / "env_work"
+
+        from sphinxsim.rl.env import SPHinXsimGymEnv
 
         env = SPHinXsimGymEnv(
             state.definition.env_spec,

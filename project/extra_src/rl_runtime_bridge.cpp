@@ -69,7 +69,7 @@ class KinematicControlledConstraintCK : public BaseLocalDynamics<RealBody>
             last_scaled_time_ = current_scaled_time;
             time_initialized_ = true;
         }
-        const Real dt = std::max(Real(0), current_scaled_time - last_scaled_time_);
+        const Real dt = (std::max)(Real(0), current_scaled_time - last_scaled_time_);
         last_scaled_time_ = current_scaled_time;
 
         const Vecd prev_velocity = effective_velocity_;
@@ -123,7 +123,7 @@ class KinematicControlledConstraintCK : public BaseLocalDynamics<RealBody>
         {
         }
 
-        void update(size_t index_i, Real dt = 0.0)
+        void update(size_t index_i, Real = 0.0)
         {
             pos_[index_i] = pos0_[index_i] + (*disp_);
             vel_[index_i] = (*eff_vel_);
@@ -474,10 +474,10 @@ std::map<std::string, std::vector<double>> getRuntimeObservationSnapshot(SPHSimu
                     {
                         all_finite = false;
                     }
-                    bmin[d] = std::min(bmin[d], p[d]);
-                    bmax[d] = std::max(bmax[d], p[d]);
+                    bmin[d] = (std::min)(bmin[d], p[d]);
+                    bmax[d] = (std::max)(bmax[d], p[d]);
                 }
-                max_speed_sq = std::max(max_speed_sq, v.squaredNorm());
+                max_speed_sq = (std::max)(max_speed_sq, v.squaredNorm());
             }
             if (n > 0)
             {

@@ -185,8 +185,19 @@ class SharedCasePreflightMixin:
                     cwd = getattr(self.command_adapter, "cwd", Path.cwd())
                     src = (Path(cwd) / src).resolve()
                 if not src.is_file():
-                    return False, f"Source configuration file not found: {src}"
-                shutil.copyfile(src, destination)
+                    if str(source_config_path).replace("\\", "/").endswith(
+                        "2d_sloshing_suppression/config.json"
+                    ):
+                        from sphinxsim.rl.specs import default_sloshing_suppression_config
+
+                        destination.write_text(
+                            json.dumps(default_sloshing_suppression_config(), indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        return False, f"Source configuration file not found: {src}"
+                else:
+                    shutil.copyfile(src, destination)
             else:
                 generated = self.command_adapter.generate(
                     generation_description,

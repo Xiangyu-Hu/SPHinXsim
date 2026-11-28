@@ -42,8 +42,8 @@ PYBIND11_MODULE(MODULE_NAME, m)
              "Build geometries from JSON configuration file")
         .def("getShapeBounds", &SPHSimulation::getShapeBounds,
              "Return dict of shape_name -> (lower_bound, upper_bound) after buildGeometries()")
-        .def("generateParticles", &SPHSimulation::generateParticles,
-             "Generate particles for all bodies from configuration")
+        .def("generateParticles", &SPHSimulation::generateParticles, py::arg("skip_relaxation") = false,
+             "Generate particles for all bodies from configuration (optionally reusing existing reload files)")
         .def("buildSimulation", &SPHSimulation::buildSimulation,
              "Build simulation (relations, dynamics, etc.) from JSON configuration")
         .def("initializeSimulation", &SPHSimulation::initializeSimulation,
@@ -51,9 +51,24 @@ PYBIND11_MODULE(MODULE_NAME, m)
         .def("run", &SPHSimulation::run, py::call_guard<py::gil_scoped_release>(),
              "Run simulation until solver_parameters.end_time (requires initializeSimulation first)")
         .def("stepTo", &SPHSimulation::stepTo, py::arg("target_time"),
+             py::call_guard<py::gil_scoped_release>(),
              "Advance simulation to target physical time")
         .def("stepBy", &SPHSimulation::stepBy, py::arg("interval"),
-             "Advance simulation by interval in physical time");
+             py::call_guard<py::gil_scoped_release>(),
+             "Advance simulation by interval in physical time")
+        .def("getPhysicalTime", &SPHSimulation::getPhysicalTime,
+             "Return current simulation physical time in physical units")
+#ifdef SPHINXSIM_PROJECT
+        .def("stepByPhysical", &SPHSimulation::stepByPhysical, py::arg("physical_interval"),
+             py::call_guard<py::gil_scoped_release>(),
+             "Advance simulation by interval in unscaled physical seconds")
+        .def("setControlAction", &SPHSimulation::setControlAction,
+             py::arg("body_name"), py::arg("values"), py::arg("mode") = "velocity",
+             "Set online RL control action (velocity or simbody_force) on a controlled body")
+        .def("getObservationSnapshot", &SPHSimulation::getObservationSnapshot,
+             "Return in-memory observation snapshot dictionary for RL environments")
+#endif
+        ;
 
     // Bind geometry builder utilities
     py::class_<GeometryBuilder>(m, "GeometryBuilder")

@@ -118,6 +118,24 @@ class AgentChatSession:
 
     def report(self) -> str:
         report = self.agent.report(self._require_id())
+        if getattr(report, "workflow_kind", "calibration") == "rl":
+            lines = [
+                f"🏁 Agent RL report: {report.workflow_id}",
+                f"📌 Status: {report.status.value}",
+                f"🔁 Chunks: {len(getattr(report, 'rl_iterations', []))}",
+            ]
+            if getattr(report, "baseline_return", None) is not None:
+                lines.append(f"📉 Baseline return: {report.baseline_return:.6g}")
+            if getattr(report, "best_eval_return", None) is not None:
+                lines.append(f"⭐ Best eval return: {report.best_eval_return:.6g}")
+            if getattr(report, "best_policy_dir", None):
+                lines.append(f"📦 Best policy: {report.best_policy_dir}")
+            lines.append(
+                "Report JSON: "
+                f"{self.agent.runtime.workspace / 'reports' / (report.workflow_id + '.json')}"
+            )
+            return "\n".join(lines)
+
         result = report.best_result
         lines = [
             f"🏁 Agent report: {report.workflow_id}",
@@ -231,6 +249,57 @@ class AgentChatSession:
 
     @staticmethod
     def _format_status(status, *, include_plan: bool, action: str | None = None) -> str:
+        if getattr(status, "workflow_kind", "calibration") == "rl" and getattr(status, "rl_summary", None) is not None:
+            rl = status.rl_summary
+            lines = [
+                "## 🤖 AgentCAE RL Workflow",
+                "",
+                f"- 🆔 **Workflow:** `{status.workflow_id}`",
+                f"- 📌 **Status:** `{status.status.value}`",
+                f"- 🧭 **Phase:** `{status.phase}`",
+                f"- 🔁 **Episodes:** {getattr(status, 'episodes_completed', 0) or 0}/{rl.total_episodes}",
+                f"- 🧠 **Algorithm:** `{rl.algorithm}` (`{rl.env_id}`)",
+            ]
+            if include_plan:
+                lines.extend([
+                    "",
+                    "## 📋 Agent Plan:",
+                    "",
+                    "| Item | Plan |",
+                    "|---|---|",
+                    f"| 🧪 Case | `{rl.case_name}` |",
+                    f"| 🎮 Actuators | `{', '.join(rl.actuator_names)}` |",
+                    f"| 🧠 Trainer | `{rl.algorithm}` ({rl.total_episodes} episodes, chunk={rl.episodes_per_chunk}) |",
+                    "",
+                    f"> 📝 {rl.generation_description}",
+                    "",
+                    "### ⏸️ Approval required",
+                    "Type `agent approve` to execute this Plan or `agent cancel` to reject it.",
+                ])
+            if action == "approve":
+                lines.insert(
+                    1,
+                    "✅ **Plan approved — execution is in progress.**"
+                    if status.status.value == "running"
+                    else "🏁 **Plan approved — this execution cycle has completed.**",
+                )
+            elif action == "cancel":
+                lines.insert(
+                    1,
+                    "🛑 **Cancellation requested; stopping the solver.**"
+                    if status.phase == "cancelling"
+                    else "🛑 **The Agent workflow was cancelled.**",
+                )
+            if getattr(status, "best_eval_return", None) is not None:
+                lines.extend([
+                    "",
+                    "### ⭐ Current best policy",
+                    f"- 📈 **Best eval return:** {status.best_eval_return:.6g}",
+                ])
+            if status.error_message:
+                lines.append(f"\n⚠️ **Message:** {status.error_message}")
+            return "\n".join(lines)
+
         lines = [
             "## 🤖 AgentCAE Workflow",
             "",

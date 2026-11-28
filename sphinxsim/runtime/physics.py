@@ -97,6 +97,12 @@ def reject_inactive_fields(payload):
     for index, constraint in enumerate(payload.get("body_constraints", [])):
         if constraint.get("type") == "fixed":
             admit(constraint, {"body_name", "type", "region"}, f"body_constraints[{index}]")
+        elif constraint.get("type") == "kinematic_controlled":
+            admit(
+                constraint,
+                {"body_name", "type", "velocity", "lower_offset_bound", "upper_offset_bound"},
+                f"body_constraints[{index}]",
+            )
 
 
 @lru_cache(maxsize=1)

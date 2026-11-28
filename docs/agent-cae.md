@@ -303,9 +303,17 @@ Remove-Item Env:SPHINXSIM_RUN_WORKBENCH_DESKTOP
 
 ## Current scope
 
-The lifecycle and safety architecture is reusable, but the shipped optimization
-workflow is deliberately narrow: one friction-angle parameter and one runout
-objective. New simulation families require registered deterministic parameter
-tools and metric extractors before an LLM may select them. This preserves a clear
-rule: the model chooses among declared capabilities; Python and C++ own validation,
+AgentCAE ships a pluggable multi-workflow orchestration spine (`WorkflowRegistry`,
+`WorkflowDriver`, and `DurableWorkflowGraph`) supporting two validated workflow
+families out of the box:
+
+- **`calibration`** (documented on this page): bounded scalar parameter search
+  such as friction-angle calibration to a `runout_extension` target.
+- **`rl`** (see [Gymnasium RL workflows](agent-rl.md)): closed-loop Gymnasium
+  reinforcement-learning policy training, chunked checkpointing, evaluation VTP
+  rollouts, and portable policy bundle promotion.
+
+New simulation and optimization families register deterministic parameter/actuator
+tools, observation/metric extractors, and `WorkflowDriver` implementations before
+an LLM may select them. This preserves a clear rule: the model chooses among declared capabilities; Python and C++ own validation,
 execution, numerical extraction, persistence, and safety limits.

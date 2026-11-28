@@ -106,6 +106,7 @@ class FluidBoundaryConditionType(str, Enum):
 class BodyConstraintType(str, Enum):
     FIXED = "fixed"
     SIMBODY = "simbody"
+    KINEMATIC_CONTROLLED = "kinematic_controlled"
 
 
 class CharacteristicDimensionConfig(BaseModel):
@@ -1063,10 +1064,28 @@ class BodyConstraintConfig(BaseModel):
     mobilized_body: Optional[str] = None
     velocity: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
     angular_velocity: Optional[float] = None
+    lower_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
+    upper_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
 
     @model_validator(mode="after")
     def _validate_constraint_type(self) -> "BodyConstraintConfig":
         if self.type == BodyConstraintType.FIXED:
+            return self
+        if self.type == BodyConstraintType.KINEMATIC_CONTROLLED:
+            if (self.lower_offset_bound is None) != (self.upper_offset_bound is None):
+                raise ValueError(
+                    "kinematic_controlled constraint requires both lower_offset_bound and upper_offset_bound when bounded"
+                )
+            if self.lower_offset_bound is not None and self.upper_offset_bound is not None:
+                if len(self.lower_offset_bound) != len(self.upper_offset_bound):
+                    raise ValueError(
+                        "kinematic_controlled offset bounds dimensionality must match"
+                    )
+                for lo, hi in zip(self.lower_offset_bound, self.upper_offset_bound):
+                    if hi < lo:
+                        raise ValueError(
+                            "kinematic_controlled upper_offset_bound must be >= lower_offset_bound"
+                        )
             return self
         if self.mobilized_body is None or self.angular_velocity is None:
             raise ValueError("simbody constraint requires mobilized_body and angular_velocity")
@@ -1144,8 +1163,13 @@ class SimulationConfig(BaseModel):
                 dims.add(len(position))
 
         for constraint in self.body_constraints:
-            if constraint.velocity is not None:
-                dims.add(len(constraint.velocity))
+            for vec in (
+                constraint.velocity,
+                constraint.lower_offset_bound,
+                constraint.upper_offset_bound,
+            ):
+                if vec is not None:
+                    dims.add(len(vec))
 
         for solid_body in self.solid_bodies:
             if solid_body.material.active_strain is not None:
@@ -1369,11 +1393,20 @@ class SimulationConfig(BaseModel):
 
         # Body-constraint references
         real_body_names = {body.name for body in self.continuum_bodies} | {body.name for body in self.solid_bodies}
+        solid_body_by_name = {body.name: body for body in self.solid_bodies}
         for constraint in self.body_constraints:
             if constraint.body_name not in real_body_names:
                 raise ValueError("body_constraints body_name must reference an existing continuum/solid body")
             if constraint.region is not None and constraint.region not in oriented_box_names:
                 raise ValueError("body_constraints region must reference an existing oriented box name")
+            if (
+                constraint.type == BodyConstraintType.KINEMATIC_CONTROLLED
+                and constraint.body_name in solid_body_by_name
+                and not solid_body_by_name[constraint.body_name].is_moving
+            ):
+                raise ValueError(
+                    f"kinematic_controlled solid body '{constraint.body_name}' requires is_moving=true"
+                )
 
         # Initial-condition references
         initial_condition_body_names = fluid_names | real_body_names

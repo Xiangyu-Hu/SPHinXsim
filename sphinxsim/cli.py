@@ -2253,6 +2253,9 @@ def _build_parser() -> argparse.ArgumentParser:
     from sphinxsim.agent_cli import configure_agent_parser
     configure_agent_parser(subparsers, PROJECT_ROOT)
 
+    from sphinxsim.rl.cli import configure_rl_parser
+    configure_rl_parser(subparsers, PROJECT_ROOT)
+
     from sphinxsim.commands import register
     register(subparsers)
     return parser
@@ -2285,7 +2288,7 @@ def _parse_shell_ai_cli_style(text: str) -> list[str] | None:
     valid_commands = {
         "load", "templates", "init", "restore", "undo", "generate", "validate", "update", "run",
         "preview", "results", "capabilities", "compile", "geometry", "project",
-        "job", "agent", "ask", "initialize-simulation", "continue-to-run",
+        "job", "agent", "rl", "ask", "initialize-simulation", "continue-to-run",
         "replay", "explore", "shell",
     }
     if command not in valid_commands:

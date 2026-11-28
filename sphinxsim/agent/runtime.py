@@ -1,14 +1,14 @@
-"""Persisted runtime settings and factories for the AgentCAE CLI."""
+"""Persisted runtime settings and factories for generalized AgentCAE workflows."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
 import os
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .mcp_execution import MCPExecutionClient
 from sphinxsim.llm import (
     LLMProviderName,
     get_llm,
@@ -17,12 +17,16 @@ from sphinxsim.llm import (
 )
 from sphinxsim.llm.structured_provider import create_structured_backend
 
-from .capabilities import build_capability_registry
-from .calibration_workflow import MockColumnCollapseCalibrationPlanner
 from .analysis_plan import AnalysisPlan
-from .preview_review import MockPreviewReviewer, ProviderPreviewReviewer
+from .calibration_workflow import (
+    CalibrationWorkflowDefinition,
+    MockColumnCollapseCalibrationPlanner,
+)
+from .capabilities import build_capability_registry
 from .knowledge import build_default_knowledge_base
+from .mcp_execution import MCPExecutionClient
 from .planner_context import PlannerContextBuilder
+from .preview_review import MockPreviewReviewer, ProviderPreviewReviewer
 from .replanning import (
     MockReplanningClient,
     ProviderReplanningClient,
@@ -36,6 +40,24 @@ from .structured_planner import (
     StructuredCalibrationPlanner,
 )
 from .tools import build_builtin_tool_registry
+from .workflows.calibration_driver import CalibrationWorkflowDriver
+from .workflows.rl_driver import (
+    MockSloshingRLPlanner,
+    RLWorkflowDriver,
+    SpecFileRLPlanner,
+    StructuredRLPlanner,
+)
+
+
+class _SpecFileCalibrationPlanner:
+    def __init__(self, payload: dict) -> None:
+        cleaned = dict(payload)
+        cleaned.pop("workflow_kind", None)
+        self._definition = CalibrationWorkflowDefinition.model_validate(cleaned)
+
+    def plan(self, user_prompt: str) -> CalibrationWorkflowDefinition:
+        del user_prompt
+        return self._definition.model_copy(deep=True)
 
 
 class AgentRuntimeSettings(BaseModel):
@@ -44,6 +66,8 @@ class AgentRuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_id: str = Field(..., pattern=r"^[A-Za-z0-9_-]+$")
+    workflow_kind: str = "calibration"
+    spec_file: str | None = None
     planner_provider: LLMProviderName = "mock"
     replanner_provider: Literal[
         "none", "mock", "ollama", "openai", "nvidia_nim"
@@ -54,7 +78,9 @@ class AgentRuntimeSettings(BaseModel):
     command_timeout: float = Field(default=300.0, gt=0.0)
     analysis_plan: AnalysisPlan | None = None
 
-    @field_validator("planner_provider", "generation_provider", "preview_provider", mode="before")
+    @field_validator(
+        "planner_provider", "generation_provider", "preview_provider", mode="before"
+    )
     @classmethod
     def normalize_provider(cls, value):
         return normalize_llm_provider(value)
@@ -102,69 +128,6 @@ class AgentRuntime:
         execution_enabled: bool = True,
     ) -> AgentCAEAgentService:
         tools = build_builtin_tool_registry()
-        if starting:
-            capabilities = build_capability_registry(tools)
-            context = PlannerContextBuilder(
-                tools,
-                capabilities,
-                build_default_knowledge_base(
-                    self.project_root,
-                    tools,
-                    capabilities,
-                ),
-            )
-            if settings.planner_provider == "mock":
-                response = MockColumnCollapseCalibrationPlanner().plan(
-                    "Build the deterministic mock calibration plan."
-                )
-                planner_client = MockStructuredPlannerClient(
-                    response.model_dump(mode="json")
-                )
-            else:
-                planner_client = ProviderStructuredPlannerClient(
-                    create_structured_backend(settings.planner_provider)
-                )
-            planner = StructuredCalibrationPlanner(
-                context,
-                planner_client,
-                tools,
-            )
-        else:
-            planner = MockColumnCollapseCalibrationPlanner()
-
-        if starting and settings.analysis_plan is not None:
-            base_planner = planner
-            selected = settings.analysis_plan
-            class ConfiguredAnalysisPlanner:
-                def plan(self, prompt):
-                    from .calibration_workflow import CalibrationWorkflowDefinition
-                    payload = base_planner.plan(prompt).model_dump(mode="json")
-                    payload["analysis"] = None
-                    payload["analysis_plan"] = selected.model_dump(mode="json")
-                    payload["calibration"]["objective"].update(
-                        tool_name="analyze_result", metric_name=selected.metric_name, unit=selected.unit)
-                    return CalibrationWorkflowDefinition.model_validate(payload)
-            planner = ConfiguredAnalysisPlanner()
-
-        replanner = None
-        if execution_enabled and settings.replanner_provider == "mock":
-            replanner = StructuredReplanner(
-                MockReplanningClient(
-                    [
-                        {
-                            "action": "retry_candidate",
-                            "reason": "Retry a transient deterministic tool failure.",
-                        }
-                    ]
-                )
-            )
-        elif execution_enabled and settings.replanner_provider != "none":
-            replanner = StructuredReplanner(
-                ProviderReplanningClient(
-                    create_structured_backend(settings.replanner_provider)
-                )
-            )
-
         environment = {
             "SPHINXSIM_LLM_PROVIDER": settings.generation_provider,
         }
@@ -181,8 +144,7 @@ class AgentRuntime:
             default_timeout=settings.command_timeout,
             control_dir=self.workspace / "execution" / settings.workflow_id,
         )
-        if starting:
-            context.native_mcp_tools = adapter.inventory()
+
         preview_reviewer = None
         if execution_enabled:
             preview_reviewer = (
@@ -190,11 +152,144 @@ class AgentRuntime:
                 if settings.preview_provider == "mock"
                 else ProviderPreviewReviewer(get_llm(settings.preview_provider))
             )
+
+        def _build_replanner() -> StructuredReplanner | None:
+            if execution_enabled and settings.replanner_provider == "mock":
+                return StructuredReplanner(
+                    MockReplanningClient(
+                        [
+                            {
+                                "action": "retry_candidate",
+                                "reason": "Retry a transient deterministic tool failure.",
+                            }
+                        ]
+                    )
+                )
+            if execution_enabled and settings.replanner_provider != "none":
+                return StructuredReplanner(
+                    ProviderReplanningClient(
+                        create_structured_backend(settings.replanner_provider)
+                    )
+                )
+            return None
+
+        if settings.workflow_kind == "rl":
+            if starting:
+                if settings.spec_file:
+                    raw_spec = json.loads(
+                        Path(settings.spec_file).read_text(encoding="utf-8")
+                    )
+                    rl_planner = SpecFileRLPlanner(raw_spec)
+                elif settings.planner_provider == "mock":
+                    rl_planner = MockSloshingRLPlanner()
+                else:
+                    capabilities = build_capability_registry(tools)
+                    context = PlannerContextBuilder(
+                        tools,
+                        capabilities,
+                        build_default_knowledge_base(
+                            self.project_root,
+                            tools,
+                            capabilities,
+                        ),
+                    )
+                    context.native_mcp_tools = adapter.inventory()
+                    rl_client = ProviderStructuredPlannerClient(
+                        create_structured_backend(settings.planner_provider)
+                    )
+                    rl_planner = StructuredRLPlanner(context, rl_client)
+            else:
+                rl_planner = MockSloshingRLPlanner()
+
+            replanner = _build_replanner()
+            rl_driver = RLWorkflowDriver(
+                self.store,
+                rl_planner,
+                adapter,
+                command_timeout=settings.command_timeout,
+                preview_reviewer=preview_reviewer,
+            )
+            return AgentCAEAgentService(
+                self.store,
+                self.database_path,
+                driver=rl_driver,
+                command_timeout=settings.command_timeout,
+                require_approval=settings.require_approval,
+                replanner=replanner,
+                preview_reviewer=preview_reviewer,
+            )
+
+        # Default: calibration workflow
+        if starting:
+            if settings.spec_file:
+                raw_spec = json.loads(
+                    Path(settings.spec_file).read_text(encoding="utf-8")
+                )
+                planner = _SpecFileCalibrationPlanner(raw_spec)
+            else:
+                capabilities = build_capability_registry(tools)
+                context = PlannerContextBuilder(
+                    tools,
+                    capabilities,
+                    build_default_knowledge_base(
+                        self.project_root,
+                        tools,
+                        capabilities,
+                    ),
+                )
+                context.native_mcp_tools = adapter.inventory()
+                if settings.planner_provider == "mock":
+                    response = MockColumnCollapseCalibrationPlanner().plan(
+                        "Build the deterministic mock calibration plan."
+                    )
+                    planner_client = MockStructuredPlannerClient(
+                        response.model_dump(mode="json")
+                    )
+                else:
+                    planner_client = ProviderStructuredPlannerClient(
+                        create_structured_backend(settings.planner_provider)
+                    )
+                planner = StructuredCalibrationPlanner(
+                    context,
+                    planner_client,
+                    tools,
+                )
+        else:
+            planner = MockColumnCollapseCalibrationPlanner()
+
+        replanner = _build_replanner()
+
+        if starting and settings.analysis_plan is not None:
+            base_planner = planner
+            selected = settings.analysis_plan
+
+            class ConfiguredAnalysisPlanner:
+                def plan(self, prompt):
+                    payload = base_planner.plan(prompt).model_dump(mode="json")
+                    payload["analysis"] = None
+                    payload["analysis_plan"] = selected.model_dump(mode="json")
+                    payload["calibration"]["objective"].update(
+                        tool_name="analyze_result",
+                        metric_name=selected.metric_name,
+                        unit=selected.unit,
+                    )
+                    return CalibrationWorkflowDefinition.model_validate(payload)
+
+            planner = ConfiguredAnalysisPlanner()
+
+        cal_driver = CalibrationWorkflowDriver(
+            self.store,
+            planner,
+            adapter,
+            tool_registry=tools,
+            command_timeout=settings.command_timeout,
+            preview_reviewer=preview_reviewer,
+            replanner=replanner,
+        )
         return AgentCAEAgentService(
             self.store,
             self.database_path,
-            planner,
-            adapter,
+            driver=cal_driver,
             command_timeout=settings.command_timeout,
             require_approval=settings.require_approval,
             replanner=replanner,

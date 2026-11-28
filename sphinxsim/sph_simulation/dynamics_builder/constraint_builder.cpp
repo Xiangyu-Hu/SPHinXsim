@@ -4,6 +4,9 @@
 #include "recording_builder.h"
 #include "simbody_system.h"
 #include "sph_simulation.h"
+#ifdef SPHINXSIM_PROJECT
+#include "sphinxsim_project.h"
+#endif
 
 namespace SPH
 {
@@ -100,6 +103,18 @@ void ConstraintBuilder::addConstraint(
                 constraint.exec(); });
         return;
     }
+
+#ifdef SPHINXSIM_PROJECT
+    if (type == "kinematic_controlled")
+    {
+        addExtraBodyConstraint(sim, main_methods, real_body, config);
+        return;
+    }
+    if (addExtraBodyConstraint(sim, main_methods, real_body, config))
+    {
+        return;
+    }
+#endif
 
     throw std::runtime_error(
         "ConstraintBuilder::ConstraintBuilder: unsupported: " + type);

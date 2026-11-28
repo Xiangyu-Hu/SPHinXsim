@@ -154,6 +154,33 @@ from .facade import (
     AgentCAEIterationReport,
     AgentCAEReport,
 )
+from .workflows import (
+    CALIBRATION_WORKFLOW_CAPABILITY,
+    CalibrationWorkflowDriver,
+    DurableWorkflowGraph,
+    DurableWorkflowGraphState,
+    MockSloshingRLPlanner,
+    RL_WORKFLOW_CAPABILITY,
+    RLChunkIteration,
+    RLPlanSummary,
+    RLWorkflowDefinition,
+    RLWorkflowDriver,
+    RLWorkflowResult,
+    SpecFileRLPlanner,
+    StructuredRLPlanner,
+    WorkflowCapabilitySpec,
+    WorkflowDriver,
+    WorkflowRegistration,
+    WorkflowRegistry,
+    WorkflowRegistryError,
+    WorkflowStatus,
+    WorkflowUnitDecision,
+    WorkflowUnitStatus,
+    build_default_workflow_registry,
+    build_workflow_graph,
+    open_sqlite_workflow_graph,
+    resolve_workflow_kind,
+)
 
 __all__ = [
     "AgentAnalysis",

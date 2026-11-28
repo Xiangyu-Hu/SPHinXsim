@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .tools import ToolRegistry
 
@@ -20,10 +20,13 @@ class CapabilityRegistry(BaseModel):
     parameters: dict[str, dict[str, Any]]
     metrics: dict[str, dict[str, Any]]
     artifact_formats: dict[str, dict[str, Any]]
+    workflows: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 def build_capability_registry(tool_registry: ToolRegistry) -> CapabilityRegistry:
-    """Build capabilities from tool schemas plus current verified domain support."""
+    """Build capabilities from tool schemas, workflow drivers, and domain support."""
+    from .workflows.registry import build_default_workflow_registry
+
     return CapabilityRegistry(
         version="1.0",
         tools=tool_registry.export_capabilities(),
@@ -55,5 +58,10 @@ def build_capability_registry(tool_registry: ToolRegistry) -> CapabilityRegistry
                 "encoding": ["ascii"],
                 "required_array": "Position",
             },
+            "rl_policy_bundle": {
+                "format": "directory",
+                "files": ["policy_manifest.json", "policy_weights.npz", "env_spec.json", "config.json"],
+            },
         },
+        workflows=build_default_workflow_registry().export_capabilities(),
     )

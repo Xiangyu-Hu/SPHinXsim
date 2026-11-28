@@ -1,4 +1,4 @@
-"""Persistent application service for the AgentCAE workflow lifecycle."""
+"""Persistent application service for generalized AgentCAE workflow lifecycles."""
 
 from __future__ import annotations
 
@@ -14,11 +14,13 @@ from .calibration_workflow import (
     CalibrationPlanner,
     CalibrationWorkflowResult,
     CalibrationWorkflowStatus,
-    DeterministicCalibrationWorkflow,
 )
-from .langgraph_workflow import open_sqlite_calibration_graph
 from .replanning import BoundedReplanningPolicy, StructuredReplanner
 from .store import AgentTaskStore
+from .workflows.base import WorkflowDriver, WorkflowStatus
+from .workflows.calibration_driver import CalibrationWorkflowDriver
+from .workflows.graph import open_sqlite_workflow_graph
+from .workflows.rl_driver import RLPlanSummary
 
 
 class AgentServiceError(RuntimeError):
@@ -26,7 +28,7 @@ class AgentServiceError(RuntimeError):
 
 
 class CalibrationPlanSummary(BaseModel):
-    """Stable user-facing summary of the approved scientific contract."""
+    """Stable user-facing summary of an approved calibration contract."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -67,14 +69,16 @@ class CalibrationPlanSummary(BaseModel):
 
 
 class AgentServiceStatus(BaseModel):
-    """Stable JSON-friendly status returned by the service and CLI."""
+    """Stable JSON-friendly status returned by the service and CLI across workflows."""
 
     model_config = ConfigDict(extra="forbid")
 
     workflow_id: str
-    status: CalibrationWorkflowStatus
+    workflow_kind: str = "calibration"
+    status: CalibrationWorkflowStatus | WorkflowStatus
     phase: str
-    plan_summary: CalibrationPlanSummary
+    plan_summary: CalibrationPlanSummary | None = None
+    rl_summary: RLPlanSummary | None = None
     plan_approved: bool
     approved_at: datetime | None = None
     case_prepared: bool
@@ -86,11 +90,15 @@ class AgentServiceStatus(BaseModel):
     current_candidate_value: float | None = None
     iteration_count: int = Field(..., ge=0)
     replan_count: int = Field(..., ge=0)
-    target_metric: str
-    target_value: float
+    target_metric: str | None = None
+    target_value: float | None = None
     best_parameter_value: float | None = None
     best_metric_value: float | None = None
     best_absolute_error: float | None = None
+    episodes_completed: int | None = None
+    total_episodes: int | None = None
+    baseline_return: float | None = None
+    best_eval_return: float | None = None
     error_message: str | None = None
 
 
@@ -101,25 +109,42 @@ class AgentCAEAgentService:
         self,
         store: AgentTaskStore,
         database_path: str | Path,
-        planner: CalibrationPlanner,
-        command_adapter,
+        planner: CalibrationPlanner | None = None,
+        command_adapter: Any = None,
         *,
+        driver: WorkflowDriver | None = None,
         command_timeout: float | None = None,
         require_approval: bool = True,
         replanner: StructuredReplanner | None = None,
         replanning_policy: BoundedReplanningPolicy | None = None,
         interrupt_after: list[str] | None = None,
-        preview_reviewer=None,
+        preview_reviewer: Any = None,
     ) -> None:
         self.store = store
         self.database_path = Path(database_path).resolve()
-        self.workflow = DeterministicCalibrationWorkflow(
-            store,
-            planner,
-            command_adapter,
-            command_timeout=command_timeout,
-            preview_reviewer=preview_reviewer,
-        )
+        if driver is not None:
+            self.driver = driver
+            self.workflow = getattr(driver, "workflow", driver)
+            self._enable_replanning = replanner is not None or getattr(
+                driver, "workflow_kind", ""
+            ) == "rl" and replanner is not None
+        else:
+            if planner is None or command_adapter is None:
+                raise ValueError(
+                    "Provide either a WorkflowDriver or (planner, command_adapter)."
+                )
+            cal_driver = CalibrationWorkflowDriver(
+                store,
+                planner,
+                command_adapter,
+                command_timeout=command_timeout,
+                preview_reviewer=preview_reviewer,
+                replanner=replanner,
+                replanning_policy=replanning_policy,
+            )
+            self.driver = cal_driver
+            self.workflow = cal_driver.workflow
+            self._enable_replanning = replanner is not None
         self.require_approval = require_approval
         self.replanner = replanner
         self.replanning_policy = replanning_policy
@@ -131,12 +156,14 @@ class AgentCAEAgentService:
         *,
         workflow_id: str | None = None,
     ) -> AgentServiceStatus:
-        identifier = workflow_id or f"calibration_{uuid4().hex[:12]}"
+        prefix = self.driver.workflow_kind
+        identifier = workflow_id or f"{prefix}_{uuid4().hex[:12]}"
         with self._open_graph() as graph:
             graph.invoke(
                 {
                     "user_prompt": user_prompt,
                     "workflow_id": identifier,
+                    "workflow_kind": self.driver.workflow_kind,
                 },
                 self._config(identifier),
             )
@@ -154,14 +181,17 @@ class AgentCAEAgentService:
     def resume(self, workflow_id: str) -> AgentServiceStatus:
         with self._open_graph() as graph:
             config = self._config(workflow_id)
-            result = self._load(workflow_id)
+            state = self._load(workflow_id)
             snapshot = graph.get_state(config)
             if snapshot.interrupts:
                 raise AgentServiceError(
                     "workflow is awaiting approval; use approve or cancel"
                 )
-            if result.status != CalibrationWorkflowStatus.RUNNING or not snapshot.next:
-                return self._status(result, snapshot)
+            if (
+                self.driver.status_value(state) != WorkflowStatus.RUNNING.value
+                or not snapshot.next
+            ):
+                return self.driver.build_service_status(state, snapshot)
             graph.invoke(None, config)
             return self._status_from_graph(workflow_id, graph)
 
@@ -169,14 +199,14 @@ class AgentCAEAgentService:
         with self._open_graph() as graph:
             config = self._config(workflow_id)
             snapshot = graph.get_state(config)
-            result = self._load(workflow_id)
+            state = self._load(workflow_id)
             if snapshot.interrupts:
                 graph.invoke(Command(resume={"action": "reject"}), config)
-            elif result.status == CalibrationWorkflowStatus.RUNNING:
-                result = self.workflow.cancel(result, "The user cancelled the workflow.")
+            elif self.driver.status_value(state) == WorkflowStatus.RUNNING.value:
+                state = self.driver.cancel(state, "The user cancelled the workflow.")
                 graph.update_state(
                     config,
-                    {"workflow_result": result.model_dump(mode="json")},
+                    {"workflow_result": self.driver.dump_state(state)},
                 )
             return self._status_from_graph(workflow_id, graph)
 
@@ -185,13 +215,12 @@ class AgentCAEAgentService:
             return self._status_from_graph(workflow_id, graph)
 
     def _open_graph(self):
-        return open_sqlite_calibration_graph(
-            self.workflow,
+        return open_sqlite_workflow_graph(
+            self.driver,
             self.database_path,
             interrupt_after=self.interrupt_after,
             require_approval=self.require_approval,
-            replanner=self.replanner,
-            replanning_policy=self.replanning_policy,
+            enable_replanning=self._enable_replanning,
         )
 
     @staticmethod
@@ -201,8 +230,11 @@ class AgentCAEAgentService:
         return {"configurable": {"thread_id": workflow_id}}
 
     def _status_from_graph(self, workflow_id: str, graph) -> AgentServiceStatus:
-        result = self._load(workflow_id)
-        return self._status(result, graph.get_state(self._config(workflow_id)))
+        state = self._load(workflow_id)
+        return self.driver.build_service_status(
+            state,
+            graph.get_state(self._config(workflow_id)),
+        )
 
     @staticmethod
     def _status(result: CalibrationWorkflowResult, snapshot) -> AgentServiceStatus:
@@ -230,6 +262,7 @@ class AgentCAEAgentService:
             phase = "calibrating"
         return AgentServiceStatus(
             workflow_id=result.workflow_id,
+            workflow_kind="calibration",
             status=result.status,
             phase=phase,
             plan_summary=CalibrationPlanSummary.from_result(result),
@@ -254,8 +287,8 @@ class AgentCAEAgentService:
             error_message=result.error_message,
         )
 
-    def _load(self, workflow_id: str) -> CalibrationWorkflowResult:
+    def _load(self, workflow_id: str) -> Any:
         try:
-            return self.workflow.load(workflow_id)
+            return self.driver.load(workflow_id)
         except (OSError, ValueError) as exc:
             raise AgentServiceError(f"workflow not found: {workflow_id}") from exc

@@ -111,6 +111,13 @@ class MCPExecutionClient(MCPClient):
             "body_name": body_name, "friction_angle_degrees": friction_angle_degrees})
         return self.root / result["config_file"], result["friction_angle_radians"]
 
+    def apply_parameter_patches(self, config_path, patches):
+        result = self.call("apply_parameter_patches", {
+            "config_file": self.relative(config_path),
+            "patches": patches,
+        })
+        return self.root / result["config_file"], result["applied_values"]
+
     def run(self, config_path, *, output_dir=None, timeout=None):
         if output_dir is None:
             raise ValueError("MCP workflow execution requires an explicit output directory")

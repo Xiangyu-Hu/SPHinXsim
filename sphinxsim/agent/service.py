@@ -30,12 +30,15 @@ class CalibrationPlanSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    workflow_kind: str = "calibration"
     case_name: str
     generation_description: str
     body_name: str
     parameter_name: str
     parameter_bounds: tuple[float, float]
     parameter_unit: str
+    parameters: list[dict[str, Any]] | None = None
+    objective_goal: str = "target"
     target_metric: str
     target_value: float
     target_tolerance: float = Field(..., ge=0.0)
@@ -50,17 +53,33 @@ class CalibrationPlanSummary(BaseModel):
         definition = result.definition
         calibration = definition.calibration
         parameter = calibration.parameter
+        assert parameter is not None
         objective = calibration.objective
+        param_list = calibration.parameter_list
         return cls(
+            workflow_kind=definition.workflow_kind,
             case_name=definition.case_name,
             generation_description=definition.generation_description,
             body_name=definition.body_name,
-            parameter_name=parameter.input_field,
+            parameter_name=parameter.effective_name,
             parameter_bounds=(parameter.lower_bound, parameter.upper_bound),
             parameter_unit=parameter.unit,
+            parameters=(
+                None
+                if len(param_list) <= 1 and parameter.tool_name == "set_friction_angle"
+                else [
+                    {
+                        "name": p.effective_name,
+                        "bounds": [p.lower_bound, p.upper_bound],
+                        "unit": p.unit,
+                    }
+                    for p in param_list
+                ]
+            ),
+            objective_goal=objective.goal.value,
             target_metric=objective.metric_name,
             target_value=objective.target_value,
-            target_tolerance=objective.tolerance,
+            target_tolerance=objective.tolerance if objective.tolerance is not None else 0.0,
             target_unit=objective.unit,
             maximum_simulations=calibration.maximum_iterations,
         )
@@ -72,6 +91,7 @@ class AgentServiceStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_id: str
+    workflow_kind: str = "calibration"
     status: CalibrationWorkflowStatus
     phase: str
     plan_summary: CalibrationPlanSummary
@@ -84,13 +104,16 @@ class AgentServiceStatus(BaseModel):
     next_nodes: list[str] = Field(default_factory=list)
     current_node: str | None = None
     current_candidate_value: float | None = None
+    current_candidate_values: dict[str, float] | None = None
     iteration_count: int = Field(..., ge=0)
     replan_count: int = Field(..., ge=0)
     target_metric: str
     target_value: float
     best_parameter_value: float | None = None
+    best_parameter_values: dict[str, float] | None = None
     best_metric_value: float | None = None
     best_absolute_error: float | None = None
+    best_objective_loss: float | None = None
     error_message: str | None = None
 
 
@@ -216,10 +239,14 @@ class AgentCAEAgentService:
         graph_values = getattr(snapshot, "values", {}) or {}
         decision = graph_values.get("decision")
         current_candidate = None
+        current_candidate_values = None
         if isinstance(decision, dict):
             value = decision.get("candidate_value")
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 current_candidate = float(value)
+            cand_map = decision.get("candidate_values")
+            if isinstance(cand_map, dict):
+                current_candidate_values = {k: float(v) for k, v in cand_map.items()}
         if approval_request is not None:
             phase = "awaiting_plan_approval"
         elif result.status != CalibrationWorkflowStatus.RUNNING:
@@ -227,9 +254,10 @@ class AgentCAEAgentService:
         elif not result.case_prepared:
             phase = "plan_drafted"
         else:
-            phase = "calibrating"
+            phase = "calibrating" if result.definition.workflow_kind == "calibration" else result.definition.workflow_kind
         return AgentServiceStatus(
             workflow_id=result.workflow_id,
+            workflow_kind=result.definition.workflow_kind,
             status=result.status,
             phase=phase,
             plan_summary=CalibrationPlanSummary.from_result(result),
@@ -242,6 +270,7 @@ class AgentCAEAgentService:
             next_nodes=next_nodes,
             current_node=next_nodes[0] if next_nodes else None,
             current_candidate_value=current_candidate,
+            current_candidate_values=current_candidate_values,
             iteration_count=len(result.iterations),
             replan_count=len(result.replan_history),
             target_metric=result.definition.calibration.objective.metric_name,
@@ -249,8 +278,12 @@ class AgentCAEAgentService:
             best_parameter_value=(
                 None if final is None else final.best_parameter_value
             ),
+            best_parameter_values=(
+                None if final is None else final.best_parameter_values
+            ),
             best_metric_value=None if final is None else final.best_metric_value,
             best_absolute_error=None if final is None else final.best_absolute_error,
+            best_objective_loss=None if final is None else final.best_objective_loss,
             error_message=result.error_message,
         )
 

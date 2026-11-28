@@ -193,6 +193,98 @@ def create_runout_analysis_column_collapse_task(
     )
 
 
+def create_parameterized_analysis_task(
+    store: AgentTaskStore,
+    *,
+    parameter_patches: list[dict[str, object]],
+    analysis_spec: dict[str, object],
+    analysis_plan: dict[str, object],
+    config_path: str | Path,
+    case_name: str = "case",
+    task_id: str | None = None,
+) -> tuple[AgentTask, AgentPlan]:
+    """Create a generalized prepare -> patch -> validate -> run -> analyze task."""
+    param_summary = ", ".join(
+        f"{item.get('name', 'param')}={float(item['value']):g}"  # type: ignore[arg-type]
+        for item in parameter_patches
+    )
+    task = create_task(
+        f"Prepare {case_name}, apply parameters ({param_summary}), validate, run, and analyze.",
+        objective=f"Evaluate {case_name} candidate with {param_summary}.",
+        task_id=task_id,
+    )
+    working_path = str(
+        (store.root / task.task_id / "cases" / f"{case_name}_candidate.json").resolve()
+    )
+    source_path = str(Path(config_path))
+    run_id = "run_001"
+    run_output_dir = str(store.run_directory(task.task_id, run_id))
+    plan = AgentPlan(
+        plan_id=f"{task.task_id}_plan_v1",
+        version=1,
+        objective=task.objective,
+        steps=[
+            PlanStep(
+                step_id="prepare_case",
+                action=PlanAction.PREPARE_CASE,
+                description="Copy the baseline JSON into the isolated task workspace.",
+                parameters={
+                    "source_config_path": source_path,
+                    "output_config_path": working_path,
+                },
+            ),
+            PlanStep(
+                step_id="update_parameters",
+                action=PlanAction.UPDATE_CASE,
+                description=f"Apply parameter candidate ({param_summary}).",
+                parameters={
+                    "config_path": working_path,
+                    "parameter_values": {
+                        str(item.get("name", f"param_{i}")): float(item["value"])  # type: ignore[arg-type]
+                        for i, item in enumerate(parameter_patches)
+                    },
+                    "parameter_patches": parameter_patches,
+                },
+                depends_on=["prepare_case"],
+            ),
+            PlanStep(
+                step_id="validate_case",
+                action=PlanAction.VALIDATE_CASE,
+                description="Validate the modified candidate configuration.",
+                parameters={"config_path": working_path},
+                depends_on=["update_parameters"],
+            ),
+            PlanStep(
+                step_id="run_case",
+                action=PlanAction.RUN_CASE,
+                description="Run the candidate simulation.",
+                parameters={
+                    "config_path": working_path,
+                    "run_id": run_id,
+                    "output_dir": run_output_dir,
+                },
+                depends_on=["validate_case"],
+            ),
+            PlanStep(
+                step_id="analyze_result",
+                action=PlanAction.ANALYZE_RESULT,
+                description="Extract candidate objective metrics.",
+                parameters={
+                    "analysis_id": "analysis_001",
+                    "run_id": run_id,
+                    "config_path": working_path,
+                    "analysis_spec": analysis_spec,
+                    "analysis_plan": analysis_plan,
+                },
+                depends_on=["run_case"],
+            ),
+        ],
+    )
+    store.create_task(task)
+    persisted_task = store.add_plan(task.task_id, plan)
+    return persisted_task, plan
+
+
 def create_friction_angle_sweep_task(
     store: AgentTaskStore,
     *,

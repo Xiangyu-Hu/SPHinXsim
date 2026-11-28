@@ -36,10 +36,12 @@ class AgentCAEIterationReport(BaseModel):
 
     iteration: int = Field(..., ge=1)
     parameter_value: float
+    parameter_values: dict[str, float] | None = None
     task_id: str
     metric_name: str
     metric_value: float
     absolute_error: float = Field(..., ge=0.0)
+    objective_loss: float | None = None
     case_path: str
     run_id: str
     analysis_id: str
@@ -49,8 +51,10 @@ class AgentCAEBestResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     parameter_value: float
+    parameter_values: dict[str, float] | None = None
     metric_value: float
     absolute_error: float = Field(..., ge=0.0)
+    objective_loss: float | None = None
 
 
 class AgentCAEReport(BaseModel):
@@ -60,12 +64,14 @@ class AgentCAEReport(BaseModel):
 
     report_version: str = "1.0"
     workflow_id: str
+    workflow_kind: str = "calibration"
     user_prompt: str
     status: CalibrationWorkflowStatus
     succeeded: bool
     plan_summary: CalibrationPlanSummary
     plan_approved: bool
     approved_at: datetime | None = None
+    objective_goal: str = "target"
     target_metric: str
     target_value: float
     target_tolerance: float = Field(..., ge=0.0)
@@ -76,6 +82,7 @@ class AgentCAEReport(BaseModel):
     replan_history: list[dict[str, Any]] = Field(default_factory=list)
     analysis_plan: AnalysisPlan | None = None
     execution_attempts: list[dict[str, Any]] = Field(default_factory=list)
+    rl_summary: dict[str, Any] | None = None
     failure_kind: str | None = None
     preview_status: str
     preview_fingerprint: str | None = None
@@ -90,6 +97,7 @@ class AgentCAEReport(BaseModel):
     def from_workflow(cls, result: CalibrationWorkflowResult) -> "AgentCAEReport":
         objective = result.definition.calibration.objective
         parameter = result.definition.calibration.parameter
+        assert parameter is not None
         best = result.final_decision
         has_best = best is not None and all(
             value is not None
@@ -101,34 +109,40 @@ class AgentCAEReport(BaseModel):
         )
         return cls(
             workflow_id=result.workflow_id,
+            workflow_kind=result.definition.workflow_kind,
             user_prompt=result.user_prompt,
             status=result.status,
             succeeded=result.succeeded,
             plan_summary=CalibrationPlanSummary.from_result(result),
             plan_approved=result.plan_approved,
             approved_at=result.approved_at,
+            objective_goal=objective.goal.value,
             target_metric=objective.metric_name,
             target_value=objective.target_value,
-            target_tolerance=objective.tolerance,
-            parameter_name=parameter.input_field,
+            target_tolerance=objective.tolerance if objective.tolerance is not None else 0.0,
+            parameter_name=parameter.effective_name,
             parameter_unit=parameter.unit,
             best_result=(
                 None
                 if not has_best
                 else AgentCAEBestResult(
                     parameter_value=best.best_parameter_value,
+                    parameter_values=best.best_parameter_values,
                     metric_value=best.best_metric_value,
                     absolute_error=best.best_absolute_error,
+                    objective_loss=best.best_objective_loss,
                 )
             ),
             iterations=[
                 AgentCAEIterationReport(
                     iteration=item.iteration,
                     parameter_value=item.parameter_value,
+                    parameter_values=item.parameter_values,
                     task_id=item.task_id,
                     metric_name=item.metric_name,
                     metric_value=item.metric_value,
                     absolute_error=item.absolute_error,
+                    objective_loss=item.objective_loss,
                     case_path=item.case_path,
                     run_id=item.run_id,
                     analysis_id=item.analysis_id,
@@ -137,6 +151,88 @@ class AgentCAEReport(BaseModel):
             ],
             replan_history=result.replan_history,
             analysis_plan=result.definition.analysis_plan,
+            failure_kind=result.failure_kind,
+            preview_status=result.preview_status,
+            preview_fingerprint=result.preview_fingerprint,
+            preview_attempts=result.preview_attempts,
+            baseline_case_path=result.baseline_case_path,
+            error_message=result.error_message,
+            started_at=result.started_at,
+            finished_at=result.finished_at,
+        )
+
+    @classmethod
+    def from_rl_workflow(cls, result) -> "AgentCAEReport":
+        from .rl_workflow import plan_summary_from_rl
+
+        defn = result.definition
+        act0 = defn.env.actions[0]
+        target_ret = defn.target_return if defn.target_return is not None else 0.0
+        has_best = result.best_return is not None and result.best_physical_actions is not None
+        best_param = (
+            next(iter(result.best_physical_actions.values()), 0.0)
+            if result.best_physical_actions
+            else 0.0
+        )
+        best_err = (
+            max(0.0, float(target_ret - result.best_return))
+            if (defn.target_return is not None and result.best_return is not None)
+            else 0.0
+        )
+        return cls(
+            workflow_id=result.workflow_id,
+            workflow_kind="rl",
+            user_prompt=result.user_prompt,
+            status=result.status,
+            succeeded=result.succeeded,
+            plan_summary=plan_summary_from_rl(result),
+            plan_approved=result.plan_approved,
+            approved_at=result.approved_at,
+            objective_goal="maximize",
+            target_metric="episode_return",
+            target_value=target_ret,
+            target_tolerance=0.0,
+            parameter_name=act0.name,
+            parameter_unit=act0.unit,
+            best_result=(
+                None
+                if not has_best
+                else AgentCAEBestResult(
+                    parameter_value=float(best_param),
+                    parameter_values=result.best_physical_actions,
+                    metric_value=float(result.best_return),
+                    absolute_error=best_err,
+                    objective_loss=float(-result.best_return),
+                )
+            ),
+            iterations=[
+                AgentCAEIterationReport(
+                    iteration=item["iteration"],
+                    parameter_value=item["parameter_value"],
+                    parameter_values=item.get("parameter_values"),
+                    task_id=item["task_id"],
+                    metric_name=item["metric_name"],
+                    metric_value=item["metric_value"],
+                    absolute_error=item["absolute_error"],
+                    objective_loss=item.get("objective_loss"),
+                    case_path=item["case_path"],
+                    run_id=item["run_id"],
+                    analysis_id=item["analysis_id"],
+                )
+                for item in result.iterations
+            ],
+            replan_history=result.replan_history,
+            rl_summary={
+                "env_id": defn.env.env_id,
+                "execution_mode": defn.env.execution_mode,
+                "policy": defn.policy,
+                "episodes_completed": len(result.episodes),
+                "best_episode": result.best_episode,
+                "best_return": result.best_return,
+                "best_physical_actions": result.best_physical_actions,
+                "best_case_path": result.best_case_path,
+                "best_output_dir": result.best_output_dir,
+            },
             failure_kind=result.failure_kind,
             preview_status=result.preview_status,
             preview_fingerprint=result.preview_fingerprint,
@@ -160,6 +256,8 @@ class AgentCAE:
         prompt: str,
         *,
         workflow_id: str | None = None,
+        workflow_kind: str = "auto",
+        workflow_spec: dict[str, Any] | None = None,
         planner_provider: str | None = None,
         replanner_provider: str | None = None,
         generation_provider: str | None = None,
@@ -172,6 +270,7 @@ class AgentCAE:
         configured_provider = normalize_llm_provider()
         settings = AgentRuntimeSettings(
             workflow_id=identifier,
+            workflow_kind=workflow_kind,  # type: ignore[arg-type]
             planner_provider=planner_provider or configured_provider,
             replanner_provider=replanner_provider or configured_provider,
             generation_provider=generation_provider or configured_provider,
@@ -179,9 +278,14 @@ class AgentCAE:
             require_approval=require_approval,
             command_timeout=command_timeout,
             analysis_plan=analysis_plan,
+            workflow_spec=workflow_spec,
         )
         self.runtime.save_settings(settings)
-        return self.runtime.create_service(settings, starting=True).start(
+        return self.runtime.create_service(
+            settings,
+            starting=True,
+            prompt_hint=prompt,
+        ).start(
             prompt,
             workflow_id=identifier,
         )
@@ -273,6 +377,8 @@ class AgentCAE:
         return DeclarativeExtractorResult.model_validate(response["metrics"])
 
     def report(self, workflow_id: str, *, save: bool = True) -> AgentCAEReport:
+        import json as _json
+
         self.runtime.load_settings(workflow_id)
         result_path = (
             self.runtime.store.root
@@ -281,12 +387,17 @@ class AgentCAE:
             / "workflow.json"
         )
         try:
-            result = CalibrationWorkflowResult.model_validate_json(
-                result_path.read_text(encoding="utf-8")
-            )
+            raw_text = result_path.read_text(encoding="utf-8")
+            raw_obj = _json.loads(raw_text)
+            if raw_obj.get("workflow_kind") == "rl":
+                from .rl_workflow import RLWorkflowResult
+                rl_result = RLWorkflowResult.model_validate(raw_obj)
+                report = AgentCAEReport.from_rl_workflow(rl_result)
+            else:
+                result = CalibrationWorkflowResult.model_validate(raw_obj)
+                report = AgentCAEReport.from_workflow(result)
         except (OSError, ValueError) as exc:
             raise AgentServiceError(f"workflow not found: {workflow_id}") from exc
-        report = AgentCAEReport.from_workflow(result)
         report.execution_attempts = self.run_manager.attempts(workflow_id)
         if save:
             destination = self.runtime.workspace / "reports" / f"{workflow_id}.json"

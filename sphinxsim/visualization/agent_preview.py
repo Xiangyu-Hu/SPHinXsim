@@ -49,15 +49,31 @@ class WorkflowPreviewSource:
             if not iterations:
                 return None
             if self.selection == "best":
-                best = min(iterations, key=lambda item: item["absolute_error"])
+                best = min(
+                    iterations,
+                    key=lambda item: (
+                        item["objective_loss"]
+                        if item.get("objective_loss") is not None
+                        else item.get("absolute_error", 0.0)
+                    ),
+                )
             else:
                 selected = int(self.selection.split(":", 1)[1])
                 best = next((item for item in iterations if item["iteration"] == selected), None)
                 if best is None:
                     return None
-            run_dir = self.workspace / "store" / best["task_id"] / "runs" / best["run_id"]
+            run_dir = (
+                Path(best["output_dir"])
+                if best.get("output_dir")
+                else self.workspace / "store" / best["task_id"] / "runs" / best["run_id"]
+            )
+            param_label = (
+                ", ".join(f"{k}={v:g}" for k, v in best["parameter_values"].items())
+                if best.get("parameter_values")
+                else f"{best.get('parameter_value', 0.0):g}"
+            )
             return ObservedRun(Path(best["case_path"]), run_dir,
-                f"{'Best candidate' if self.selection == 'best' else 'Candidate'} {best['iteration']}: {best['parameter_value']:g}", status)
+                f"{'Best candidate' if self.selection == 'best' else 'Candidate'} {best['iteration']}: {param_label}", status)
         attempts = []
         for path in (self.workspace / "execution" / self.workflow_id).glob("attempts/*/attempt.json"):
             record = json.loads(path.read_text(encoding="utf-8"))

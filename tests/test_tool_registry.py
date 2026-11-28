@@ -14,6 +14,7 @@ from sphinxsim.agent.tools import (
 EXPECTED_TOOLS = {
     "prepare_case",
     "set_friction_angle",
+    "apply_parameter_patch",
     "validate_case",
     "run_case",
     "analyze_runout",

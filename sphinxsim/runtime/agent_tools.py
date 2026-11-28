@@ -61,6 +61,16 @@ def call(service, name, arguments):
         check_config(candidate)
         CaseWorkspace(service.root).update_friction_angle(path, arguments["friction_angle_degrees"], body_name=arguments["body_name"])
         return {"config_file": arguments["config_file"], "friction_angle_radians": angle, "sha256": hash_file(path)}
+    if name == "apply_parameter_patches":
+        from sphinxsim.agent.case_tools import CaseWorkspace, apply_parameter_patches_to_payload
+        from sphinxsim.config.schemas import SimulationConfig
+        path = jobs.path(arguments["config_file"])
+        payload, _ = check_config(json.loads(path.read_text(encoding="utf-8")))
+        candidate, applied = apply_parameter_patches_to_payload(payload, arguments["patches"])
+        checked, _ = check_config(candidate)
+        SimulationConfig.model_validate(checked)
+        CaseWorkspace(service.root).apply_parameter_patches(path, arguments["patches"])
+        return {"config_file": arguments["config_file"], "applied_values": applied, "sha256": hash_file(path)}
     if name == "analyze_result":
         from sphinxsim.agent.analysis_plan import AnalysisPlan
         plan = AnalysisPlan.model_validate(arguments["analysis_plan"])
@@ -134,6 +144,65 @@ def call(service, name, arguments):
                 save_blend=blend_path,
             )
         return summary
+    if name == "rl_env_inspect":
+        from sphinxsim.rl.env import SPHinXsimEnv
+        from sphinxsim.rl.presets import build_rl_preset_spec
+        from sphinxsim.rl.spaces import RLEnvSpec
+
+        if arguments.get("spec") is not None:
+            env_spec = RLEnvSpec.model_validate(arguments["spec"])
+        elif arguments.get("preset"):
+            cfg_rel = arguments.get("config_file")
+            cfg_abs = str(jobs.path(cfg_rel)) if cfg_rel else None
+            env_spec = build_rl_preset_spec(arguments["preset"], config_path=cfg_abs)
+        else:
+            raise ValueError("rl_env_inspect requires 'spec' or 'preset'")
+        env = SPHinXsimEnv(env_spec, project_root=service.root, workspace=service.root / ".sphinxsim/rl_inspect")
+        try:
+            return {
+                "env_id": env_spec.env_id,
+                "description": env_spec.description,
+                "execution_mode": env_spec.execution_mode,
+                "control_dt": env_spec.control_dt,
+                "max_steps": env_spec.max_steps,
+                "action_space": {
+                    "shape": list(env.action_space.shape),
+                    "low": [float(x) for x in env.action_space.low],
+                    "high": [float(x) for x in env.action_space.high],
+                    "channels": [a.model_dump(mode="json") for a in env_spec.actions],
+                },
+                "observation_space": {
+                    "shape": list(env.observation_space.shape),
+                    "low": [float(x) for x in env.observation_space.low],
+                    "high": [float(x) for x in env.observation_space.high],
+                    "channels": [o.model_dump(mode="json") for o in env_spec.observations],
+                },
+                "reward_terms": [r.model_dump(mode="json") for r in env_spec.reward_terms],
+            }
+        finally:
+            env.close()
+    if name == "rl_rollout":
+        from sphinxsim.rl.env import SPHinXsimEnv
+        from sphinxsim.rl.policies import run_rollout
+        from sphinxsim.rl.spaces import RLEnvSpec
+
+        env_spec = RLEnvSpec.model_validate(arguments["spec"])
+        if env_spec.baseline_config_path:
+            resolved_cfg = jobs.path(env_spec.baseline_config_path)
+            env_spec = env_spec.model_copy(update={"baseline_config_path": str(resolved_cfg)})
+        ws_rel = arguments.get("workspace") or ".sphinxsim/rl_rollout"
+        ws_dir = jobs.path(ws_rel, exists=False)
+        env = SPHinXsimEnv(env_spec, project_root=service.root, workspace=ws_dir)
+        try:
+            rollout = run_rollout(
+                env,
+                episodes=int(arguments.get("episodes", 4)),
+                policy=arguments.get("policy", "cem"),
+                seed=int(arguments.get("seed", 0)),
+            )
+            return rollout.model_dump(mode="json")
+        finally:
+            env.close()
     raise ValueError("Unknown authoring or analysis operation")
 
 

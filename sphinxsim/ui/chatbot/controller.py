@@ -126,10 +126,16 @@ class AgentChatSession:
             f"🔁 Iterations: {len(report.iterations)}",
         ]
         if result is not None:
+            param_str = (
+                ", ".join(f"{k}={v:g}" for k, v in result.parameter_values.items())
+                if getattr(result, "parameter_values", None)
+                else f"{result.parameter_value:g} {report.parameter_unit}"
+            )
+            unit_str = getattr(report.plan_summary, "target_unit", "m")
             lines.extend([
-                f"🎛️ Best parameter: {result.parameter_value:g} {report.parameter_unit}",
-                f"📏 Best metric: {result.metric_value:.9g} m",
-                f"✅ Absolute error: {result.absolute_error:.9g} m",
+                f"🎛️ Best parameter: {param_str}",
+                f"📏 Best metric: {result.metric_value:.9g} {unit_str}",
+                f"✅ Absolute error: {result.absolute_error:.9g} {unit_str}",
             ])
         lines.append(
             "Report JSON: "

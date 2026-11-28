@@ -172,6 +172,21 @@ def _execute(args):
         if "operation" in payload and payload["operation"] != args.action:
             raise ValueError("JSON operation differs from the requested CLI action")
         result = operations.call("desktop", {**payload, "operation": args.action})
+    elif command == "rl":
+        raw = read_json(args.spec_file)
+        spec_obj = raw["env"] if isinstance(raw, dict) and "env" in raw and raw.get("workflow_kind") == "rl" else raw
+        if args.action == "info":
+            result = operations.call("rl_env_inspect", {"spec": spec_obj})
+        else:
+            payload = {
+                "spec": spec_obj,
+                "episodes": int(args.episodes),
+                "policy": args.policy,
+                "seed": int(args.seed),
+            }
+            if args.workspace:
+                payload["workspace"] = Path(args.workspace).resolve().relative_to(root).as_posix()
+            result = operations.call("rl_rollout", payload)
     else:
         raise ValueError("Unknown command")
     emit({"ok": True, "data": result}, args)
@@ -237,3 +252,15 @@ def register(subparsers):
     mcp.add_argument("--desktop-reference", help="Owner-provided native desktop reference file.")
     mcp.add_argument("--root", required=True)
     mcp.set_defaults(func=execute)
+    rl_parser = subparsers.add_parser("rl", help="Inspect or execute a Gymnasium RLEnvSpec.")
+    rl_actions = rl_parser.add_subparsers(dest="action", required=True)
+    rl_info = rl_actions.add_parser("info", help="Validate and inspect an RLEnvSpec JSON file.")
+    rl_info.add_argument("spec_file", help="Path to RLEnvSpec or RLWorkflowDefinition JSON file.")
+    structured(rl_info)
+    rl_roll = rl_actions.add_parser("rollout", help="Run a Gymnasium rollout on an RLEnvSpec JSON file.")
+    rl_roll.add_argument("spec_file", help="Path to RLEnvSpec or RLWorkflowDefinition JSON file.")
+    rl_roll.add_argument("--episodes", type=int, default=4)
+    rl_roll.add_argument("--policy", choices=("cem", "cem_linear", "random", "zero"), default="cem")
+    rl_roll.add_argument("--seed", type=int, default=0)
+    rl_roll.add_argument("--workspace", default=None)
+    structured(rl_roll)

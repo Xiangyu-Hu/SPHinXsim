@@ -55,6 +55,11 @@ def _candidate_sources(root: Path) -> list[tuple[str, Path]]:
         for path in sorted(examples_dir.glob("*/*.json")):
             candidates.append((f"examples/{path.parent.name}", path))
 
+    project_sim_dir = root / "project" / "simulation"
+    if project_sim_dir.is_dir():
+        for path in sorted(project_sim_dir.glob("*/*.json")):
+            candidates.append((f"project/{path.parent.name}", path))
+
     return candidates
 
 

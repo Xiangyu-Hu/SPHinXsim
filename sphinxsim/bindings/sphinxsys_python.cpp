@@ -11,6 +11,9 @@
 #include "geometry_builder.h" // For geometry construction
 #include "sph_simulation.h"   // High-level user API
 #include "sphinxsys.h"        // Core SPH functionality - must be first
+#ifdef SPHINXSIM_PROJECT
+#include "sphinxsim_project.h"
+#endif
 
 // Include pybind11 headers AFTER SPHinXsys to avoid type conflicts
 #include <pybind11/stl.h>
@@ -53,7 +56,19 @@ PYBIND11_MODULE(MODULE_NAME, m)
         .def("stepTo", &SPHSimulation::stepTo, py::arg("target_time"),
              "Advance simulation to target physical time")
         .def("stepBy", &SPHSimulation::stepBy, py::arg("interval"),
-             "Advance simulation by interval in physical time");
+             "Advance simulation by interval in physical time")
+#ifdef SPHINXSIM_PROJECT
+        .def("getPhysicalTime", &getProjectPhysicalTime,
+             "Return current physical simulation time")
+        .def("setSimbodyForce", &setProjectSimbodyForce,
+             py::arg("body_name"),
+             py::arg("force") = std::vector<double>{0.0, 0.0, 0.0},
+             py::arg("torque") = std::vector<double>{0.0, 0.0, 0.0},
+             "Apply live 3D force and torque to a mobilized Simbody rigid body before stepBy()")
+        .def("getSimbodyState", &getProjectSimbodyState, py::arg("body_name"),
+             "Read live origin position, velocity, and angular velocity of a mobilized Simbody rigid body")
+#endif
+        ;
 
     // Bind geometry builder utilities
     py::class_<GeometryBuilder>(m, "GeometryBuilder")

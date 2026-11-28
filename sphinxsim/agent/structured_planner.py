@@ -162,16 +162,16 @@ class StructuredCalibrationPlanner:
         definition: CalibrationWorkflowDefinition,
         context: PlannerContext,
     ) -> None:
-        parameter = definition.calibration.parameter
         friction = context.parameters.get("friction_angle")
-        if parameter.tool_name == "set_friction_angle":
-            if friction is None or parameter.unit not in friction["input_units"]:
-                raise ValueError("friction-angle unit is not supported")
-            allowed = friction["input_range"]
-            if parameter.lower_bound < allowed["minimum"]:
-                raise ValueError("friction-angle lower bound is not supported")
-            if parameter.upper_bound >= allowed["maximum_exclusive"]:
-                raise ValueError("friction-angle upper bound is not supported")
+        for parameter in definition.calibration.parameter_list:
+            if parameter.tool_name == "set_friction_angle":
+                if friction is None or parameter.unit not in friction["input_units"]:
+                    raise ValueError("friction-angle unit is not supported")
+                allowed = friction["input_range"]
+                if parameter.lower_bound < allowed["minimum"]:
+                    raise ValueError("friction-angle lower bound is not supported")
+                if parameter.upper_bound >= allowed["maximum_exclusive"]:
+                    raise ValueError("friction-angle upper bound is not supported")
 
         objective = definition.calibration.objective
         runout = context.metrics.get("runout")

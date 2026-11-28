@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -44,6 +44,7 @@ class AgentRuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_id: str = Field(..., pattern=r"^[A-Za-z0-9_-]+$")
+    workflow_kind: Literal["auto", "calibration", "optimization", "sweep", "rl"] = "auto"
     planner_provider: LLMProviderName = "mock"
     replanner_provider: Literal[
         "none", "mock", "ollama", "openai", "nvidia_nim"
@@ -53,6 +54,7 @@ class AgentRuntimeSettings(BaseModel):
     require_approval: bool = True
     command_timeout: float = Field(default=300.0, gt=0.0)
     analysis_plan: AnalysisPlan | None = None
+    workflow_spec: dict[str, Any] | None = None
 
     @field_validator("planner_provider", "generation_provider", "preview_provider", mode="before")
     @classmethod
@@ -100,9 +102,109 @@ class AgentRuntime:
         *,
         starting: bool,
         execution_enabled: bool = True,
-    ) -> AgentCAEAgentService:
+        prompt_hint: str = "",
+    ):
+        environment = {
+            "SPHINXSIM_LLM_PROVIDER": settings.generation_provider,
+        }
+        if settings.generation_provider == "nvidia_nim":
+            key = get_llm_settings("nvidia_nim")["api_key"]
+            if not key:
+                raise AgentServiceError(
+                    "NVIDIA-compatible generation requires SPHINXSIM_LLM_API_KEY"
+                )
+        adapter = MCPExecutionClient(
+            cwd=self.project_root,
+            root=os.path.commonpath([self.project_root, self.workspace]),
+            environment=environment,
+            default_timeout=settings.command_timeout,
+            control_dir=self.workspace / "execution" / settings.workflow_id,
+        )
+        preview_reviewer = None
+        if execution_enabled:
+            preview_reviewer = (
+                MockPreviewReviewer()
+                if settings.preview_provider == "mock"
+                else ProviderPreviewReviewer(get_llm(settings.preview_provider))
+            )
+
+        is_rl = settings.workflow_kind == "rl"
+        if not is_rl and settings.workflow_spec is not None:
+            is_rl = settings.workflow_spec.get("workflow_kind") == "rl" or "env" in settings.workflow_spec
+        if not is_rl and not starting:
+            wf_path = self.store.root / "workflows" / settings.workflow_id / "workflow.json"
+            if wf_path.is_file():
+                import json as _json
+                try:
+                    is_rl = _json.loads(wf_path.read_text(encoding="utf-8")).get("workflow_kind") == "rl"
+                except Exception:
+                    is_rl = False
+        if not is_rl and starting and settings.workflow_kind == "auto" and prompt_hint:
+            lowered = prompt_hint.lower()
+            if any(k in lowered for k in ("gymnasium", "reinforcement learning", "rl workflow", "rl policy")):
+                is_rl = True
+
+        if is_rl:
+            from .rl_workflow import (
+                MockRLWorkflowPlanner,
+                RLAgentService,
+                RLWorkflowDefinition,
+                StaticRLPlanner,
+            )
+            from .structured_planner import StructuredPlannerRequest
+
+            if settings.workflow_spec is not None:
+                rl_planner = StaticRLPlanner(settings.workflow_spec)
+            elif not starting or settings.planner_provider == "mock":
+                rl_planner = MockRLWorkflowPlanner()
+            else:
+                tools = build_builtin_tool_registry()
+                capabilities = build_capability_registry(tools)
+                ctx_builder = PlannerContextBuilder(
+                    tools,
+                    capabilities,
+                    build_default_knowledge_base(self.project_root, tools, capabilities),
+                )
+                ctx_builder.native_mcp_tools = adapter.inventory()
+                client = ProviderStructuredPlannerClient(
+                    create_structured_backend(settings.planner_provider)
+                )
+
+                class _StructuredRLPlanner:
+                    def plan(self, user_prompt: str) -> RLWorkflowDefinition:
+                        ctx = ctx_builder.build(user_prompt)
+                        req = StructuredPlannerRequest(
+                            system_prompt="Plan a valid SPHinXsim RLWorkflowDefinition JSON object.",
+                            user_prompt=ctx.user_prompt,
+                            context=ctx,
+                            output_schema=RLWorkflowDefinition.model_json_schema(),
+                        )
+                        return RLWorkflowDefinition.model_validate(client.complete_json(req))
+
+                rl_planner = _StructuredRLPlanner()
+            return RLAgentService(
+                self.store,
+                self.database_path,
+                rl_planner,
+                adapter,
+                project_root=self.project_root,
+                command_timeout=settings.command_timeout,
+                require_approval=settings.require_approval,
+                preview_reviewer=preview_reviewer,
+            )
+
         tools = build_builtin_tool_registry()
-        if starting:
+        if settings.workflow_spec is not None:
+            from .calibration_workflow import CalibrationWorkflowDefinition
+            validated_def = CalibrationWorkflowDefinition.model_validate(settings.workflow_spec)
+            validated_def.validate_tools(tools)
+
+            class _StaticCalibrationPlanner:
+                def plan(self, _prompt: str) -> CalibrationWorkflowDefinition:
+                    return validated_def.model_copy(deep=True)
+
+            planner = _StaticCalibrationPlanner()
+        elif starting:
             capabilities = build_capability_registry(tools)
             context = PlannerContextBuilder(
                 tools,
@@ -113,6 +215,7 @@ class AgentRuntime:
                     capabilities,
                 ),
             )
+            context.native_mcp_tools = adapter.inventory()
             if settings.planner_provider == "mock":
                 response = MockColumnCollapseCalibrationPlanner().plan(
                     "Build the deterministic mock calibration plan."
@@ -132,7 +235,7 @@ class AgentRuntime:
         else:
             planner = MockColumnCollapseCalibrationPlanner()
 
-        if starting and settings.analysis_plan is not None:
+        if starting and settings.analysis_plan is not None and settings.workflow_spec is None:
             base_planner = planner
             selected = settings.analysis_plan
             class ConfiguredAnalysisPlanner:
@@ -165,31 +268,6 @@ class AgentRuntime:
                 )
             )
 
-        environment = {
-            "SPHINXSIM_LLM_PROVIDER": settings.generation_provider,
-        }
-        if settings.generation_provider == "nvidia_nim":
-            key = get_llm_settings("nvidia_nim")["api_key"]
-            if not key:
-                raise AgentServiceError(
-                    "NVIDIA-compatible generation requires SPHINXSIM_LLM_API_KEY"
-                )
-        adapter = MCPExecutionClient(
-            cwd=self.project_root,
-            root=os.path.commonpath([self.project_root, self.workspace]),
-            environment=environment,
-            default_timeout=settings.command_timeout,
-            control_dir=self.workspace / "execution" / settings.workflow_id,
-        )
-        if starting:
-            context.native_mcp_tools = adapter.inventory()
-        preview_reviewer = None
-        if execution_enabled:
-            preview_reviewer = (
-                MockPreviewReviewer()
-                if settings.preview_provider == "mock"
-                else ProviderPreviewReviewer(get_llm(settings.preview_provider))
-            )
         return AgentCAEAgentService(
             self.store,
             self.database_path,

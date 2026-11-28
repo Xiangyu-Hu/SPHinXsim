@@ -137,15 +137,16 @@ class RunManager:
                     from .executor import StaticPlanExecutor
                     from .models import TaskStatus, StepStatus
                     result = service.workflow.load(workflow_id)
-                    task_id = f"{workflow_id}_iteration_{len(result.iterations)+1:03d}"
-                    from .store import TaskNotFoundError
-                    try:
-                        task = self.runtime.store.load_task(task_id)
-                        plan = self.runtime.store.load_active_plan(task_id)
-                        if task.status == TaskStatus.RUNNING and any(s.status == StepStatus.IN_PROGRESS for s in plan.steps):
-                            StaticPlanExecutor(self.runtime.store, service.workflow.command_adapter).recover_interrupted(task_id)
-                    except TaskNotFoundError:
-                        pass
+                    if getattr(result, "workflow_kind", "calibration") != "rl":
+                        task_id = f"{workflow_id}_iteration_{len(result.iterations)+1:03d}"
+                        from .store import TaskNotFoundError
+                        try:
+                            task = self.runtime.store.load_task(task_id)
+                            plan = self.runtime.store.load_active_plan(task_id)
+                            if task.status == TaskStatus.RUNNING and any(s.status == StepStatus.IN_PROGRESS for s in plan.steps):
+                                StaticPlanExecutor(self.runtime.store, service.workflow.command_adapter).recover_interrupted(task_id)
+                        except TaskNotFoundError:
+                            pass
                 if (directory / "cancel.request").exists():
                     status = service.cancel(workflow_id)
                 else:

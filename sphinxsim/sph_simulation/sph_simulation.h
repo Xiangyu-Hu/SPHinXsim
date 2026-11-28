@@ -75,6 +75,17 @@ class SPHSimulation
     friend class ThermalDynamicsBuilder;
     friend class SolidDynamicsBuilder;
     friend class RecordingBuilder;
+#ifdef SPHINXSIM_PROJECT
+    friend double getProjectPhysicalTime(SPHSimulation &sim);
+    friend void setProjectSimbodyForce(
+        SPHSimulation &sim,
+        const std::string &body_name,
+        const std::vector<double> &force,
+        const std::vector<double> &torque);
+    friend std::map<std::string, double> getProjectSimbodyState(
+        SPHSimulation &sim,
+        const std::string &body_name);
+#endif
 
     SPHSystem &defineSPHSystem(const json &config);
     SPHSolver &defineSPHSolver(SimulationBuilder &simulation_builder, const json &config);

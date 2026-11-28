@@ -301,11 +301,83 @@ python -m pytest tests/test_workbench.py -q -k real_workbench_desktop
 Remove-Item Env:SPHINXSIM_RUN_WORKBENCH_DESKTOP
 ```
 
-## Current scope
+## Current scope and generalized workflows
 
-The lifecycle and safety architecture is reusable, but the shipped optimization
-workflow is deliberately narrow: one friction-angle parameter and one runout
-objective. New simulation families require registered deterministic parameter
-tools and metric extractors before an LLM may select them. This preserves a clear
-rule: the model chooses among declared capabilities; Python and C++ own validation,
-execution, numerical extraction, persistence, and safety limits.
+AgentCAE supports four durable workflow families under a shared LangGraph,
+SQLite-checkpointed, and `RunManager`-supervised lifecycle:
+
+1. **`calibration`** (`--kind calibration`): target-matching parameter search,
+   using `monotonic_bracket` for 1D monotonic responses (such as column-collapse
+   friction-angle calibration) or derivative-free search for general responses.
+2. **`optimization`** (`--kind optimization`): 1D and multi-parameter bounded
+   `minimize` or `maximize` workflows using `coordinate_search` or `nelder_mead`.
+3. **`sweep`** (`--kind sweep`): deterministic Cartesian grid sweeps (`grid_sweep`)
+   across one or more bounded parameters.
+4. **`rl`** (`--kind rl`): episodic or online `step_by` Reinforcement Learning
+   workflows built on the standard Gymnasium environment (`SPHinXsimEnv` /
+   `SPHinXsim-v0`) with checkpointed Cross-Entropy Method (`cem` / `cem_linear`),
+   `random`, or `zero` policies.
+
+### Generalized parameter mutators and `.dat` time-series extractors
+
+In addition to domain-specific tools such as `set_friction_angle`, generalized
+workflows can mutate any validated `SimulationConfig` path deterministically via
+`apply_parameter_patch` (`ParameterPatchTarget`, supporting dot-paths, array
+`match` + `field_path`, vector component `index`, and affine `scale`/`offset`
+unit conversions) and extract metrics from observer or energy `.dat` files via
+`TimeSeriesExtractorSpec` (`AnalysisPlan(kind="time_series")` with `initial`,
+`final`, `minimum`, `maximum`, `mean`, `abs_maximum`, and `l2` reductions).
+
+You can launch either a natural-language planned workflow or an explicit
+validated JSON workflow specification:
+
+```sh
+python -m sphinxsim agent --workspace .build-temp/agent start \
+  --kind optimization --spec workflow-spec.json --workflow-id baffle_opt --json
+```
+
+### Gymnasium RL workflow and `sphinxsim shell` integration
+
+Install the optional `rl` extra (`pip install -e '.[rl]'`) to register
+`SPHinXsim-v0` with `gymnasium`:
+
+```python
+import gymnasium as gym
+from sphinxsim.rl import build_rl_preset_spec
+
+spec = build_rl_preset_spec("dambreak_baffle", execution_mode="episodic")
+env = gym.make("SPHinXsim-v0", spec=spec, project_root=".", workspace=".build-temp/rl")
+obs, info = env.reset(seed=0)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+env.close()
+```
+
+Two stepping backends share the same `gymnasium.Env` contract:
+
+- **`execution_mode: "episodic"`**: patches bounded `SimulationConfig` controls
+  before each episode/step and extracts observations and rewards from VTP and
+  observer `.dat` outputs without requiring any C++ rebuild.
+- **`execution_mode: "step_by"`**: retains a live `SPHSimulation` instance in
+  memory and advances physical time via `stepBy(control_dt)`. When built with
+  `SPHINXSIM_PROJECT=ON`, `project/extra_src/` exposes `getPhysicalTime()`,
+  `setSimbodyForce()`, and `getSimbodyState()` for live closed-loop Simbody
+  rigid-body actuation and state observation.
+
+Inside `sphinxsim shell`, inspect and step any Gymnasium RL environment
+interactively (synchronized with `preview --watch` when active):
+
+```text
+sphinxsim> init project/2d_dambreak_baffle_rl case.json
+sphinxsim> rl init --preset dambreak_baffle
+sphinxsim> rl info
+sphinxsim> rl reset --seed 42
+sphinxsim> rl step 0.25
+sphinxsim> rl rollout --episodes 6 --policy cem
+sphinxsim> rl close
+```
+
+For durable background RL runs with approval, checkpoints, reports, and
+candidate promotion, use `sphinxsim agent start --kind rl --spec rl-spec.json`
+followed by `approve`, `status`, `report`, and `promote`. This preserves AgentCAE's
+core rule: models and policies choose bounded parameters or actions, while Python
+and C++ own validation, simulation, metric extraction, persistence, and safety limits.

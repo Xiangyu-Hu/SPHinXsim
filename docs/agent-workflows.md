@@ -20,7 +20,7 @@ Follow the platform [installation guide](installation.md) to build the native
 bindings. On Linux and macOS, install the optional features you need:
 
 ```sh
-python -m pip install '.[dev,cad,mcp,results,visualization]'
+python -m pip install '.[dev,cad,mcp,results,rl,visualization]'
 sphinxsim --help
 python -m sphinxsim --help
 ```
@@ -76,6 +76,8 @@ sphinxsim compile specification.json -o reviewed-config.json --json
 sphinxsim geometry recipe.json -o project/models/candidate --json
 sphinxsim results project/config.json --output-dir project/run_01 --root /workspace --json
 sphinxsim results project/config.json --output-dir project/run_01 --save-bundle project/cycles_bundle --color-by Velocity --root /workspace --json
+sphinxsim rl info rl-spec.json --root /workspace --json
+sphinxsim rl rollout rl-spec.json --episodes 6 --policy cem --root /workspace --json
 ```
 
 Compilation accepts `{ "version": 1, "configuration": <native configuration> }`.

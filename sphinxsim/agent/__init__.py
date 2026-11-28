@@ -44,6 +44,7 @@ from .presets import (
     create_column_collapse_task,
     create_friction_angle_column_collapse_task,
     create_friction_angle_sweep_task,
+    create_parameterized_analysis_task,
     create_runout_analysis_column_collapse_task,
 )
 from .calibration import (
@@ -54,9 +55,26 @@ from .calibration import (
     CalibrationObservation,
     CalibrationSpec,
     Monotonicity,
+    ObjectiveGoal,
     ObjectiveSpec,
+    ParameterPatchTarget,
     ParameterSpec,
     SearchPolicy,
+    SearchPolicyKind,
+)
+from .search_policies import (
+    CoordinateSearchPolicy,
+    GridSweepPolicy,
+    NelderMeadSearchPolicy,
+    resolve_search_policy,
+)
+from .time_series_extractors import (
+    CompiledTimeSeriesExtractor,
+    TimeSeriesExtractorCompiler,
+    TimeSeriesExtractorResult,
+    TimeSeriesExtractorSpec,
+    TimeSeriesOutputSpec,
+    TimeSeriesReduction,
 )
 from .capabilities import CapabilityRegistry, build_capability_registry
 from .tools import ToolRegistry, build_builtin_tool_registry
@@ -76,12 +94,6 @@ from .calibration_workflow import (
     CalibrationWorkflowDefinition,
     DeterministicCalibrationWorkflow,
     MockColumnCollapseCalibrationPlanner,
-)
-from .langgraph_workflow import (
-    CalibrationGraph,
-    CalibrationGraphState,
-    build_calibration_graph,
-    open_sqlite_calibration_graph,
 )
 from .planner_context import PlannerContext, PlannerContextBuilder, PlannerEvidence
 from .structured_planner import (
@@ -106,13 +118,6 @@ from .replanning import (
     ReplanningRequest,
     StructuredReplanner,
 )
-from .service import (
-    AgentCAEAgentService,
-    AgentServiceError,
-    AgentServiceStatus,
-    CalibrationPlanSummary,
-)
-from .runtime import AgentRuntime, AgentRuntimeSettings
 from .analysis_plan import AnalysisPlan
 from .preview_review import (
     MockPreviewReviewer,
@@ -148,12 +153,62 @@ from .extractor_planner import (
     ProviderExtractorPlannerClient,
     StructuredExtractorPlanner,
 )
-from .facade import (
-    AgentCAE,
-    AgentCAEBestResult,
-    AgentCAEIterationReport,
-    AgentCAEReport,
-)
+try:
+    from .langgraph_workflow import (
+        CalibrationGraph,
+        CalibrationGraphState,
+        build_calibration_graph,
+        open_sqlite_calibration_graph,
+    )
+    from .service import (
+        AgentCAEAgentService,
+        AgentServiceError,
+        AgentServiceStatus,
+        CalibrationPlanSummary,
+    )
+    from .runtime import AgentRuntime, AgentRuntimeSettings
+    from .facade import (
+        AgentCAE,
+        AgentCAEBestResult,
+        AgentCAEIterationReport,
+        AgentCAEReport,
+    )
+    from .rl_workflow import (
+        DeterministicRLWorkflow,
+        MockRLWorkflowPlanner,
+        RLAgentService,
+        RLWorkflowDefinition,
+        RLWorkflowResult,
+        StaticRLPlanner,
+        build_rl_graph,
+        open_sqlite_rl_graph,
+    )
+except ModuleNotFoundError as _exc:
+    if _exc.name and _exc.name.split(".")[0] != "langgraph":
+        raise
+    _LANGGRAPH_IMPORT_ERROR = _exc
+
+    def __getattr__(name: str):
+        if name in {
+            "CalibrationGraph",
+            "CalibrationGraphState",
+            "build_calibration_graph",
+            "open_sqlite_calibration_graph",
+            "AgentCAEAgentService",
+            "AgentServiceError",
+            "AgentServiceStatus",
+            "CalibrationPlanSummary",
+            "AgentRuntime",
+            "AgentRuntimeSettings",
+            "AgentCAE",
+            "AgentCAEBestResult",
+            "AgentCAEIterationReport",
+            "AgentCAEReport",
+        }:
+            raise ModuleNotFoundError(
+                f"{name} requires langgraph; install sphinxsim dependencies"
+            ) from _LANGGRAPH_IMPORT_ERROR
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "AgentAnalysis",
@@ -255,6 +310,20 @@ __all__ = [
     "TimeSelection",
     "VTPPositionReader",
     "Monotonicity",
+    "ObjectiveGoal",
+    "ParameterPatchTarget",
+    "SearchPolicyKind",
+    "CoordinateSearchPolicy",
+    "GridSweepPolicy",
+    "NelderMeadSearchPolicy",
+    "resolve_search_policy",
+    "CompiledTimeSeriesExtractor",
+    "TimeSeriesExtractorCompiler",
+    "TimeSeriesExtractorResult",
+    "TimeSeriesExtractorSpec",
+    "TimeSeriesOutputSpec",
+    "TimeSeriesReduction",
+    "create_parameterized_analysis_task",
     "MockColumnCollapseCalibrationPlanner",
     "MockStructuredPlannerClient",
     "MockReplanningClient",

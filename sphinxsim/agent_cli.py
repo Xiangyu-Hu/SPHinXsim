@@ -37,8 +37,19 @@ def configure_agent_parser(subparsers, project_root: Path) -> None:
     commands = agent.add_subparsers(dest="agent_command", required=True)
 
     start = commands.add_parser("start", help="Plan and start a new Agent workflow.")
-    start.add_argument("prompt", help="English simulation objective.")
+    start.add_argument("prompt", nargs="?", default="", help="English simulation or RL objective.")
     start.add_argument("--workflow-id", default=None)
+    start.add_argument(
+        "--kind",
+        choices=("auto", "calibration", "optimization", "sweep", "rl"),
+        default="auto",
+        help="Workflow family: auto (default), calibration, optimization, sweep, or rl.",
+    )
+    start.add_argument(
+        "--spec",
+        default=None,
+        help="JSON file defining a CalibrationWorkflowDefinition or RLWorkflowDefinition.",
+    )
     start.add_argument("--planner", default=None, help=argparse.SUPPRESS)
     start.add_argument(
         "--replanner",
@@ -155,9 +166,20 @@ def cmd_agent_start(args: argparse.Namespace) -> int:
     runtime = AgentRuntime(args.agent_project_root, args.workspace)
     workflow_id = args.workflow_id or f"agent_{uuid4().hex[:12]}"
     try:
+        spec_payload = (
+            json.loads(Path(args.spec).read_text(encoding="utf-8"))
+            if getattr(args, "spec", None)
+            else None
+        )
+        prompt_text = args.prompt.strip()
+        if not prompt_text and spec_payload is not None:
+            prompt_text = f"Execute {spec_payload.get('workflow_kind', args.kind)} workflow from {Path(args.spec).name}."
+        if not prompt_text:
+            raise ValueError("Provide a non-empty prompt or --spec FILE")
         configured_provider = normalize_llm_provider()
         settings = AgentRuntimeSettings(
             workflow_id=workflow_id,
+            workflow_kind=args.kind,
             planner_provider=args.planner or configured_provider,
             replanner_provider=args.replanner or configured_provider,
             generation_provider=args.generation_provider or configured_provider,
@@ -166,10 +188,15 @@ def cmd_agent_start(args: argparse.Namespace) -> int:
             command_timeout=args.timeout,
             analysis_plan=(json.loads(Path(args.analysis_plan).read_text(encoding="utf-8"))
                            if getattr(args, "analysis_plan", None) else None),
+            workflow_spec=spec_payload,
         )
         runtime.save_settings(settings)
-        status = runtime.create_service(settings, starting=True).start(
-            args.prompt,
+        status = runtime.create_service(
+            settings,
+            starting=True,
+            prompt_hint=prompt_text,
+        ).start(
+            prompt_text,
             workflow_id=workflow_id,
         )
         if not args.json:
@@ -289,7 +316,14 @@ def cmd_agent_promote(args: argparse.Namespace) -> int:
 
         choice = str(args.candidate).strip().lower()
         if choice == "best":
-            selected = min(iterations, key=lambda item: item["absolute_error"])
+            selected = min(
+                iterations,
+                key=lambda item: (
+                    item["objective_loss"]
+                    if item.get("objective_loss") is not None
+                    else item["absolute_error"]
+                ),
+            )
         else:
             idx = int(choice)
             selected = next((item for item in iterations if item["iteration"] == idx), None)

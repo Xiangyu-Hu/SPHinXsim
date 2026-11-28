@@ -63,6 +63,10 @@ TOOLS = {
         "config_file": PATH, "body_name": {"type": "string", "minLength": 1},
         "friction_angle_degrees": {"type": "number", "minimum": 0, "exclusiveMaximum": 90}},
         ["config_file", "body_name", "friction_angle_degrees"])),
+    "apply_parameter_patches": ("Apply one or more deterministic parameter patches to a workspace configuration and validate admission.", schema({
+        "config_file": PATH,
+        "patches": {"type": "array", "minItems": 1, "maxItems": 64, "items": OBJECT}},
+        ["config_file", "patches"])),
     "analyze_result": ("Evaluate a declared runout or declarative analysis on explicit saved solver output.", schema({
         "config_file": PATH, "output_dir": PATH, "analysis_plan": OBJECT}, ["config_file", "output_dir", "analysis_plan"])),
     "compare_results": ("Compare completed runout measurements with an explicit target.", schema({
@@ -108,6 +112,13 @@ TOOLS = {
         "no_overlay": {"type": "boolean"},
         "save_bundle": PATH,
         "save_blend": PATH}, ["config_file", "output_dir"])),
+    "rl_env_inspect": ("Validate a SPHinXsim Gymnasium RLEnvSpec and report its action_space, observation_space, and reward contract.", schema({
+        "spec": OBJECT, "preset": {"type": "string", "minLength": 1, "maxLength": 128}, "config_file": PATH})),
+    "rl_rollout": ("Execute a bounded Gymnasium rollout (random, zero, cem, or cem_linear) on a validated RLEnvSpec inside the workspace.", schema({
+        "spec": OBJECT, "workspace": PATH,
+        "episodes": {"type": "integer", "minimum": 1, "maximum": 200},
+        "policy": {"enum": ["cem", "cem_linear", "random", "zero"]},
+        "seed": {"type": "integer"}}, ["spec"])),
     "workbench": ("Inspect the connected Workbench draft, propose a revision-bound edit, or observe an explicit workflow.", schema({
         "operation": {"enum": ["status", "propose", "observe"]}, "revision": {"type": "string"},
         "configuration": OBJECT, "instruction": {"type": "string"}, "workflow_id": {"type": "string"}}, ["operation"])),
@@ -188,9 +199,9 @@ class Operations:
                     "payload": arguments["configuration"], "instruction": arguments["instruction"]})
             return client.observe(arguments["workflow_id"])
         if name in ("config_generate", "config_update", "config_propose", "config_read", "config_patch",
-                    "config_restore", "case_prepare", "set_friction_angle", "analyze_result",
-                    "compare_results", "results_render", "templates", "template_init",
-                    "search_docs", "results_summary"):
+                    "config_restore", "case_prepare", "set_friction_angle", "apply_parameter_patches",
+                    "analyze_result", "compare_results", "results_render", "templates", "template_init",
+                    "search_docs", "results_summary", "rl_env_inspect", "rl_rollout"):
             from .runtime.agent_tools import call
             return call(self, name, arguments)
         if name == "job_wait":

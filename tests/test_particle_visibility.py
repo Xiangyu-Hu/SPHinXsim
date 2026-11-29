@@ -605,6 +605,7 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         renderer = plotter.renderers[0]
         default_w, default_h = bar.GetWidth(), bar.GetHeight()
         assert bar.GetOrientation() == 0
+        assert bar.GetBarRatio() == pytest.approx(0.375)
         assert bar.GetUnconstrainedFontSize()
         assert bar.GetTitleTextProperty().GetFontSize() == 12
 
@@ -681,8 +682,14 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         assert bar.GetOrientation() == 0
         assert bar.GetPosition()[1] > 0.75
 
-        # 3. Dragging near the LEFT boundary flips the legend to Vertical
-        left_edge = widget_point_for_norm(0.04, 0.50)
+        # 3. Dragging near the LEFT boundary flips to Vertical, docks to left margin (0.03),
+        #    and matches horizontal colored-strip thickness & length
+        h_left, h_bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        h_right, h_top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        horiz_strip_len = h_right - h_left
+        horiz_strip_thick = (h_top - h_bottom) * bar.GetBarRatio()
+
+        left_edge = widget_point_for_norm(0.08, 0.50)
         QtTest.QTest.mousePress(
             plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
         )
@@ -690,7 +697,22 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=left_edge)
         app.processEvents()
         assert bar.GetOrientation() == 1
+        assert bar.GetBarRatio() == pytest.approx(0.305)
+        assert bar.GetPosition()[0] == pytest.approx(0.03)
         assert bar.GetHeight() > bar.GetWidth()
+        v_left, v_bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        v_right, v_top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        vert_box_len = v_top - v_bottom
+        vert_strip_thick = (v_right - v_left) * bar.GetBarRatio()
+        assert vert_strip_thick == pytest.approx(horiz_strip_thick, rel=0.06)
+        assert vert_box_len == pytest.approx(horiz_strip_len, rel=0.08)
+
+        vert_base_w, vert_base_h = bar.GetWidth(), bar.GetHeight()
+        controller.set_scalar_bar_font_size("GranularBody", 16)
+        assert bar.GetPosition()[0] == pytest.approx(0.03)
+        assert bar.GetWidth() == pytest.approx(vert_base_w * (16 / 12))
+        assert bar.GetHeight() == pytest.approx(vert_base_h * (16 / 12))
+        controller.set_scalar_bar_font_size("GranularBody", 12)
 
         # 4. Dragging back to the interior restores Horizontal orientation
         mid_center = widget_point_for_norm(0.50, 0.50)
@@ -703,8 +725,9 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         assert bar.GetOrientation() == 0
         assert bar.GetWidth() > bar.GetHeight()
 
-        # 5. Dragging near the RIGHT boundary also flips to Vertical and persists across frame updates
-        right_edge = widget_point_for_norm(0.96, 0.55)
+        # 5. Dragging near the RIGHT boundary flips to Vertical, docks right edge to 0.97,
+        #    and stays right-aligned across font size and frame updates
+        right_edge = widget_point_for_norm(0.92, 0.55)
         QtTest.QTest.mousePress(
             plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
         )
@@ -712,6 +735,10 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=right_edge)
         app.processEvents()
         assert bar.GetOrientation() == 1
+        assert bar.GetPosition()[0] + bar.GetWidth() == pytest.approx(0.97)
+        controller.set_scalar_bar_font_size("GranularBody", 16)
+        assert bar.GetPosition()[0] + bar.GetWidth() == pytest.approx(0.97)
+        controller.set_scalar_bar_font_size("GranularBody", 12)
         saved_pos = bar.GetPosition()
 
         next_mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
@@ -729,4 +756,75 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
             event_filter.menu.close()
         plotter.close()
         app.processEvents()
+
+
+def test_long_variable_name_is_never_clipped_on_unmaximized_window():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(1100, 700), auto_update=False)
+    plotter.set_background("black")
+    controller = ParticleVisibility(plotter)
+    install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("clip-check", config)
+    try:
+        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        mesh.point_data["HourglassStressDivergence"] = [0.0, 1.0]
+        actor = plotter.add_mesh(
+            mesh, name="particle-preview-GranularBody", color="black", opacity=0.0
+        )
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.set_colour("GranularBody", "HourglassStressDivergence")
+
+        # Shrink window to unmaximized size and let resize relayout settle
+        plotter.app_window.resize(680, 460)
+        for _ in range(5):
+            app.processEvents()
+        plotter.render()
+        app.processEvents()
+
+        rw_w, rw_h = plotter.render_window.GetSize()
+        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
+        assert t_left >= 6.0
+        assert t_right <= rw_w - 6.0
+        assert t_top <= rw_h - 4.0
+
+        # Left vertical boundary: title left-aligns with bar left edge and stays unclipped
+        assert controller.move_scalar_bar("GranularBody", 0.05, 0.50) == "vertical"
+        app.processEvents()
+        renderer = plotter.renderers[0]
+        bar = controller.scalar_bars["GranularBody"]
+        bar_left_px, _ = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
+        assert t_left == pytest.approx(bar_left_px, abs=1.5)
+        assert t_right <= rw_w - 6.0
+        img_left = plotter.screenshot(return_img=True)
+        _, xs_left = np.where(np.any(img_left > 15, axis=2))
+        assert xs_left.min() >= 6
+        assert xs_left.max() <= rw_w - 7
+
+        # Right vertical boundary: title right-aligns with bar right edge and stays unclipped
+        assert controller.move_scalar_bar("GranularBody", 0.50, 0.50) == "horizontal"
+        assert controller.move_scalar_bar("GranularBody", 0.95, 0.92) == "vertical"
+        app.processEvents()
+        bar_right_px, _ = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
+        assert t_right == pytest.approx(bar_right_px, abs=1.5)
+        assert t_left >= 6.0
+        assert t_top <= rw_h - 4.0
+        img_right = plotter.screenshot(return_img=True)
+        ys_right, xs_right = np.where(np.any(img_right > 15, axis=2))
+        assert xs_right.min() >= 6
+        assert xs_right.max() <= rw_w - 7
+        assert ys_right.min() >= 3
+    finally:
+        plotter.close()
+        app.processEvents()
+
 

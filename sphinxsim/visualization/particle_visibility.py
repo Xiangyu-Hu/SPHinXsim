@@ -33,12 +33,16 @@ _SCALAR_BAR_FONT_PRESETS: tuple[tuple[str, int], ...] = (
     ("Large (16)", 16),
     ("Extra Large (20)", 20),
 )
+_DEFAULT_VIEWPORT_ASPECT = 1400.0 / 800.0
 _HORIZONTAL_BASE_WIDTH = 0.19
 _HORIZONTAL_BASE_HEIGHT = 0.10
-_VERTICAL_BASE_WIDTH = 0.095
-_VERTICAL_BASE_HEIGHT = 0.34
+_HORIZONTAL_BAR_RATIO = 0.375
+_VERTICAL_BAR_RATIO = 0.305
+_VERTICAL_SHORT_AXIS_HEIGHT_RATIO = 0.120
+_VERTICAL_LONG_AXIS_WIDTH_RATIO = 1.042
+_VERTICAL_EDGE_MARGIN = 0.03
 _VERTICAL_ENTER_MARGIN = 0.10
-_VERTICAL_EXIT_MARGIN = 0.13
+_VERTICAL_EXIT_MARGIN = 0.14
 _VIEWPORT_CLAMP_MARGIN = 0.015
 _PARTICLE_PALETTES = {
     _DEFAULT_PALETTE: (
@@ -92,6 +96,8 @@ class ParticleVisibility:
         self._point_mappers: dict[str, tuple[Any, Any]] = {}
         self._particle_meshes: dict[str, Any] = {}
         self.scalar_bars: dict[str, Any] = {}
+        self.scalar_bar_titles: dict[str, Any] = {}
+        self._scalar_bar_title_bounds: dict[str, tuple[float, float, float, float]] = {}
         self.scalar_bar_font_sizes: dict[str, int] = {}
         self.scalar_bar_positions: dict[str, tuple[float, float]] = {}
         self.scalar_bar_orientations: dict[str, str] = {}
@@ -411,6 +417,18 @@ class ParticleVisibility:
         self._layout_scalar_bars()
         self.plotter.render()
 
+    def _renderer_aspect_ratio(self) -> float:
+        try:
+            rw_w, rw_h = self.plotter.render_window.GetSize()
+            vx0, vy0, vx1, vy1 = self.plotter.renderers[0].GetViewport()
+            vp_w = float(rw_w) * float(vx1 - vx0)
+            vp_h = float(rw_h) * float(vy1 - vy0)
+            if np.isfinite(vp_w) and np.isfinite(vp_h) and vp_w > 1.0 and vp_h > 1.0:
+                return float(np.clip(vp_w / vp_h, 0.5, 4.0))
+        except Exception:
+            pass
+        return _DEFAULT_VIEWPORT_ASPECT
+
     def scalar_bar_dimensions(
         self,
         body: str,
@@ -422,13 +440,34 @@ class ParticleVisibility:
         scale = float(font_size) / float(_DEFAULT_SCALAR_BAR_FONT_SIZE)
         orient = orientation or self.scalar_bar_orientations.get(body, "horizontal")
         if orient == "vertical":
-            width = min(0.32, _VERTICAL_BASE_WIDTH * scale)
-            height = min(0.75, _VERTICAL_BASE_HEIGHT * scale)
+            aspect = self._renderer_aspect_ratio()
+            base_width = float(np.clip(_VERTICAL_SHORT_AXIS_HEIGHT_RATIO / aspect, 0.04, 0.12))
+            base_height = float(
+                np.clip(
+                    _HORIZONTAL_BASE_WIDTH * _VERTICAL_LONG_AXIS_WIDTH_RATIO * aspect,
+                    0.24,
+                    0.42,
+                )
+            )
+            width = min(0.28, base_width * scale)
+            height = min(0.75, base_height * scale)
             return width, height
         width = min(0.55, _HORIZONTAL_BASE_WIDTH * scale)
         base_height = min(_HORIZONTAL_BASE_HEIGHT, 0.8 / max(1, unmoved_count))
         height = min(0.28, base_height * scale)
         return width, height
+
+    def _vertical_top_margin(self, body: str) -> float:
+        font_size = self.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE)
+        try:
+            _, rw_h = self.plotter.render_window.GetSize()
+            _, vy0, _, vy1 = self.plotter.renderers[0].GetViewport()
+            vp_h = float(rw_h) * float(vy1 - vy0)
+            if np.isfinite(vp_h) and vp_h > 1.0:
+                return float(_VIEWPORT_CLAMP_MARGIN + (font_size + 6.0) / vp_h)
+        except Exception:
+            pass
+        return _VIEWPORT_CLAMP_MARGIN + 0.025
 
     def move_scalar_bar(
         self,
@@ -444,16 +483,9 @@ class ParticleVisibility:
         vy = float(np.clip(cursor_vy, 0.0, 1.0))
         prev_orient = self.scalar_bar_orientations.get(body, "horizontal")
 
-        horiz_w, _ = self.scalar_bar_dimensions(body, "horizontal")
-        tent_left = vx - float(grab_offset[0]) * horiz_w
-        tent_right = tent_left + horiz_w
-
         if prev_orient == "horizontal":
             near_side_edge = (
-                vx <= _VERTICAL_ENTER_MARGIN
-                or vx >= 1.0 - _VERTICAL_ENTER_MARGIN
-                or tent_left <= 0.025
-                or tent_right >= 0.975
+                vx <= _VERTICAL_ENTER_MARGIN or vx >= 1.0 - _VERTICAL_ENTER_MARGIN
             )
             new_orient = "vertical" if near_side_edge else "horizontal"
         else:
@@ -469,10 +501,21 @@ class ParticleVisibility:
             u = float(np.clip(grab_offset[0], 0.0, 1.0))
             v = float(np.clip(grab_offset[1], 0.0, 1.0))
 
-        max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
-        max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - _VIEWPORT_CLAMP_MARGIN)
-        pos_x = float(np.clip(vx - u * width, _VIEWPORT_CLAMP_MARGIN, max_x))
+        top_margin = (
+            self._vertical_top_margin(body)
+            if new_orient == "vertical"
+            else _VIEWPORT_CLAMP_MARGIN
+        )
+        max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - top_margin)
         pos_y = float(np.clip(vy - v * height, _VIEWPORT_CLAMP_MARGIN, max_y))
+        if new_orient == "vertical":
+            if vx < 0.5:
+                pos_x = _VERTICAL_EDGE_MARGIN
+            else:
+                pos_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - _VERTICAL_EDGE_MARGIN - width)
+        else:
+            max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
+            pos_x = float(np.clip(vx - u * width, _VIEWPORT_CLAMP_MARGIN, max_x))
 
         self.scalar_bar_orientations[body] = new_orient
         self.scalar_bar_positions[body] = (pos_x, pos_y)
@@ -484,11 +527,105 @@ class ParticleVisibility:
         bar = self.scalar_bars.pop(body, None)
         if bar is not None:
             self.plotter.renderers[0].RemoveActor(bar)
+        title_actor = self.scalar_bar_titles.pop(body, None)
+        if title_actor is not None:
+            self.plotter.renderers[0].RemoveActor(title_actor)
+        self._scalar_bar_title_bounds.pop(body, None)
         self._layout_scalar_bars()
 
     def _clear_scalar_bars(self) -> None:
         for body in list(self.scalar_bars):
             self._remove_scalar_bar(body)
+
+    def _update_scalar_bar_title(
+        self,
+        body: str,
+        bar: Any,
+        *,
+        orientation: str,
+        pos_x: float,
+        pos_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        title_actor = self.scalar_bar_titles.get(body)
+        if title_actor is None:
+            self._scalar_bar_title_bounds.pop(body, None)
+            return
+        title_text = bar.GetTitle() or ""
+        title_actor.SetInput(title_text)
+        visible = bool(bar.GetVisibility()) and bool(title_text)
+        title_actor.SetVisibility(visible)
+        if not visible:
+            self._scalar_bar_title_bounds.pop(body, None)
+            return
+
+        tp = title_actor.GetTextProperty()
+        tp.ShallowCopy(bar.GetTitleTextProperty())
+        tp.SetOpacity(1.0)
+        tp.SetJustificationToLeft()
+        tp.SetVerticalJustificationToBottom()
+        title_actor.GetPositionCoordinate().SetCoordinateSystemToDisplay()
+
+        renderer = self.plotter.renderers[0]
+        rw_w, rw_h = self.plotter.render_window.GetSize()
+        vx0, vy0, vx1, vy1 = renderer.GetViewport()
+        rx0 = float(vx0) * float(rw_w)
+        ry0 = float(vy0) * float(rw_h)
+        rw = max(1.0, float(vx1 - vx0) * float(rw_w))
+        rh = max(1.0, float(vy1 - vy0) * float(rw_h))
+
+        size = [0.0, 0.0]
+        title_actor.GetSize(renderer, size)
+        title_w = max(0.0, float(size[0]))
+        title_h = max(float(tp.GetFontSize()), float(size[1]))
+
+        bar_left_px = rx0 + pos_x * rw
+        bar_right_px = rx0 + (pos_x + width) * rw
+        bar_bot_px = ry0 + pos_y * rh
+        bar_top_px = ry0 + (pos_y + height) * rh
+
+        font_size = tp.GetFontSize()
+        label_font_size = bar.GetLabelTextProperty().GetFontSize()
+
+        if orientation == "vertical":
+            if pos_x + width * 0.5 < 0.5:
+                desired_x = bar_left_px
+            else:
+                desired_x = bar_right_px - title_w
+            desired_y = bar_top_px - round(0.15 * font_size)
+        else:
+            desired_x = 0.5 * (bar_left_px + bar_right_px) - 0.5 * title_w
+            if (
+                pos_x + width >= 1.0 - _VERTICAL_EDGE_MARGIN - 0.01
+                and desired_x + title_w > bar_right_px
+            ):
+                desired_x = bar_right_px - title_w
+            elif pos_x <= _VERTICAL_EDGE_MARGIN + 0.01 and desired_x < bar_left_px:
+                desired_x = bar_left_px
+            desired_y = (
+                bar_bot_px
+                + (bar_top_px - bar_bot_px) * _HORIZONTAL_BAR_RATIO
+                + label_font_size
+                + max(4, round(0.35 * font_size))
+            )
+
+        pad_x = max(6.0, _VIEWPORT_CLAMP_MARGIN * rw)
+        min_x = rx0 + pad_x
+        max_x = max(min_x, rx0 + rw - pad_x - title_w)
+        title_x_px = float(np.clip(desired_x, min_x, max_x))
+
+        min_y = ry0 + 4.0
+        max_y = max(min_y, ry0 + rh - title_h - 4.0)
+        title_y_px = float(np.clip(desired_y, min_y, max_y))
+
+        title_actor.SetPosition(title_x_px, title_y_px)
+        self._scalar_bar_title_bounds[body] = (
+            title_x_px,
+            title_y_px,
+            title_x_px + title_w,
+            title_y_px + title_h,
+        )
 
     def _apply_scalar_bar_style(
         self,
@@ -507,23 +644,36 @@ class ParticleVisibility:
         title_prop = bar.GetTitleTextProperty()
         title_prop.SetFontSize(font_size)
         title_prop.SetItalic(False)
+        if body in self.scalar_bar_titles:
+            title_prop.SetOpacity(0.0)
         label_prop = bar.GetLabelTextProperty()
         label_prop.SetFontSize(label_font_size)
         label_prop.SetItalic(False)
 
         if orientation == "vertical":
             bar.SetOrientationToVertical()
+            bar.SetBarRatio(_VERTICAL_BAR_RATIO)
             if pos_x + width * 0.5 > 0.5:
                 bar.SetTextPositionToPrecedeScalarBar()
             else:
                 bar.SetTextPositionToSucceedScalarBar()
         else:
             bar.SetOrientationToHorizontal()
+            bar.SetBarRatio(_HORIZONTAL_BAR_RATIO)
             bar.SetTextPositionToSucceedScalarBar()
 
         bar.SetPosition(pos_x, pos_y)
         bar.SetWidth(width)
         bar.SetHeight(height)
+        self._update_scalar_bar_title(
+            body,
+            bar,
+            orientation=orientation,
+            pos_x=pos_x,
+            pos_y=pos_y,
+            width=width,
+            height=height,
+        )
 
     def _layout_scalar_bars(self) -> None:
         visible = [
@@ -532,7 +682,13 @@ class ParticleVisibility:
             if body not in self.hidden
         ]
         for body, bar in self.scalar_bars.items():
-            bar.SetVisibility(body not in self.hidden)
+            is_visible = body not in self.hidden
+            bar.SetVisibility(is_visible)
+            title_actor = self.scalar_bar_titles.get(body)
+            if title_actor is not None:
+                title_actor.SetVisibility(is_visible)
+            if not is_visible:
+                self._scalar_bar_title_bounds.pop(body, None)
 
         unmoved = [
             (body, bar)
@@ -565,10 +721,21 @@ class ParticleVisibility:
             orient = self.scalar_bar_orientations.get(body, "horizontal")
             width, height = self.scalar_bar_dimensions(body, orient)
             raw_x, raw_y = self.scalar_bar_positions[body]
-            max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
-            max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - _VIEWPORT_CLAMP_MARGIN)
-            pos_x = float(np.clip(raw_x, _VIEWPORT_CLAMP_MARGIN, max_x))
+            top_margin = (
+                self._vertical_top_margin(body)
+                if orient == "vertical"
+                else _VIEWPORT_CLAMP_MARGIN
+            )
+            max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - top_margin)
             pos_y = float(np.clip(raw_y, _VIEWPORT_CLAMP_MARGIN, max_y))
+            if orient == "vertical":
+                if raw_x + width * 0.5 < 0.5:
+                    pos_x = _VERTICAL_EDGE_MARGIN
+                else:
+                    pos_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - _VERTICAL_EDGE_MARGIN - width)
+            else:
+                max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
+                pos_x = float(np.clip(raw_x, _VIEWPORT_CLAMP_MARGIN, max_x))
             self.scalar_bar_positions[body] = (pos_x, pos_y)
             self._apply_scalar_bar_style(
                 body,
@@ -630,7 +797,11 @@ class ParticleVisibility:
         low, high = self.rescale_ranges.get((body, field), (low, high))
 
         from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
-        from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+        from vtkmodules.vtkRenderingCore import (
+            vtkColorTransferFunction,
+            vtkRenderer,
+            vtkTextActor,
+        )
 
         colour_map = vtkColorTransferFunction()
         colour_map.SetColorSpaceToRGB()
@@ -660,11 +831,16 @@ class ParticleVisibility:
         mapper.SetLookupTable(colour_map)
         mapper.SetScalarRange(low, high)
         mapper.ScalarVisibilityOn()
+        renderer = self.plotter.renderers[0]
         bar = self.scalar_bars.get(body)
         if bar is None:
             bar = vtkScalarBarActor()
             self.scalar_bars[body] = bar
-            self.plotter.renderers[0].AddActor(bar)
+            renderer.AddActor(bar)
+        if body not in self.scalar_bar_titles and isinstance(renderer, vtkRenderer):
+            title_actor = vtkTextActor()
+            self.scalar_bar_titles[body] = title_actor
+            renderer.AddActor(title_actor)
         bar.SetLookupTable(colour_map)
         bar.SetTitle(f"{body}: {field}" + (" magnitude" if vector else ""))
         bar.SetNumberOfLabels(3)
@@ -726,6 +902,11 @@ class ParticleVisibility:
             right, top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
             if left <= x <= right and bottom <= y <= top:
                 return body
+            t_bounds = self._scalar_bar_title_bounds.get(body)
+            if t_bounds is not None:
+                t_left, t_bottom, t_right, t_top = t_bounds
+                if t_left <= x <= t_right and t_bottom <= y <= t_top:
+                    return body
         return None
 
 
@@ -742,6 +923,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             self.pressed = None
             self.dragging_bar: dict[str, Any] | None = None
             self._hover_cursor_active = False
+            self._resize_pending = False
             self.menu = None
 
         def _display_coords(self, pos: Any) -> tuple[float, float] | None:
@@ -873,6 +1055,18 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                         QtCore.QTimer.singleShot(
                             0, lambda: show_menu(body, global_pos, scene_key)
                         )
+            elif event_type == QtCore.QEvent.Type.Resize:
+                if controller.scalar_bars and not self._resize_pending:
+                    self._resize_pending = True
+                    scene_key = controller.scene_key
+
+                    def relayout_after_resize() -> None:
+                        self._resize_pending = False
+                        if scene_key == controller.scene_key and controller.scalar_bars:
+                            controller._layout_scalar_bars()
+                            controller.plotter.render()
+
+                    QtCore.QTimer.singleShot(0, relayout_after_resize)
             elif event_type == QtCore.QEvent.Type.Leave:
                 if self.dragging_bar is None and self._hover_cursor_active:
                     widget.unsetCursor()

@@ -4018,6 +4018,7 @@ def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_conf
     controller._layout_scalar_bars()
 
     bar.SetOrientationToHorizontal.assert_called()
+    assert bar.SetBarRatio.call_args.args[0] == pytest.approx(0.375)
     assert bar.SetWidth.call_args.args[0] == pytest.approx(0.19)
     assert bar.SetHeight.call_args.args[0] == pytest.approx(0.10)
     assert bar.GetTitleTextProperty.return_value.SetFontSize.call_args.args[0] == 12
@@ -4036,13 +4037,19 @@ def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_conf
     assert controller.move_scalar_bar("WaterBody", 0.50, 0.90) == "horizontal"
     assert controller.move_scalar_bar("WaterBody", 0.50, 0.08) == "horizontal"
 
-    # Moving near left or right boundary switches to vertical orientation
-    assert controller.move_scalar_bar("WaterBody", 0.05, 0.50) == "vertical"
+    # Moving near left or right boundary switches to vertical orientation, docks to 0.03 / 0.97,
+    # and matches strip dimensions
+    assert controller.move_scalar_bar("WaterBody", 0.08, 0.50) == "vertical"
     bar.SetOrientationToVertical.assert_called()
+    assert bar.SetBarRatio.call_args.args[0] == pytest.approx(0.305)
     w_vert, h_vert = bar.SetWidth.call_args.args[0], bar.SetHeight.call_args.args[0]
     assert h_vert > w_vert
+    assert w_vert == pytest.approx(0.0686, rel=0.05)
+    assert h_vert == pytest.approx(0.3465, rel=0.05)
+    assert bar.SetPosition.call_args.args[0] == pytest.approx(0.03)
 
-    # Moving back into interior restores horizontal orientation
+    # Moving back into interior restores horizontal orientation, and right edge docks to 0.97 - w
     assert controller.move_scalar_bar("WaterBody", 0.50, 0.50) == "horizontal"
-    assert controller.move_scalar_bar("WaterBody", 0.95, 0.50) == "vertical"
+    assert controller.move_scalar_bar("WaterBody", 0.92, 0.50) == "vertical"
+    assert bar.SetPosition.call_args.args[0] + bar.SetWidth.call_args.args[0] == pytest.approx(0.97)
 

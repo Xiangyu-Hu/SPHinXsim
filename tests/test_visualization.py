@@ -4053,3 +4053,203 @@ def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_conf
     assert controller.move_scalar_bar("WaterBody", 0.92, 0.50) == "vertical"
     assert bar.SetPosition.call_args.args[0] + bar.SetWidth.call_args.args[0] == pytest.approx(0.97)
 
+
+class TestOrientedBoxArrowGlyphs:
+    def test_2d_boundary_normal_and_region_transformed_xaxis_arrows_are_smaller_than_gravity(
+        self, fluid_config, tmp_path, monkeypatch
+    ):
+        import math
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = copy.deepcopy(fluid_config.model_dump(exclude_none=True))
+        data["geometries"]["system_domain"] = {
+            "lower_bound": [0.0, 0.0],
+            "upper_bound": [2.0, 4.0],
+        }
+        data["geometries"]["primitives"] = [
+            {
+                "name": "RefBox",
+                "type": "box",
+                "half_size": [0.1, 0.05],
+                "transform": {
+                    "translation": [1.0, 1.0],
+                    "rotation_angle": math.pi / 2.0,
+                },
+            }
+        ]
+        data["geometries"]["oriented_boxes"] = [
+            {
+                "name": "Inlet",
+                "type": "boundary",
+                "center": [0.0, 0.5],
+                "normal": [3.0, 4.0],
+                "radius": 0.1,
+            },
+            {
+                "name": "RotatedRegion",
+                "type": "region",
+                "half_size": [0.2, 0.1],
+                "transform": {
+                    "translation": [0.8, 0.6],
+                    "rotation_angle": math.pi / 3.0,
+                },
+            },
+            {
+                "name": "PrimitiveRegion",
+                "type": "region",
+                "primitive": "RefBox",
+            },
+            {
+                "name": "LargeWallRegion",
+                "type": "region",
+                "half_size": [1.0, 1.0],
+                "transform": {
+                    "translation": [1.0, 2.0],
+                    "rotation_angle": 0.0,
+                },
+            },
+        ]
+        data["gravity"] = [0.0, -9.81]
+        cfg = SimulationConfig(**data)
+        viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
+        centers = {
+            "Inlet": (0.0, 0.2, 0.4, 0.6, 0.0, 0.0),
+            "RotatedRegion": (0.7, 0.9, 0.5, 0.7, 0.0, 0.0),
+            "PrimitiveRegion": (0.9, 1.1, 0.9, 1.1, 0.0, 0.0),
+            "LargeWallRegion": (0.0, 2.0, 1.0, 3.0, 0.0, 0.0),
+        }
+        monkeypatch.setattr(
+            viz, "_load_oriented_box_mesh", lambda ob, _vtp: _FakeMesh(centers[ob.name])
+        )
+
+        fake_plotter = _FakePlotter()
+        with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
+            viz._populate_plotter(fake_plotter, vtp_dir=None)
+
+        gravity_arrow = next(
+            c["mesh"] for c in fake_plotter.mesh_calls if c.get("label") == "Gravity"
+        )
+        inlet_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-Inlet"
+        )
+        region_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-RotatedRegion"
+        )
+        prim_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-PrimitiveRegion"
+        )
+        large_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-LargeWallRegion"
+        )
+
+        assert inlet_call["mesh"]["direction"] == pytest.approx((0.6, 0.8, 0.0))
+        assert inlet_call["mesh"]["start"] == pytest.approx((0.1, 0.5, 0.0))
+        assert region_call["mesh"]["direction"] == pytest.approx(
+            (math.cos(math.pi / 3.0), math.sin(math.pi / 3.0), 0.0)
+        )
+        assert prim_call["mesh"]["direction"] == pytest.approx((0.0, 1.0, 0.0), abs=1e-12)
+
+        # Scaled with each box's own characteristic size (0.8 * box_size)
+        assert inlet_call["mesh"]["scale"] == pytest.approx(0.8 * (2.0 * 0.1))
+        assert region_call["mesh"]["scale"] == pytest.approx(0.8 * math.sqrt(0.4 * 0.2))
+        assert prim_call["mesh"]["scale"] == pytest.approx(0.8 * math.sqrt(0.2 * 0.1))
+        assert region_call["mesh"]["scale"] == pytest.approx(2.0 * prim_call["mesh"]["scale"])
+
+        # Large boxes cap at 0.75 * gravity_arrow_length so every box arrow stays < gravity
+        assert large_call["mesh"]["scale"] == pytest.approx(0.75 * gravity_arrow["scale"])
+        for call in (inlet_call, region_call, prim_call, large_call):
+            assert 0.0 < call["mesh"]["scale"] < gravity_arrow["scale"]
+
+    def test_3d_oriented_box_arrows_follow_rodrigues_transform_and_register_actors(
+        self, tmp_path, monkeypatch
+    ):
+        import math
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["system_domain"] = {
+            "lower_bound": [0.0, 0.0, 0.0],
+            "upper_bound": [1.0, 2.0, 1.0],
+        }
+        data["geometries"]["shapes"] = [
+            {
+                "name": "WaterBody",
+                "type": "bounding_box",
+                "lower_bound": [0.0, 0.0, 0.0],
+                "upper_bound": [0.4, 0.2, 0.4],
+            },
+            {
+                "name": "WallBoundary",
+                "type": "bounding_box",
+                "lower_bound": [-0.05, -0.05, -0.05],
+                "upper_bound": [1.05, 1.05, 1.05],
+            },
+        ]
+        data["geometries"]["oriented_boxes"] = [
+            {
+                "name": "Inlet",
+                "type": "boundary",
+                "center": [0.0, 0.1, 0.2],
+                "normal": [0.0, 0.0, -2.0],
+                "radius": 0.05,
+            },
+            {
+                "name": "YawedRegion",
+                "type": "region",
+                "half_size": [0.1, 0.1, 0.1],
+                "transform": {
+                    "translation": [0.5, 0.5, 0.5],
+                    "rotation_angle": math.pi / 2.0,
+                    "rotation_axis": [0.0, 1.0, 0.0],
+                },
+            },
+            {
+                "name": "SurfaceBoundary",
+                "type": "boundary",
+                "center": [0.5, 0.8, 0.5],
+                "normal": [0.0, -1.0, 0.0],
+                "surface_half_size": [0.06, 0.15],
+            },
+        ]
+        data["gravity"] = [0.0, -9.81, 0.0]
+        cfg = SimulationConfig(**data)
+        viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
+        monkeypatch.setattr(
+            viz,
+            "_load_oriented_box_mesh",
+            lambda ob, _vtp: _FakeMesh((0.4, 0.6, 0.4, 0.6, 0.4, 0.6)),
+        )
+
+        class _TrackingPlotter(_FakePlotter):
+            def add_mesh(self, mesh, **kwargs):
+                super().add_mesh(mesh, **kwargs)
+                return SimpleNamespace(mesh=mesh, kwargs=kwargs)
+
+        plotter = _TrackingPlotter()
+        with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
+            viz._populate_plotter(plotter, vtp_dir=None)
+
+        inlet_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-Inlet"
+        )
+        region_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-YawedRegion"
+        )
+        surface_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-SurfaceBoundary"
+        )
+        gravity_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("label") == "Gravity"
+        )
+
+        assert inlet_arrow["direction"] == pytest.approx((0.0, 0.0, -1.0))
+        assert inlet_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.05))
+        # +90 deg around +Y maps +X -> -Z
+        assert region_arrow["direction"] == pytest.approx((0.0, 0.0, -1.0), abs=1e-12)
+        assert region_arrow["scale"] == pytest.approx(0.8 * 0.2)
+        assert surface_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.06))
+        assert surface_arrow["scale"] < gravity_arrow["scale"]
+        assert len(viz.preview_element_actors["geometries.oriented_boxes.0"]["visualization"]) == 2
+        assert len(viz.preview_element_actors["geometries.oriented_boxes.1"]["visualization"]) == 2
+
+

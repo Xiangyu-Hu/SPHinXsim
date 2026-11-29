@@ -67,6 +67,14 @@ class AgentRuntimeSettings(BaseModel):
         return "none" if value == "none" else normalize_llm_provider(value)
 
 
+def _resolve_mcp_root(project_root: Path, workspace: Path) -> Path:
+    """Return a shared MCP root, falling back to *workspace* across Windows drives."""
+    try:
+        return Path(os.path.commonpath([project_root, workspace]))
+    except ValueError:
+        return workspace
+
+
 class AgentRuntime:
     """Own one workspace's store, SQLite database, and runtime manifests."""
 
@@ -115,7 +123,7 @@ class AgentRuntime:
                 )
         adapter = MCPExecutionClient(
             cwd=self.project_root,
-            root=os.path.commonpath([self.project_root, self.workspace]),
+            root=_resolve_mcp_root(self.project_root, self.workspace),
             environment=environment,
             default_timeout=settings.command_timeout,
             control_dir=self.workspace / "execution" / settings.workflow_id,

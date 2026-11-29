@@ -143,6 +143,58 @@ def test_durable_rl_service_approve_sqlite_resume_report_and_promote(
     assert cli_cancelled["status"] == "cancelled"
 
 
+def test_agent_cli_cross_drive_workspace_fallback(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    """Simulate Windows cross-drive project_root (D:) vs tmp_path workspace (C:)."""
+    monkeypatch.setattr(
+        "sphinxsim.agent.runtime.os.path.commonpath",
+        lambda _paths: (_ for _ in ()).throw(ValueError("Paths don't have the same drive")),
+    )
+    spec_dict = _make_rl_workflow_spec(BAFFLE_CASE, episodes=2)
+    spec_file = tmp_path / "cross_drive_spec.json"
+    spec_file.write_text(json.dumps(spec_dict, indent=2), encoding="utf-8")
+    cli_ws = tmp_path / "cross_drive_ws"
+
+    assert (
+        main(
+            [
+                "agent",
+                "--workspace",
+                str(cli_ws),
+                "start",
+                "--kind",
+                "rl",
+                "--spec",
+                str(spec_file),
+                "--workflow-id",
+                "cross_drive_01",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    started = json.loads(capsys.readouterr().out)
+    assert started["workflow_kind"] == "rl"
+    assert started["awaiting_approval"] is True
+
+    from sphinxsim.agent.runtime import AgentRuntime
+
+    rt = AgentRuntime(PROJECT_ROOT, cli_ws)
+    svc = rt.create_service(rt.load_settings("cross_drive_01"), starting=False)
+    assert svc.workflow.command_adapter.root == cli_ws.resolve()
+    staged = svc.workflow.command_adapter.prepare_case(
+        BAFFLE_CASE, cli_ws / "staged" / "baffle.json"
+    )
+    assert staged.is_file()
+
+    assert main(["agent", "--workspace", str(cli_ws), "cancel", "cross_drive_01", "--json"]) == 0
+    cancelled = json.loads(capsys.readouterr().out)
+    assert cancelled["status"] == "cancelled"
+
+
 def test_cli_rl_info_and_mcp_inspect_operations(tmp_path: Path, capsys) -> None:
     case_copy = tmp_path / "baffle.json"
     case_copy.write_text(BAFFLE_CASE.read_text(encoding="utf-8"), encoding="utf-8")

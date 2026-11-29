@@ -576,3 +576,157 @@ def test_native_initialized_particle_colouring_persists_into_replay(tmp_path, mo
         )
     finally:
         plotter.close()
+
+
+def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(900, 650), auto_update=False)
+    controller = ParticleVisibility(plotter)
+    event_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("drag-scene", config)
+    try:
+        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        mesh.point_data["Damage"] = [0.0, 1.0]
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody", color="orange")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.set_colour("GranularBody", "Damage")
+        plotter.render()
+        app.processEvents()
+
+        bar = controller.scalar_bars["GranularBody"]
+        renderer = plotter.renderers[0]
+        default_w, default_h = bar.GetWidth(), bar.GetHeight()
+        assert bar.GetOrientation() == 0
+        assert bar.GetUnconstrainedFontSize()
+        assert bar.GetTitleTextProperty().GetFontSize() == 12
+
+        def widget_point_for_bar_center() -> QtCore.QPoint:
+            left, bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+            right, top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+            rw_w, rw_h = plotter.render_window.GetSize()
+            cx = 0.5 * (left + right)
+            cy = 0.5 * (bottom + top)
+            return QtCore.QPoint(
+                round(cx * plotter.width() / rw_w),
+                round((rw_h - cy) * plotter.height() / rw_h),
+            )
+
+        def widget_point_for_norm(nx: float, ny: float) -> QtCore.QPoint:
+            return QtCore.QPoint(
+                round(nx * plotter.width()),
+                round((1.0 - ny) * plotter.height()),
+            )
+
+        # 1. Right-click menu Font size preset ("Large (16)") scales bar width & height proportionally
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.qWait(40)
+        font_menu = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-font-size")
+        assert font_menu is not None
+        font_actions = {a.text(): a for a in font_menu.actions()}
+        assert font_actions["Medium (12)"].isChecked()
+        font_actions["Large (16)"].trigger()
+        assert bar.GetTitleTextProperty().GetFontSize() == 16
+        assert bar.GetWidth() == pytest.approx(default_w * (16 / 12))
+        assert bar.GetHeight() == pytest.approx(default_h * (16 / 12))
+        event_filter.menu.close()
+
+        # Custom font size dialog
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.qWait(40)
+        font_menu = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-font-size")
+        custom_action = next(
+            a for a in font_menu.actions() if a.objectName() == "sphinxsim-particle-font-size-custom"
+        )
+
+        def accept_custom_font():
+            dlg = QtWidgets.QApplication.activeModalWidget()
+            spin = dlg.findChild(QtWidgets.QSpinBox, "sphinxsim-particle-font-size-spinbox")
+            spin.setValue(18)
+            dlg.findChild(QtWidgets.QDialogButtonBox).button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok
+            ).click()
+
+        QtCore.QTimer.singleShot(0, accept_custom_font)
+        custom_action.trigger()
+        assert bar.GetTitleTextProperty().GetFontSize() == 18
+        assert bar.GetWidth() == pytest.approx(default_w * (18 / 12))
+        event_filter.menu.close()
+
+        # Reset back to Medium (12) for clean drag geometry assertions
+        controller.set_scalar_bar_font_size("GranularBody", 12)
+
+        # 2. Dragging with LeftButton does NOT rotate camera and keeps Horizontal at top/bottom/center
+        cam_before = tuple(tuple(p) for p in plotter.camera_position)
+        start = widget_point_for_bar_center()
+        top_center = widget_point_for_norm(0.50, 0.92)
+        QtTest.QTest.mousePress(plotter, QtCore.Qt.MouseButton.LeftButton, pos=start)
+        QtTest.QTest.mouseMove(plotter, top_center)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=top_center)
+        app.processEvents()
+
+        cam_after = tuple(tuple(p) for p in plotter.camera_position)
+        assert np.allclose(cam_after, cam_before)
+        assert bar.GetOrientation() == 0
+        assert bar.GetPosition()[1] > 0.75
+
+        # 3. Dragging near the LEFT boundary flips the legend to Vertical
+        left_edge = widget_point_for_norm(0.04, 0.50)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, left_edge)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=left_edge)
+        app.processEvents()
+        assert bar.GetOrientation() == 1
+        assert bar.GetHeight() > bar.GetWidth()
+
+        # 4. Dragging back to the interior restores Horizontal orientation
+        mid_center = widget_point_for_norm(0.50, 0.50)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, mid_center)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=mid_center)
+        app.processEvents()
+        assert bar.GetOrientation() == 0
+        assert bar.GetWidth() > bar.GetHeight()
+
+        # 5. Dragging near the RIGHT boundary also flips to Vertical and persists across frame updates
+        right_edge = widget_point_for_norm(0.96, 0.55)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, right_edge)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=right_edge)
+        app.processEvents()
+        assert bar.GetOrientation() == 1
+        saved_pos = bar.GetPosition()
+
+        next_mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        next_mesh.point_data["Damage"] = [0.2, 0.9]
+        controller.add_actor("GranularBody", actor, next_mesh, initialized=True)
+        assert bar.GetOrientation() == 1
+        assert bar.GetPosition() == pytest.approx(saved_pos)
+
+        controller.set_scene("fresh-scene", config)
+        assert not controller.scalar_bar_positions
+        assert not controller.scalar_bar_orientations
+        assert not controller.scalar_bar_font_sizes
+    finally:
+        if event_filter.menu is not None:
+            event_filter.menu.close()
+        plotter.close()
+        app.processEvents()
+

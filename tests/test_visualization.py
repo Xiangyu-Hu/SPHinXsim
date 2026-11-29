@@ -4002,3 +4002,47 @@ class TestPreviewGravityArrow:
         arrow = next(call["mesh"] for call in fake_plotter.mesh_calls if call.get("label") == "Gravity")
         assert arrow["direction"] == (0.6, -0.8, 0.0)
         assert arrow["scale"] == pytest.approx(0.8)
+
+
+def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_config):
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    fake_plotter = MagicMock()
+    fake_plotter.renderers = [MagicMock()]
+    controller = ParticleVisibility(fake_plotter)
+    controller.set_scene("headless-bar", fluid_config)
+
+    bar = MagicMock()
+    controller.actors["WaterBody"] = MagicMock()
+    controller.scalar_bars["WaterBody"] = bar
+    controller._layout_scalar_bars()
+
+    bar.SetOrientationToHorizontal.assert_called()
+    assert bar.SetWidth.call_args.args[0] == pytest.approx(0.19)
+    assert bar.SetHeight.call_args.args[0] == pytest.approx(0.10)
+    assert bar.GetTitleTextProperty.return_value.SetFontSize.call_args.args[0] == 12
+
+    # Increasing font size proportionally widens the color bar
+    controller.set_scalar_bar_font_size("WaterBody", 18)
+    assert bar.GetTitleTextProperty.return_value.SetFontSize.call_args.args[0] == 18
+    assert bar.SetWidth.call_args.args[0] == pytest.approx(0.19 * (18 / 12))
+    assert bar.SetHeight.call_args.args[0] == pytest.approx(0.10 * (18 / 12))
+
+    controller.set_scalar_bar_font_size("WaterBody", 12)
+    with pytest.raises(ValueError, match="Font size"):
+        controller.set_scalar_bar_font_size("WaterBody", 2)
+
+    # Moving to top/bottom center keeps horizontal orientation
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.90) == "horizontal"
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.08) == "horizontal"
+
+    # Moving near left or right boundary switches to vertical orientation
+    assert controller.move_scalar_bar("WaterBody", 0.05, 0.50) == "vertical"
+    bar.SetOrientationToVertical.assert_called()
+    w_vert, h_vert = bar.SetWidth.call_args.args[0], bar.SetHeight.call_args.args[0]
+    assert h_vert > w_vert
+
+    # Moving back into interior restores horizontal orientation
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.50) == "horizontal"
+    assert controller.move_scalar_bar("WaterBody", 0.95, 0.50) == "vertical"
+

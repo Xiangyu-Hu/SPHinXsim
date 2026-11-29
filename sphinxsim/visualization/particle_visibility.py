@@ -24,6 +24,22 @@ _SPHERE_SPLAT_SHADER = (
     "}\n"
 )
 _DEFAULT_PALETTE = "Blue to red"
+_DEFAULT_SCALAR_BAR_FONT_SIZE = 12
+_MIN_SCALAR_BAR_FONT_SIZE = 6
+_MAX_SCALAR_BAR_FONT_SIZE = 36
+_SCALAR_BAR_FONT_PRESETS: tuple[tuple[str, int], ...] = (
+    ("Small (10)", 10),
+    ("Medium (12)", 12),
+    ("Large (16)", 16),
+    ("Extra Large (20)", 20),
+)
+_HORIZONTAL_BASE_WIDTH = 0.19
+_HORIZONTAL_BASE_HEIGHT = 0.10
+_VERTICAL_BASE_WIDTH = 0.095
+_VERTICAL_BASE_HEIGHT = 0.34
+_VERTICAL_ENTER_MARGIN = 0.10
+_VERTICAL_EXIT_MARGIN = 0.13
+_VIEWPORT_CLAMP_MARGIN = 0.015
 _PARTICLE_PALETTES = {
     _DEFAULT_PALETTE: (
         (0.23, 0.30, 0.75), (0.87, 0.87, 0.87), (0.71, 0.02, 0.15),
@@ -76,6 +92,9 @@ class ParticleVisibility:
         self._point_mappers: dict[str, tuple[Any, Any]] = {}
         self._particle_meshes: dict[str, Any] = {}
         self.scalar_bars: dict[str, Any] = {}
+        self.scalar_bar_font_sizes: dict[str, int] = {}
+        self.scalar_bar_positions: dict[str, tuple[float, float]] = {}
+        self.scalar_bar_orientations: dict[str, str] = {}
         self._colour_warnings: set[tuple[str, str]] = set()
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
@@ -94,6 +113,9 @@ class ParticleVisibility:
             self.palettes.clear()
             self.rescale_ranges.clear()
             self.rescale_modes.clear()
+            self.scalar_bar_font_sizes.clear()
+            self.scalar_bar_positions.clear()
+            self.scalar_bar_orientations.clear()
             self.sphere_splats.clear()
             self.opaque_bodies.clear()
             self.clipped_bodies.clear()
@@ -377,6 +399,87 @@ class ParticleVisibility:
         self._apply_colouring(body)
         self.plotter.render()
 
+    def set_scalar_bar_font_size(self, body: str, font_size: int) -> None:
+        if body not in self.actors and body not in self.scalar_bars:
+            raise ValueError(f"Particle body {body!r} is unavailable")
+        size = int(font_size)
+        if size < _MIN_SCALAR_BAR_FONT_SIZE or size > _MAX_SCALAR_BAR_FONT_SIZE:
+            raise ValueError(
+                f"Font size must be between {_MIN_SCALAR_BAR_FONT_SIZE} and {_MAX_SCALAR_BAR_FONT_SIZE}."
+            )
+        self.scalar_bar_font_sizes[body] = size
+        self._layout_scalar_bars()
+        self.plotter.render()
+
+    def scalar_bar_dimensions(
+        self,
+        body: str,
+        orientation: str | None = None,
+        *,
+        unmoved_count: int = 1,
+    ) -> tuple[float, float]:
+        font_size = self.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE)
+        scale = float(font_size) / float(_DEFAULT_SCALAR_BAR_FONT_SIZE)
+        orient = orientation or self.scalar_bar_orientations.get(body, "horizontal")
+        if orient == "vertical":
+            width = min(0.32, _VERTICAL_BASE_WIDTH * scale)
+            height = min(0.75, _VERTICAL_BASE_HEIGHT * scale)
+            return width, height
+        width = min(0.55, _HORIZONTAL_BASE_WIDTH * scale)
+        base_height = min(_HORIZONTAL_BASE_HEIGHT, 0.8 / max(1, unmoved_count))
+        height = min(0.28, base_height * scale)
+        return width, height
+
+    def move_scalar_bar(
+        self,
+        body: str,
+        cursor_vx: float,
+        cursor_vy: float,
+        *,
+        grab_offset: tuple[float, float] = (0.5, 0.5),
+    ) -> str:
+        if body not in self.scalar_bars:
+            raise ValueError(f"Particle color legend is unavailable for {body!r}")
+        vx = float(np.clip(cursor_vx, 0.0, 1.0))
+        vy = float(np.clip(cursor_vy, 0.0, 1.0))
+        prev_orient = self.scalar_bar_orientations.get(body, "horizontal")
+
+        horiz_w, _ = self.scalar_bar_dimensions(body, "horizontal")
+        tent_left = vx - float(grab_offset[0]) * horiz_w
+        tent_right = tent_left + horiz_w
+
+        if prev_orient == "horizontal":
+            near_side_edge = (
+                vx <= _VERTICAL_ENTER_MARGIN
+                or vx >= 1.0 - _VERTICAL_ENTER_MARGIN
+                or tent_left <= 0.025
+                or tent_right >= 0.975
+            )
+            new_orient = "vertical" if near_side_edge else "horizontal"
+        else:
+            stay_vertical = (
+                vx <= _VERTICAL_EXIT_MARGIN or vx >= 1.0 - _VERTICAL_EXIT_MARGIN
+            )
+            new_orient = "vertical" if stay_vertical else "horizontal"
+
+        width, height = self.scalar_bar_dimensions(body, new_orient)
+        if new_orient != prev_orient:
+            u, v = 0.5, 0.5
+        else:
+            u = float(np.clip(grab_offset[0], 0.0, 1.0))
+            v = float(np.clip(grab_offset[1], 0.0, 1.0))
+
+        max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
+        max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - _VIEWPORT_CLAMP_MARGIN)
+        pos_x = float(np.clip(vx - u * width, _VIEWPORT_CLAMP_MARGIN, max_x))
+        pos_y = float(np.clip(vy - v * height, _VIEWPORT_CLAMP_MARGIN, max_y))
+
+        self.scalar_bar_orientations[body] = new_orient
+        self.scalar_bar_positions[body] = (pos_x, pos_y)
+        self._layout_scalar_bars()
+        self.plotter.render()
+        return new_orient
+
     def _remove_scalar_bar(self, body: str) -> None:
         bar = self.scalar_bars.pop(body, None)
         if bar is not None:
@@ -387,16 +490,95 @@ class ParticleVisibility:
         for body in list(self.scalar_bars):
             self._remove_scalar_bar(body)
 
+    def _apply_scalar_bar_style(
+        self,
+        body: str,
+        bar: Any,
+        *,
+        orientation: str,
+        pos_x: float,
+        pos_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        font_size = self.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE)
+        label_font_size = max(_MIN_SCALAR_BAR_FONT_SIZE, round(font_size * 0.85))
+        bar.UnconstrainedFontSizeOn()
+        title_prop = bar.GetTitleTextProperty()
+        title_prop.SetFontSize(font_size)
+        title_prop.SetItalic(False)
+        label_prop = bar.GetLabelTextProperty()
+        label_prop.SetFontSize(label_font_size)
+        label_prop.SetItalic(False)
+
+        if orientation == "vertical":
+            bar.SetOrientationToVertical()
+            if pos_x + width * 0.5 > 0.5:
+                bar.SetTextPositionToPrecedeScalarBar()
+            else:
+                bar.SetTextPositionToSucceedScalarBar()
+        else:
+            bar.SetOrientationToHorizontal()
+            bar.SetTextPositionToSucceedScalarBar()
+
+        bar.SetPosition(pos_x, pos_y)
+        bar.SetWidth(width)
+        bar.SetHeight(height)
+
     def _layout_scalar_bars(self) -> None:
-        visible = [(body, bar) for body, bar in sorted(self.scalar_bars.items())
-                   if body not in self.hidden]
+        visible = [
+            (body, bar)
+            for body, bar in sorted(self.scalar_bars.items())
+            if body not in self.hidden
+        ]
         for body, bar in self.scalar_bars.items():
             bar.SetVisibility(body not in self.hidden)
-        height = min(0.1, 0.8 / len(visible)) if visible else 0
-        for index, (_, bar) in enumerate(visible):
-            bar.SetPosition(0.78, PARTICLE_OVERLAY_CENTER_Y - height / 2 + index * 0.85 / len(visible))
-            bar.SetWidth(0.19)
-            bar.SetHeight(height)
+
+        unmoved = [
+            (body, bar)
+            for body, bar in visible
+            if body not in self.scalar_bar_positions
+        ]
+        unmoved_count = len(unmoved)
+        for index, (body, bar) in enumerate(unmoved):
+            width, height = self.scalar_bar_dimensions(
+                body, "horizontal", unmoved_count=unmoved_count
+            )
+            pos_x = max(_VIEWPORT_CLAMP_MARGIN, 0.97 - width)
+            pos_y = PARTICLE_OVERLAY_CENTER_Y - height / 2 + index * 0.85 / unmoved_count
+            if self.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE) != _DEFAULT_SCALAR_BAR_FONT_SIZE:
+                max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - _VIEWPORT_CLAMP_MARGIN)
+                pos_y = float(np.clip(pos_y, _VIEWPORT_CLAMP_MARGIN, max_y))
+            self._apply_scalar_bar_style(
+                body,
+                bar,
+                orientation="horizontal",
+                pos_x=pos_x,
+                pos_y=pos_y,
+                width=width,
+                height=height,
+            )
+
+        for body, bar in visible:
+            if body not in self.scalar_bar_positions:
+                continue
+            orient = self.scalar_bar_orientations.get(body, "horizontal")
+            width, height = self.scalar_bar_dimensions(body, orient)
+            raw_x, raw_y = self.scalar_bar_positions[body]
+            max_x = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - width - _VIEWPORT_CLAMP_MARGIN)
+            max_y = max(_VIEWPORT_CLAMP_MARGIN, 1.0 - height - _VIEWPORT_CLAMP_MARGIN)
+            pos_x = float(np.clip(raw_x, _VIEWPORT_CLAMP_MARGIN, max_x))
+            pos_y = float(np.clip(raw_y, _VIEWPORT_CLAMP_MARGIN, max_y))
+            self.scalar_bar_positions[body] = (pos_x, pos_y)
+            self._apply_scalar_bar_style(
+                body,
+                bar,
+                orientation=orient,
+                pos_x=pos_x,
+                pos_y=pos_y,
+                width=width,
+                height=height,
+            )
 
     def _apply_colouring(self, body: str) -> None:
         actor = self.actors.get(body)
@@ -485,7 +667,6 @@ class ParticleVisibility:
             self.plotter.renderers[0].AddActor(bar)
         bar.SetLookupTable(colour_map)
         bar.SetTitle(f"{body}: {field}" + (" magnitude" if vector else ""))
-        bar.SetOrientationToHorizontal()
         bar.SetNumberOfLabels(3)
         self._layout_scalar_bars()
 
@@ -559,14 +740,36 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
         def __init__(self) -> None:
             super().__init__(widget)
             self.pressed = None
+            self.dragging_bar: dict[str, Any] | None = None
+            self._hover_cursor_active = False
             self.menu = None
 
-        def _target_at(self, pos: Any) -> tuple[str, str] | None:
+        def _display_coords(self, pos: Any) -> tuple[float, float] | None:
             width, height = controller.plotter.render_window.GetSize()
             if not widget.width() or not widget.height():
                 return None
             x = pos.x() * width / widget.width()
             y = (widget.height() - pos.y()) * height / widget.height()
+            return x, y
+
+        def _renderer_norm_coords(self, pos: Any) -> tuple[float, float] | None:
+            coords = self._display_coords(pos)
+            if coords is None:
+                return None
+            x, y = coords
+            width, height = controller.plotter.render_window.GetSize()
+            renderer = controller.plotter.renderers[0]
+            vp_xmin, vp_ymin, vp_xmax, vp_ymax = renderer.GetViewport()
+            rx0, ry0 = vp_xmin * width, vp_ymin * height
+            rw = max(1.0, (vp_xmax - vp_xmin) * width)
+            rh = max(1.0, (vp_ymax - vp_ymin) * height)
+            return (x - rx0) / rw, (y - ry0) / rh
+
+        def _target_at(self, pos: Any) -> tuple[str, str] | None:
+            coords = self._display_coords(pos)
+            if coords is None:
+                return None
+            x, y = coords
             body = controller.scalar_bar_at(x, y)
             if body is not None:
                 return ("palette", body)
@@ -574,10 +777,89 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             return ("particle", body) if body is not None else None
 
         def eventFilter(self, watched: Any, event: Any) -> bool:
-            if event.type() == QtCore.QEvent.Type.MouseButtonPress:
-                if event.button() == QtCore.Qt.MouseButton.RightButton:
+            event_type = event.type()
+            if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                    coords = self._display_coords(event.pos())
+                    bar_body = controller.scalar_bar_at(*coords) if coords is not None else None
+                    if bar_body is not None:
+                        norm = self._renderer_norm_coords(event.pos())
+                        bar = controller.scalar_bars[bar_body]
+                        bx, by = bar.GetPosition()
+                        bw, bh = bar.GetWidth(), bar.GetHeight()
+                        if norm is not None:
+                            grab = (
+                                float(np.clip((norm[0] - bx) / max(bw, 1e-6), 0.0, 1.0)),
+                                float(np.clip((norm[1] - by) / max(bh, 1e-6), 0.0, 1.0)),
+                            )
+                        else:
+                            grab = (0.5, 0.5)
+                        self.dragging_bar = {
+                            "body": bar_body,
+                            "start_pos": event.pos(),
+                            "grab": grab,
+                            "orient": controller.scalar_bar_orientations.get(bar_body, "horizontal"),
+                            "active": False,
+                        }
+                        widget.setCursor(QtCore.Qt.CursorShape.ClosedHandCursor)
+                        self._hover_cursor_active = True
+                        return True
+                elif event.button() == QtCore.Qt.MouseButton.RightButton:
                     self.pressed = (event.pos(), self._target_at(event.pos()))
-            elif event.type() == QtCore.QEvent.Type.MouseButtonRelease:
+            elif event_type == QtCore.QEvent.Type.MouseMove:
+                if self.dragging_bar is not None:
+                    body = self.dragging_bar["body"]
+                    if body not in controller.scalar_bars:
+                        self.dragging_bar = None
+                        widget.unsetCursor()
+                        self._hover_cursor_active = False
+                        return True
+                    if not self.dragging_bar["active"]:
+                        if (
+                            (event.pos() - self.dragging_bar["start_pos"]).manhattanLength()
+                            > QtWidgets.QApplication.startDragDistance()
+                        ):
+                            self.dragging_bar["active"] = True
+                    if self.dragging_bar["active"]:
+                        norm = self._renderer_norm_coords(event.pos())
+                        if norm is not None:
+                            prev_orient = self.dragging_bar["orient"]
+                            new_orient = controller.move_scalar_bar(
+                                body,
+                                norm[0],
+                                norm[1],
+                                grab_offset=self.dragging_bar["grab"],
+                            )
+                            if new_orient != prev_orient:
+                                bar = controller.scalar_bars[body]
+                                bx, by = bar.GetPosition()
+                                bw, bh = bar.GetWidth(), bar.GetHeight()
+                                self.dragging_bar["grab"] = (
+                                    float(np.clip((norm[0] - bx) / max(bw, 1e-6), 0.0, 1.0)),
+                                    float(np.clip((norm[1] - by) / max(bh, 1e-6), 0.0, 1.0)),
+                                )
+                                self.dragging_bar["orient"] = new_orient
+                    return True
+                if event.buttons() == QtCore.Qt.MouseButton.NoButton:
+                    coords = self._display_coords(event.pos())
+                    over_bar = coords is not None and controller.scalar_bar_at(*coords) is not None
+                    if over_bar and not self._hover_cursor_active:
+                        widget.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
+                        self._hover_cursor_active = True
+                    elif not over_bar and self._hover_cursor_active:
+                        widget.unsetCursor()
+                        self._hover_cursor_active = False
+            elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
+                if event.button() == QtCore.Qt.MouseButton.LeftButton and self.dragging_bar is not None:
+                    self.dragging_bar = None
+                    coords = self._display_coords(event.pos())
+                    if coords is not None and controller.scalar_bar_at(*coords) is not None:
+                        widget.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
+                        self._hover_cursor_active = True
+                    else:
+                        widget.unsetCursor()
+                        self._hover_cursor_active = False
+                    return True
                 if event.button() == QtCore.Qt.MouseButton.RightButton and self.pressed:
                     position, target = self.pressed
                     self.pressed = None
@@ -591,6 +873,10 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                         QtCore.QTimer.singleShot(
                             0, lambda: show_menu(body, global_pos, scene_key)
                         )
+            elif event_type == QtCore.QEvent.Type.Leave:
+                if self.dragging_bar is None and self._hover_cursor_active:
+                    widget.unsetCursor()
+                    self._hover_cursor_active = False
             return False
 
         def _show_palette_menu(self, body: str, position: Any, scene_key: Any) -> None:
@@ -686,6 +972,69 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     prescribed.setChecked(controller.rescale_modes.get(key) == "prescribed")
 
             prescribed.triggered.connect(choose_prescribed_range)
+
+            font_menu = self.menu.addMenu("Font size")
+            font_menu.setObjectName("sphinxsim-particle-font-size")
+            font_group = QtGui.QActionGroup(font_menu)
+            font_group.setExclusive(True)
+            current_font_size = controller.scalar_bar_font_sizes.get(
+                body, _DEFAULT_SCALAR_BAR_FONT_SIZE
+            )
+            preset_sizes = {size for _, size in _SCALAR_BAR_FONT_PRESETS}
+            for label, size in _SCALAR_BAR_FONT_PRESETS:
+                font_action = font_menu.addAction(label)
+                font_action.setObjectName(f"sphinxsim-particle-font-size-{size}")
+                font_action.setCheckable(True)
+                font_action.setChecked(current_font_size == size)
+                font_group.addAction(font_action)
+
+                def choose_font_size(_checked: bool, selected_size: int = size) -> None:
+                    if (scene_key == controller.scene_key and body in controller.scalar_bars
+                            and controller.colouring.get(body) == field):
+                        controller.set_scalar_bar_font_size(body, selected_size)
+
+                font_action.triggered.connect(choose_font_size)
+
+            custom_text = (
+                f"Custom ({current_font_size})..."
+                if current_font_size not in preset_sizes
+                else "Custom..."
+            )
+            custom_font = font_menu.addAction(custom_text)
+            custom_font.setObjectName("sphinxsim-particle-font-size-custom")
+            custom_font.setCheckable(True)
+            custom_font.setChecked(current_font_size not in preset_sizes)
+            font_group.addAction(custom_font)
+
+            def choose_custom_font_size() -> None:
+                if (scene_key != controller.scene_key or body not in controller.scalar_bars
+                        or controller.colouring.get(body) != field):
+                    return
+                dialog = QtWidgets.QDialog(widget)
+                dialog.setWindowTitle("Color legend font size")
+                layout = QtWidgets.QFormLayout(dialog)
+                spin = QtWidgets.QSpinBox(dialog)
+                spin.setObjectName("sphinxsim-particle-font-size-spinbox")
+                spin.setRange(_MIN_SCALAR_BAR_FONT_SIZE, _MAX_SCALAR_BAR_FONT_SIZE)
+                spin.setValue(
+                    controller.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE)
+                )
+                layout.addRow("Font size", spin)
+                buttons = QtWidgets.QDialogButtonBox(
+                    QtWidgets.QDialogButtonBox.StandardButton.Ok
+                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+                    parent=dialog,
+                )
+                buttons.accepted.connect(dialog.accept)
+                buttons.rejected.connect(dialog.reject)
+                layout.addRow(buttons)
+                from sphinxsim.json_editor.editor import _set_windows_dark_title_bar
+
+                _set_windows_dark_title_bar(dialog)
+                if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                    controller.set_scalar_bar_font_size(body, spin.value())
+
+            custom_font.triggered.connect(choose_custom_font_size)
             self.menu.popup(position)
 
         def _show_menu(self, body: str, position: Any, scene_key: Any) -> None:
@@ -909,6 +1258,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     )
             self.menu.popup(position)
 
+    widget.setMouseTracking(True)
     event_filter = ParticleMenuFilter()
     widget.installEventFilter(event_filter)
     return event_filter

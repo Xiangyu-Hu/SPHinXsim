@@ -25,11 +25,12 @@ SPHinXsim also includes two distinct AI-assisted workflows:
 - **Workbench Chat** uses the configured LLM and discovered native MCP tools to
   discuss and propose changes to the open configuration. Review proposals in
   the JSON Editor before applying or saving them.
-- **AgentCAE** runs a durable, bounded calibration workflow. It plans candidate
-  cases, asks for approval before execution by default, analyzes saved results,
-  and records a report. The currently supported example calibrates column-collapse
-  runout. Start with `python -m sphinxsim agent --help`; see
-  [AgentCAE calibration](agent-cae.md) for setup and lifecycle instructions.
+- **AgentCAE & RL** runs durable, bounded `calibration`, `optimization`, `sweep`,
+  and Gymnasium `rl` (`SPHinXsim-v0`) workflows. It plans or loads candidate
+  cases, asks for approval before execution by default, extracts VTP and `.dat`
+  metrics, and records an auditable report. Start with
+  `python -m sphinxsim agent --help` or `python -m sphinxsim rl --help`; see
+  [AgentCAE & RL workflows](agent-cae.md) for setup and lifecycle instructions.
 
 Both use the provider configured through `SPHINXSIM_LLM_PROVIDER`. The `mock`
 provider is useful for deterministic local testing; it is not a natural-language
@@ -50,6 +51,7 @@ Inside the shell, you can:
 5. **Explore** the simulator schema and capabilities: `explore what body types are supported?`
 6. **Run** the validated simulation (synchronously or `--detach`): `run --output-dir run_01`
 7. **Inspect quantitative results, `.dat` observers & high-quality renders**: `results --output-dir run_01` or `results --output-dir run_01 --renderer cycles -s render.png --color-by Velocity`
+8. **Step or roll out Gymnasium RL environments interactively**: `rl init --preset dambreak_baffle`, `rl reset`, `rl step 0.2`, or `rl rollout --episodes 6 --policy cem`
 
 In shell mode, you can also use slash-prefixed commands without quotes around the description, for example `/init 2d/dambreak config.json`, `/ask set end_time to 2 s`, or `/update simulate for 2 s`.
 In shell mode, `validate` reloads the loaded file from disk so external edits are picked up immediately, and `preview --watch` automatically refreshes the open window when `config.json` changes on disk.
@@ -68,7 +70,8 @@ Alternatively, you can use direct commands for non-interactive workflows:
 - `sphinxsim results` — Summarize VTP frames, `.dat` observer/energy series, quality checks, VTK screenshots, and ray-traced **Blender Cycles** renders or portable scene bundles (`--renderer cycles`, `--fluid-surface`, `--save-bundle`)
 - `sphinxsim preview` — Render an interactive geometry/BC preview (`--watch`) or export/render pre-run setups with PyVista or Blender Cycles
 - `sphinxsim workbench` — Open the desktop JSON Editor, Preview, and Chat
-- `sphinxsim agent` — Manage durable AgentCAE workflows and `promote` winning candidates back to `config.json`
+- `sphinxsim agent` — Manage durable AgentCAE (`calibration`, `optimization`, `sweep`) and `rl` workflows, and `promote` winning candidates back to `config.json`
+- `sphinxsim rl` — Validate/inspect an `RLEnvSpec` (`rl info`) or run a bounded Gymnasium rollout (`rl rollout`)
 - `sphinxsim --generate-completion {bash|zsh|fish}` — Print shell completion scripts
 
 For detailed examples and all command options, see [CLI Usage](cli-usage.md).
@@ -77,12 +80,18 @@ For detailed examples and all command options, see [CLI Usage](cli-usage.md).
 
 - `sphinxsim/cli.py`:
   Command-line entry point for configuration, visualization, native execution,
-  desktop Workbench, MCP, and AgentCAE workflows. It resolves project-local
-  paths, validates configs before execution, and routes runtime output into
-  project-managed build directories.
+  desktop Workbench, MCP, AgentCAE, and Gymnasium RL workflows. It resolves
+  project-local paths, validates configs before execution, and routes runtime
+  output into project-managed build directories.
 - `sphinxsim/agent/`:
-  Durable AgentCAE planning, approval, execution, analysis, persistence, and
-  bounded calibration workflows. See [AgentCAE calibration](agent-cae.md).
+  Durable AgentCAE planning, approval, execution, multi-parameter search
+  (`monotonic_bracket`, `coordinate_search`, `nelder_mead`, `grid_sweep`), VTP and
+  `.dat` time-series analysis, persistence, and workflow orchestration. See
+  [AgentCAE & RL workflows](agent-cae.md).
+- `sphinxsim/rl/`:
+  Standard Gymnasium environment (`SPHinXsimEnv` / `SPHinXsim-v0`) supporting
+  both episodic config-patch and online `stepBy` execution, built-in presets,
+  and deterministic Cross-Entropy Method (`cem` / `cem_linear`) rollout policies.
 - `sphinxsim/ui/workbench/` and `sphinxsim/ui/chatbot/`:
   Desktop JSON editing, preview, and Chat integrations. See
   [AI Workbench](workbench.md).
@@ -106,7 +115,7 @@ SPHinXsim currently supports a broader config surface than a basic fluid-only de
 - Incremental config editing through the CLI update command instead of regenerating cases from scratch.
 - Schema exploration through the CLI explore command for questions about supported bodies, materials, and simulator behavior.
 - LLM-assisted configuration proposals and native MCP tool discovery in the Workbench.
-- Durable AgentCAE calibration with approval checkpoints, persisted runs, result analysis, and reports.
+- Durable AgentCAE (`calibration`, `optimization`, `sweep`) and Gymnasium RL (`SPHinXsim-v0`) workflows with approval checkpoints, persisted runs, VTP/`.dat` result analysis, reports, and candidate promotion.
 
 The repository remains config-first: natural-language generation is useful for initialization and revision, but the validated JSON artifact is the authoritative simulation input.
 

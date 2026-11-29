@@ -50,9 +50,11 @@ This enables powerful agent-driven workflows such as:
 * CAD generation and geometry review,
 * compilation of native simulation configurations,
 * persistent execution and job management,
+* durable AgentCAE calibration, multi-parameter optimization, and grid sweeps,
+* standard Gymnasium Reinforcement Learning (`SPHinXsim-v0`) with episodic config-patch and online `stepBy` execution,
 * result inspection and verified resource publication.
 
-For the complete workflow, installation guidance, and MCP configuration, see [Native CLI and external agents](docs/agent-workflows.md).
+For the complete workflow, installation guidance, and MCP configuration, see [Native CLI and external agents](docs/agent-workflows.md) and [AgentCAE & RL workflows](docs/agent-cae.md).
 
 ## Quick start
 
@@ -60,7 +62,7 @@ After following the [platform installation guide](docs/installation.md), install
 the desired extras. On Linux and macOS:
 
 ```bash
-python -m pip install -e '.[dev,cad,mcp,results,visualization]'
+python -m pip install -e '.[dev,cad,mcp,results,rl,visualization]'
 ```
 
 On Windows, the CI-tested installation omits the optional CAD extra:
@@ -86,8 +88,12 @@ sphinxsim init 2d/column_collapse project/config.json --root /workspace --json
 sphinxsim validate project/config.json --root /workspace --json
 sphinxsim results project/config.json --output-dir project/run_01 --root /workspace --json
 
-# Interactive & agentic shell workflow
+# Interactive & agentic shell workflow (supports `ask`, `agent`, and `rl`)
 sphinxsim shell
+
+# Durable AgentCAE & Gymnasium RL CLI entry points
+sphinxsim agent --help
+sphinxsim rl --help
 
 # Python / CLI entry point
 python -m sphinxsim --help

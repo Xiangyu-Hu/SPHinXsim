@@ -1,28 +1,35 @@
-# AgentCAE
+# AgentCAE & RL Workflows
 
-AgentCAE is a durable orchestration layer using the native SPHinXsim MCP stdio
-service. It discovers the running tool inventory, plans a bounded workflow, records every candidate case and
-result, pauses before solver execution when approval is enabled, analyzes VTP
-artifacts, and adjusts the next candidate until the requested tolerance is met.
+AgentCAE is SPHinXsim's durable orchestration layer built on the native SPHinXsim
+MCP stdio service, LangGraph, and SQLite checkpoints. It discovers the running
+tool inventory, plans or validates a bounded workflow (`calibration`,
+`optimization`, `sweep`, or Gymnasium `rl`), records every candidate case or
+episode, pauses before solver execution when approval is enabled, extracts VTP or
+`.dat` time-series metrics, and iteratively selects the next candidate or control
+action until convergence or budget exhaustion.
 
-The current validated workflow calibrates the friction angle of a two-dimensional
-granular column collapse to a `runout_extension` target of `0.2 m`.
-`runout_extension` means final front minus initial front; it does not mean the
-absolute final x-coordinate.
+Validated built-in benchmarks include two-dimensional granular column-collapse
+friction calibration (`runout_extension` = final front minus initial front,
+distinct from the absolute final x-coordinate) and controllable dam-break baffle
+optimization and Reinforcement Learning (`project/2d_dambreak_baffle_rl`).
 
 ## Control and execution boundaries
 
-AgentCAE separates uncertain reasoning from deterministic execution:
+AgentCAE separates uncertain reasoning and policy search from deterministic
+execution:
 
-1. A structured planner proposes a workflow or analysis definition as JSON.
+1. A structured planner or explicit `--spec` file defines a workflow (`calibration`,
+   `optimization`, `sweep`, or `rl`) or extractor specification as JSON.
 2. Pydantic schemas and capability registries reject unknown tools, fields, units,
-   bodies, coordinate components, and reductions.
-3. LangGraph controls approval, execution, analysis, search, replanning, and
-   terminal states.
+   bodies, coordinate components, parameter patch targets, and reductions.
+3. LangGraph controls approval, execution, analysis, search or policy updates,
+   replanning, and terminal states.
 4. SQLite checkpoints and workflow artifacts allow another Python process to
    inspect or resume the same workflow without repeating a completed C++ run.
-5. SPHinXsim performs configuration generation, validation, and C++ simulation.
-6. Deterministic streaming readers extract approved metrics from final VTP files.
+5. SPHinXsim performs configuration generation, deterministic parameter patching,
+   validation, and C++ simulation (episodic runs or in-memory `stepBy` steps).
+6. Deterministic readers extract approved metrics from final VTP particle files
+   and observer/energy `.dat` time series.
 7. Before the first solver run, an off-screen particle Preview is reviewed by a
    multimodal model. This visual preflight can accept the case or request at most
    one validated regeneration pass; it never measures numerical results.
@@ -30,10 +37,12 @@ AgentCAE separates uncertain reasoning from deterministic execution:
 The LLM never executes the solver and does not directly edit files. Replanning is
 limited to allow-listed actions such as retrying a transient failure, revising
 bounded parameter limits, or stopping. Declarative extractors permit only final
-ASCII VTP `Position` min/max reductions. Python code, expressions, imports, shell
-commands, and arbitrary file paths are forbidden by schema.
+ASCII VTP `Position` min/max reductions and allow-listed `.dat` time-series
+reductions (`initial`, `final`, `minimum`, `maximum`, `mean`, `abs_maximum`, `l2`).
+Python code, expressions, imports, shell commands, and arbitrary file paths are
+forbidden by schema.
 
-## Durable calibration lifecycle
+## Durable workflow lifecycle
 
 Select the LLM exactly as for the existing `generate` command. AgentCAE uses the
 same setting for planning, configuration generation, visual preflight, failure
@@ -240,7 +249,7 @@ plan/approve/execute/analyze/report cycle. Lifecycle tests also exercise the rea
 CLI and persisted state with the mock LLM provider.
 
 ```powershell
-python -m pytest -q tests/runtime/test_agent_tools.py tests/test_mcp_tool_conversation.py tests/test_mock_vertical_workflow.py tests/test_deterministic_calibration_workflow.py tests/test_agent_cae_product_acceptance.py tests/test_agent_cli.py
+python -m pytest -q tests/runtime/test_agent_tools.py tests/test_mcp_tool_conversation.py tests/test_mock_vertical_workflow.py tests/test_deterministic_calibration_workflow.py tests/test_generalized_workflow.py tests/test_rl_env.py tests/test_rl_workflow_and_shell.py tests/test_agent_cae_product_acceptance.py tests/test_agent_cli.py
 ```
 
 The vertical acceptance test checks four completed candidates, persisted reports,

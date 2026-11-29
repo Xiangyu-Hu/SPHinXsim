@@ -19,12 +19,12 @@ proposals, and Preview, start the Workbench:
 python -m sphinxsim workbench
 ```
 
-For durable AgentCAE calibration, start with `python -m sphinxsim agent --help`.
-The default workflow requires explicit approval before it runs a solver. The
-agent stores its state in a workspace so you can inspect, approve, resume, or
-report a workflow in a later process. See
-[AgentCAE calibration](agent-cae.md) for a complete example and the supported
-workflow scope.
+For durable AgentCAE calibration, optimization, parameter sweeps, and Gymnasium RL
+workflows, start with `python -m sphinxsim agent --help` or `python -m sphinxsim rl --help`.
+The default `agent` workflow requires explicit approval before it runs a solver and
+stores its state in a workspace so you can inspect, approve, resume, report, or
+promote a candidate in a later process. See
+[AgentCAE & RL workflows](agent-cae.md) for complete examples and architecture details.
 
 ## Quick start
 
@@ -180,7 +180,8 @@ Inside the shell, you can use the following commands:
 | `job <status\|logs\|wait\|continue\|cancel\|results> [REF_JSON]` | Inspect, wait on, or control a detached job (defaults to `.sphinxsim/last-job.json` when omitted) |
 | `results [--output-dir DIR] [--screenshot FILE] [--renderer vtk\|cycles] [--fluid-surface] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]` | Summarize VTP frames, `.dat` observer/energy series, quality checks, and optional VTK or Blender Cycles renders (`--frame latest\|first\|all\|N`) |
 | `capabilities` / `compile` / `geometry` / `project` | Direct access to native structured SPHinXsim CLI subcommands |
-| `agent <start\|status\|approve\|report\|promote\|preview\|...>` | Manage AgentCAE calibration workflows, observe runs in the shell preview, or `promote` candidates back to `config.json` |
+| `agent <start\|status\|approve\|report\|promote\|preview\|...>` | Manage durable AgentCAE (`calibration`, `optimization`, `sweep`) and `rl` workflows, observe runs in the shell preview, or `promote` candidates back to `config.json` |
+| `rl <presets\|init\|info\|reset\|step\|rollout\|close> [--json]` | Initialize, inspect, step, or roll out a Gymnasium `SPHinXsimEnv` (`SPHinXsim-v0`) interactively (`/rl` also supported) |
 | `replay` | Replay simulation snapshots from the latest successful animated run at up to 25 FPS |
 | `replay --relaxation` | Replay relaxation snapshots after particle preview at up to 25 FPS |
 | `help` | Show available commands |
@@ -397,6 +398,29 @@ The extra includes `pyvistaqt` for responsive persistent shell preview.
 
 See [Visualization](visualization.md) for full details.
 
+### AgentCAE and Gymnasium RL
+
+Launch durable `calibration`, `optimization`, `sweep`, or `rl` workflows via `sphinxsim agent`, or inspect and roll out `RLEnvSpec` definitions directly via `sphinxsim rl`:
+
+```bash
+# Durable AgentCAE workflow from a natural-language prompt or explicit JSON spec:
+sphinxsim agent --workspace .build-temp/agent start \
+  "Calibrate a 2D column-collapse runout extension to 0.2 m." --workflow-id col_01 --json
+sphinxsim agent --workspace .build-temp/agent start \
+  --kind optimization --spec opt-spec.json --workflow-id opt_01 --json
+sphinxsim agent --workspace .build-temp/agent start \
+  --kind rl --spec rl-workflow-spec.json --workflow-id rl_01 --json
+sphinxsim agent --workspace .build-temp/agent approve rl_01 --json
+sphinxsim agent --workspace .build-temp/agent report rl_01 --json
+sphinxsim agent --workspace .build-temp/agent promote opt_01 promoted_case.json --json
+
+# Direct structured Gymnasium RLEnvSpec inspection and bounded rollout:
+sphinxsim rl info env-spec.json --root . --json
+sphinxsim rl rollout env-spec.json --episodes 6 --policy cem --seed 0 --root . --json
+```
+
+See [AgentCAE & RL workflows](agent-cae.md) for full schema and `stepBy` details.
+
 ## Workflow examples
 
 ### Example 1: Quick iteration with the shell
@@ -518,6 +542,21 @@ sphinxsim results dambreak.json --output-dir runs/dambreak_01 \
 # On a headless compute node without Blender or PyVista installed:
 sphinxsim results case.json --output-dir runs/collapse_01 \
   --save-bundle ./cycles_bundle --color-by Velocity
+```
+
+### Example 10: Interactive Gymnasium RL control in `sphinxsim shell`
+
+```bash
+sphinxsim shell
+> rl presets
+> init project/2d_dambreak_baffle_rl baffle_case.json
+> rl init --preset dambreak_baffle
+> rl info
+> rl reset --seed 7
+> rl step 0.2
+> rl rollout --episodes 6 --policy cem --seed 3
+> rl close
+> exit
 ```
 
 ## LLM provider selection

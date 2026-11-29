@@ -4,8 +4,8 @@ SPHinXsim uses its existing `sphinxsim` package and CLI for both people and
 agents. MCP exposes the same application operations. There is no separate
 agent package, command-line program, required cloud service or container image.
 
-For the built-in durable calibration agent, see
-[AgentCAE calibration](agent-cae.md). For the desktop editor, Preview, and
+For the built-in durable calibration, optimization, sweep, and RL orchestrator, see
+[AgentCAE & RL workflows](agent-cae.md). For the desktop editor, Preview, and
 embedded Chat workflow, see [AI Workbench](workbench.md).
 
 For client configuration and resource access, see [MCP setup](mcp.md). The optional
@@ -37,9 +37,11 @@ separately if headless result export or quality checks are needed.
 
 `cad` installs CadQuery/OCCT and mesh validation dependencies. `results` supplies
 VTK and mesh boolean support for headless export and quality checks. `mcp`
-installs the official MCP Python SDK. `visualization` supplies the native Qt
+installs the official MCP Python SDK. `rl` installs `gymnasium>=1.0` and registers
+`SPHinXsim-v0` (without `gymnasium`, `SPHinXsimEnv` still operates via a built-in
+lightweight `Env`/`Box` compatibility shim). `visualization` supplies the native Qt
 window. These extras do not replace the compiled SPHinXsim bindings. Basic
-CLI/schema use does not import CAD, MCP or Qt until requested.
+CLI/schema use does not import CAD, MCP, Gymnasium or Qt until requested.
 
 Detached local jobs use native process supervision on Windows and POSIX.
 Windows workers use hidden console processes and process-identity checks for

@@ -4,7 +4,7 @@ Build/install the native project following the [installation guide](installation
 On Linux and macOS, install the extras from the same checkout:
 
 ```sh
-python -m pip install '.[mcp,cad,results,visualization]'
+python -m pip install '.[mcp,cad,results,rl,visualization]'
 sphinxsim capabilities --json
 ```
 
@@ -66,11 +66,14 @@ Tool discovery includes the following authoring and analysis operations.
 | `search_docs` | Search offline SPHinXsim documentation, tutorials, tool contracts, and templates by keyword |
 | `case_prepare` | Copy a configuration and stage its STL/data resources |
 | `set_friction_angle` | Update one plastic-continuum body using degrees |
+| `apply_parameter_patches` | Deterministically patch one or more validated `SimulationConfig` fields (`ParameterPatchTarget`: dot-paths, array `match` + `field_path`, vector `index`, affine `scale`/`offset`) |
 | `job_wait` | Wait up to `timeout_seconds` for a job to reach a terminal or waiting state (returning logs on failure) |
 | `results_summary` | Summarize VTP frames, `.dat` observer/energy series, quality checks, and optional VTK or Blender Cycles renders/scene bundles (`renderer`, `color_by`, `frame`, `samples`, `fluid_surface`, `save_bundle`, `save_blend`) |
-| `analyze_result` | Evaluate a runout or declarative analysis plan |
+| `analyze_result` | Evaluate a builtin runout, declarative VTP, or `.dat` time-series `AnalysisPlan` |
 | `compare_results` | Compare completed measurements with a target |
 | `results_render` | Render a PNG (via VTK or Blender Cycles) or export a portable Cycles scene bundle from verified published geometry and particles |
+| `rl_env_inspect` | Validate and inspect an `RLEnvSpec` or built-in RL preset (`dambreak_baffle`, `column_collapse`), returning normalized/physical action and observation spaces and reward terms |
+| `rl_rollout` | Execute a bounded Gymnasium rollout (`cem`, `cem_linear`, `random`, or `zero`) on a validated `RLEnvSpec` inside the workspace |
 
 These tools use the same snake_case names, JSON Schema input validation,
 structured object results, workspace paths, and MCP error responses as the native

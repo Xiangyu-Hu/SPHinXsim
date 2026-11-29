@@ -15,7 +15,7 @@ nav:
       - Two-phase dambreak flow: learning/two-phase-dambreak.md
   - AI & Agents:
       - AI Workbench: workbench.md
-      - AgentCAE calibration: agent-cae.md
+      - AgentCAE & RL workflows: agent-cae.md
       - Native agent workflows: agent-workflows.md
       - MCP setup: mcp.md
   - Visualization: visualization.md

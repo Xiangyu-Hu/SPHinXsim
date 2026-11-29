@@ -3,8 +3,14 @@
 #include "continuum_simulation_builder.h"
 #include "fluid_simulation_builder.h"
 #include "geometry_builder.h"
+#include "io_environment.h"
 #include "material_builder.h"
 #include "particle_generation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+
+#include <fstream>
+#include <iostream>
 
 namespace SPH
 {

@@ -29,11 +29,26 @@
 #ifndef BASE_SIMULATION_BUILDER_H
 #define BASE_SIMULATION_BUILDER_H
 
+#include "execution_policy.h"
+#include "external_force.h"
 #include "simulation_scaling.h"
-#include "sph_solver.h"
+#include "sphinxsys_containers.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace SPH
 {
+using namespace execution;
+
+class SPHSolver;
+template <class ExecutionPolicy>
+class ParticleMethodContainer;
+using MainMethods = ParticleMethodContainer<MainExecutionPolicy>;
+using HostMethods = ParticleMethodContainer<ParallelPolicy>;
+using SequenceMethods = ParticleMethodContainer<SequencedPolicy>;
 // Enum for hook points for fast O(1) access
 enum class SimulationHookPoint
 {

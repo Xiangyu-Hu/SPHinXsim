@@ -1,7 +1,13 @@
 #include "material_builder.h"
 
+#include "base_body.hpp"
+#include "diffusion_reaction.h"
+#include "elastic_solid.h"
 #include "fluid_dynamics_builder.h"
-#include "sphinxsys.h"
+#include "general_continuum.h"
+#include "sphinxsys_entity.h"
+#include "viscosity.h"
+#include "weakly_compressible_fluid.h"
 
 namespace SPH
 {

@@ -1,6 +1,19 @@
 #include "fluid_dynamics_builder.hpp"
+
+#include "bidirectional_boundary_ck.hpp"
+#include "fluid_time_step_ck.hpp"
+#include "general_reduce_ck.hpp"
+#include "kernel_gradient_integral.hpp"
+#include "particle_sort_ck.hpp"
 #include "sph_simulation.h"
 #include "subscale_buoyancy.hpp"
+#include "surface_indication_ck.hpp"
+#include "transport_velocity_correction_ck.hpp"
+#include "viscosity.h"
+#include "viscous_force.hpp"
+
+#include <cmath>
+#include <iostream>
 
 namespace SPH
 {

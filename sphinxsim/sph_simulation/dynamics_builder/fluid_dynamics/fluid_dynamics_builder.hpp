@@ -2,8 +2,23 @@
 #define FLUID_DYNAMICS_BUILDER_HPP
 
 #include "fluid_dynamics_builder.h"
+
+#include "acoustic_step_1st_half.hpp"
+#include "acoustic_step_2nd_half.hpp"
+#include "base_body.hpp"
+#include "density_regularization.hpp"
+#include "diffusion_reaction.h"
+#include "fluid_mixture_state.h"
+#include "force_on_structure.hpp"
+#include "general_assignment.hpp"
+#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
+#include "predefined_bodies.h"
+#include "riemann_solver_ck.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+#include "weakly_compressible_fluid.hpp"
 
 namespace SPH
 {

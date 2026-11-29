@@ -3,9 +3,9 @@
 
 #include "base_simulation_builder.h"
 
-#include "material_builder.h"
-#include "recording_builder.hpp"
+#include "general_assignment.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
 
 namespace SPH
 {

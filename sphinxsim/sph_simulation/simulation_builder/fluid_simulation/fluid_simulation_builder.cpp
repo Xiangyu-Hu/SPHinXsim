@@ -1,12 +1,14 @@
 #include "fluid_simulation_builder.h"
 
-#include "base_simulation_builder.hpp"
 #include "constraint_builder.h"
 #include "fluid_dynamics_builder.hpp"
-#include "solid_dynamics_builder.hpp"
+#include "io_base_ck.hpp"
+#include "recording_builder.h"
+#include "solid_dynamics_builder.h"
+#include "thermal_dynamics_builder.h"
 
-#include "force_on_structure.h"
-#include "thermal_dynamics_builder.hpp"
+#include <iomanip>
+#include <iostream>
 namespace SPH
 {
 using namespace fluid_dynamics;

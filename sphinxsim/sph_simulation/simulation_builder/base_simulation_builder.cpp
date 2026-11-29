@@ -1,8 +1,20 @@
 #include "base_simulation_builder.hpp"
 
+#include "base_body.hpp"
+#include "base_body_part.hpp"
+#include "base_particle_generator.hpp"
+#include "base_particles.hpp"
+#include "complex_geometry.h"
+#include "elastic_solid.h"
+#include "external_force.h"
+#include "force_prior_ck.hpp"
+#include "io_base_ck.hpp"
 #include "material_builder.h"
+#include "particle_generator_reserve.h"
+#include "predefined_bodies.h"
 #include "recording_builder.h"
 #include "sph_simulation.h"
+#include "sph_system.hpp"
 
 namespace SPH
 {

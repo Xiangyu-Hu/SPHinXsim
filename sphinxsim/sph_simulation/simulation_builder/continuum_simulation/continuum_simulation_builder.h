@@ -31,7 +31,6 @@
 
 #include "base_simulation_builder.h"
 #include "continuum_dynamics_builder.h"
-#include "sph_solver.h"
 
 namespace SPH
 {

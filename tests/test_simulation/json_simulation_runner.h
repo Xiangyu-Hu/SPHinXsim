@@ -1,6 +1,7 @@
 #ifndef JSON_SIMULATION_RUNNER_H
 #define JSON_SIMULATION_RUNNER_H
 
+#include "io_environment.h"
 #include "sph_simulation.h"
 
 #include <filesystem>

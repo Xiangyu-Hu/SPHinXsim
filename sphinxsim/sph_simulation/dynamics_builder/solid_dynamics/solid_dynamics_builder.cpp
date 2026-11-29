@@ -1,7 +1,12 @@
 #include "solid_dynamics_builder.hpp"
 
+#include "base_body.hpp"
+#include "base_particles.hpp"
+#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
+#include "predefined_bodies.h"
 #include "sph_simulation.h"
+#include "sph_system.hpp"
 #include "structure_surface_motion.h"
 
 namespace SPH

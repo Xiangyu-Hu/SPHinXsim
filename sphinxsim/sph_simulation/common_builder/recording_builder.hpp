@@ -3,7 +3,9 @@
 
 #include "recording_builder.h"
 
+#include "io_plt.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
 
 namespace SPH
 {

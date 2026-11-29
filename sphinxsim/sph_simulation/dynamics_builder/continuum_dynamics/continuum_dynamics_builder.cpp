@@ -1,9 +1,25 @@
 #include "continuum_dynamics_builder.h"
 
-#include "all_continuum_dynamics_ck.h"
-#include "density_regularization.h"
+#include "base_body.hpp"
+#include "continuum_dynamics_variable_ck.hpp"
+#include "density_regularization.hpp"
+#include "fluid_time_step_ck.hpp"
+#include "force_prior_ck.hpp"
+#include "general_continuum.hpp"
+#include "general_gradient.hpp"
+#include "io_base_ck.hpp"
+#include "io_vtk.hpp"
+#include "kernel_correction_ck.hpp"
+#include "predefined_bodies.h"
 #include "recording_builder.h"
+#include "repulsion_factor.hpp"
+#include "repulsion_force.hpp"
+#include "shear_integration.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+#include "stress_diffusion_ck.hpp"
+#include "weakly_compressible_fluid.hpp"
 
 namespace SPH
 {

@@ -1,8 +1,18 @@
 #include "fluid_dynamics_builder.hpp"
 
+#include "base_body_part.hpp"
+#include "bidirectional_boundary_ck.hpp"
+#include "complex_geometry.h"
+#include "emitter_boundary_ck.hpp"
+#include "fluid_boundary_state.hpp"
+#include "free_stream_boundary.hpp"
+#include "general_constraint_ck.hpp"
+#include "general_reduce_ck.hpp"
 #include "material_builder.h"
 #include "near_wall_boundary_ck.hpp"
 #include "sph_simulation.h"
+
+#include <iostream>
 
 namespace SPH
 {

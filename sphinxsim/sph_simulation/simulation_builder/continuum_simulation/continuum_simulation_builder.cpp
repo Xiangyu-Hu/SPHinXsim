@@ -1,8 +1,14 @@
 #include "continuum_simulation_builder.h"
 
 #include "constraint_builder.h"
+#include "io_base_ck.hpp"
 #include "recording_builder.h"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+
+#include <iomanip>
+#include <iostream>
 
 namespace SPH
 {

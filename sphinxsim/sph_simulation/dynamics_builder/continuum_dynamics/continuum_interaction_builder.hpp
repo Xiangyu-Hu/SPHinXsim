@@ -3,8 +3,18 @@
 
 #include "continuum_dynamics_builder.h"
 
-#include "all_continuum_dynamics_ck.h"
+#include "acoustic_step_1st_half.hpp"
+#include "acoustic_step_2nd_half.hpp"
+#include "base_body.hpp"
+#include "continuum_integration_1st_ck.hpp"
+#include "continuum_integration_2nd_ck.hpp"
+#include "general_continuum.hpp"
+#include "kernel_correction_ck.hpp"
+#include "predefined_bodies.h"
+#include "riemann_solver_ck.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
 
 namespace SPH
 {

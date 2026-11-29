@@ -4,15 +4,13 @@
  * @details This file creates the _sphinxsys_core module that bridges
  *          Python and the SPHinXsys C++ library
  */
-#include <pybind11/eigen.h> // For Eigen matrix/vector support
 #include <pybind11/pybind11.h>
 
-// Include SPHinXsys headers FIRST to ensure proper type definitions
+// Include SPHinXsim high-level API headers before pybind11 STL helpers
 #include "geometry_builder.h" // For geometry construction
 #include "sph_simulation.h"   // High-level user API
-#include "sphinxsys.h"        // Core SPH functionality - must be first
 
-// Include pybind11 headers AFTER SPHinXsys to avoid type conflicts
+// Include pybind11 headers AFTER SPHinXsim headers to avoid type conflicts
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 

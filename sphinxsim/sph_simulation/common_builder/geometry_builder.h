@@ -29,15 +29,25 @@
 #ifndef GEOMETRY_BUILDER_H
 #define GEOMETRY_BUILDER_H
 
-#include "base_simulation_builder.h"
-#include "sphinxsys.h"
+#include "geometric_shape.h"
+#include "simulation_scaling.h"
+#include "sphinxsys_entity.h"
+#ifndef SPHINXSYS_2D
+#include "geometric_element_and_shape_3d.h"
+#endif
 
 #include <filesystem>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 namespace fs = std::filesystem;
 
 namespace SPH
 {
-class EntityManager;
+#ifdef SPHINXSYS_2D
+class MultiPolygon;
+#endif
 
 struct SystemDomainConfig
 {

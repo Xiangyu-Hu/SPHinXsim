@@ -315,5 +315,15 @@ def body_constraint_label(constraint: "BodyConstraintConfig") -> str:
                 parts.append(f"v=({v[0]}, {v[1]}, {v[2]})")
         if constraint.angular_velocity is not None:
             parts.append(f"ω={constraint.angular_velocity}")
+    elif constraint.type.value == "kinematic_controlled":
+        if constraint.velocity is not None:
+            v = constraint.velocity
+            parts.append(
+                f"v=({v[0]}, {v[1]})" if len(v) == 2 else f"v=({v[0]}, {v[1]}, {v[2]})"
+            )
+        if constraint.lower_offset_bound is not None and constraint.upper_offset_bound is not None:
+            parts.append(
+                f"offset=[{constraint.lower_offset_bound[0]}, {constraint.upper_offset_bound[0]}]"
+            )
 
     return "\n".join(parts)

@@ -37,6 +37,18 @@ class SetFrictionAngleOutput(ToolOutput):
     friction_angle_radians: float = Field(..., ge=0.0)
 
 
+class ApplyParameterPatchInput(ToolInput):
+    config_path: str = Field(..., min_length=1)
+    value: float | None = None
+    parameter_values: dict[str, float] = Field(default_factory=dict)
+    parameter_patches: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ApplyParameterPatchOutput(ToolOutput):
+    config_path: str
+    applied_values: dict[str, float]
+
+
 class ValidateCaseInput(ToolInput):
     config_path: str = Field(..., min_length=1)
 

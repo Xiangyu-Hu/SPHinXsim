@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"
@@ -17,6 +18,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"
@@ -136,7 +138,7 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         run: |
           CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
-            pip install -e ".[dev,cad,chatbot,mcp,results,visualization]"
+            pip install -e ".[dev,cad,chatbot,mcp,results,rl,visualization]"
 
       - name: Run unit tests (tests/, including native operations)
         env:
@@ -249,7 +251,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CMAKE_ARGS = "-D SPHINXSIM_BUILD_NATIVE=OFF"
-          pip install -e ".[dev,visualization]"
+          pip install -e ".[dev,rl,visualization]"
 
       - name: Smoke test pyvistaqt BackgroundPlotter import (Windows)
         shell: pwsh
@@ -340,7 +342,7 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         run: |
           CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
-            pip install -e ".[dev,visualization]"
+            pip install -e ".[dev,rl,visualization]"
 
       - name: Run unit tests (tests/, CI mock-LLM-only)
         env:
@@ -452,7 +454,7 @@ jobs:
         run: |
           PYTHON_EXE=$(which python3)
           CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
-            "$PYTHON_EXE" -m pip install -e ".[dev,visualization]"
+            "$PYTHON_EXE" -m pip install -e ".[dev,rl,visualization]"
 
       - name: Run unit tests (tests/)
         run: |

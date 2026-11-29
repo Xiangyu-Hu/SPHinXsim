@@ -29,8 +29,11 @@ AgentCAE separates uncertain reasoning from deterministic execution:
 
 The LLM never executes the solver and does not directly edit files. Replanning is
 limited to allow-listed actions such as retrying a transient failure, revising
-bounded parameter limits, or stopping. Declarative extractors permit only final
-ASCII VTP `Position` min/max reductions. Python code, expressions, imports, shell
+bounded scalar parameter limits, or stopping. Declarative extractors permit only
+final ASCII VTP `Position` min/max reductions (`DeclarativeExtractorSpec`) or
+allow-listed observer/energy `.dat` time-series reductions
+(`TimeSeriesExtractorSpec`: `initial`, `final`, `minimum`, `maximum`, `mean`,
+`abs_maximum`, `l2`). Python code, expressions, imports, shell
 commands, and arbitrary file paths are forbidden by schema.
 
 ## Durable calibration lifecycle
@@ -303,9 +306,30 @@ Remove-Item Env:SPHINXSIM_RUN_WORKBENCH_DESKTOP
 
 ## Current scope
 
-The lifecycle and safety architecture is reusable, but the shipped optimization
-workflow is deliberately narrow: one friction-angle parameter and one runout
-objective. New simulation families require registered deterministic parameter
-tools and metric extractors before an LLM may select them. This preserves a clear
-rule: the model chooses among declared capabilities; Python and C++ own validation,
+AgentCAE ships a pluggable multi-workflow orchestration spine (`WorkflowRegistry`,
+`WorkflowDriver`, and `DurableWorkflowGraph`) supporting four validated workflow
+families out of the box:
+
+- **`calibration`** (documented on this page): bounded scalar or multi-parameter
+  target matching (e.g., friction-angle calibration to a `runout_extension` target
+  via `bounded_monotonic_bisection`, `coordinate_search`, or `nelder_mead`).
+- **`optimization`**: bounded scalar or multi-parameter minimization/maximization
+  (`objective.goal` in `{"minimize", "maximize", "target"}`) using
+  `apply_parameter_patch` (`ParameterPatchTarget` with `path`, optional `match` +
+  `field_path`, vector `index`, and linear `scale`/`offset` unit conversion),
+  `.dat` `TimeSeriesExtractorSpec` or VTP extractors, and derivative-free
+  `coordinate_search` or `nelder_mead` policies.
+- **`sweep`**: deterministic Cartesian `grid_sweep` across one or more bounded
+  parameters, ranking the best candidate by `objective_loss` for `agent promote`
+  and `agent preview`.
+- **`rl`** (see [Gymnasium RL workflows](agent-rl.md)): closed-loop Gymnasium
+  reinforcement-learning policy training, chunked checkpointing, evaluation VTP
+  rollouts, and portable policy bundle promotion.
+
+Workflow specifications (`--spec-file` / `--spec`) can also reference an existing
+`baseline_config_path` or verified `template_id` directly instead of requiring LLM
+case generation. New simulation and optimization families register deterministic
+parameter/actuator tools, observation/metric extractors, and `WorkflowDriver`
+implementations before an LLM may select them. This preserves a clear rule: the
+model chooses among declared capabilities; Python and C++ own validation,
 execution, numerical extraction, persistence, and safety limits.

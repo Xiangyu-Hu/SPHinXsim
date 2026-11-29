@@ -14,6 +14,7 @@ from sphinxsim.agent.tools import (
 EXPECTED_TOOLS = {
     "prepare_case",
     "set_friction_angle",
+    "apply_parameter_patch",
     "validate_case",
     "run_case",
     "analyze_runout",
@@ -67,7 +68,10 @@ def test_capability_export_contains_json_schemas_and_domain_limits() -> None:
     assert capabilities.version == "1.0"
     assert capabilities.simulation_dimensions == [2, 3]
     assert capabilities.parameters["friction_angle"]["storage_unit"] == "radian"
+    assert "parameter_patch" in capabilities.parameters
     assert capabilities.metrics["runout"]["front_methods"] == ["maximum"]
+    assert "time_series" in capabilities.metrics
+    assert set(capabilities.workflows) == {"calibration", "optimization", "sweep", "rl"}
     assert capabilities.artifact_formats["particle_state"]["encoding"] == ["ascii"]
     tool_capabilities = {tool["name"]: tool for tool in capabilities.tools}
     assert set(tool_capabilities) == EXPECTED_TOOLS

@@ -11,6 +11,9 @@
 #include "sph_simulation.h"
 #include "sph_solver.h"
 #include "sph_system.hpp"
+#ifdef SPHINXSIM_PROJECT
+#include "sphinxsim_project.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -109,6 +112,13 @@ void ConstraintBuilder::addConstraint(
                 constraint.exec(); });
         return;
     }
+
+#ifdef SPHINXSIM_PROJECT
+    if (addExtraBodyConstraint(sim, main_methods, real_body, config))
+    {
+        return;
+    }
+#endif
 
     throw std::runtime_error(
         "ConstraintBuilder::ConstraintBuilder: unsupported: " + type);

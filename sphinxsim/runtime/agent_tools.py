@@ -61,6 +61,16 @@ def call(service, name, arguments):
         check_config(candidate)
         CaseWorkspace(service.root).update_friction_angle(path, arguments["friction_angle_degrees"], body_name=arguments["body_name"])
         return {"config_file": arguments["config_file"], "friction_angle_radians": angle, "sha256": hash_file(path)}
+    if name == "apply_parameter_patches":
+        from sphinxsim.agent.case_tools import CaseWorkspace, apply_parameter_patches_to_payload
+        from sphinxsim.config.schemas import SimulationConfig
+        path = jobs.path(arguments["config_file"])
+        payload, _ = check_config(json.loads(path.read_text(encoding="utf-8")))
+        candidate, applied = apply_parameter_patches_to_payload(payload, arguments["patches"])
+        checked, _ = check_config(candidate)
+        SimulationConfig.model_validate(checked)
+        CaseWorkspace(service.root).apply_parameter_patches(path, arguments["patches"])
+        return {"config_file": arguments["config_file"], "applied_values": applied, "sha256": hash_file(path)}
     if name == "analyze_result":
         from sphinxsim.agent.analysis_plan import AnalysisPlan
         plan = AnalysisPlan.model_validate(arguments["analysis_plan"])
@@ -134,6 +144,109 @@ def call(service, name, arguments):
                 save_blend=blend_path,
             )
         return summary
+    if name == "rl_env_inspect":
+        from sphinxsim.rl.specs import GymEnvSpec, default_sloshing_suppression_env_spec
+
+        env_spec = (
+            GymEnvSpec.model_validate(arguments["spec"])
+            if arguments.get("spec") is not None
+            else default_sloshing_suppression_env_spec()
+        )
+        cfg_path = jobs.path(arguments["config_file"]) if arguments.get("config_file") else None
+        if cfg_path is not None:
+            env_spec.validate_against_config(json.loads(cfg_path.read_text(encoding="utf-8")))
+
+        gym_checked = False
+        backend_mode = arguments.get("backend", "mock")
+        try:
+            from gymnasium.utils.env_checker import check_env
+            from sphinxsim.rl.env import SPHinXsimGymEnv
+
+            env = SPHinXsimGymEnv(
+                env_spec,
+                config_path=cfg_path,
+                backend=backend_mode,
+                work_root=service.root / ".sphinxsim" / "rl_inspect",
+            )
+            try:
+                check_env(env, skip_render_check=False)
+                gym_checked = True
+            finally:
+                env.close()
+        except ImportError:
+            pass
+
+        n_act = len(env_spec.actuators)
+        return {
+            "env_id": env_spec.env_id,
+            "description": env_spec.description,
+            "fingerprint": env_spec.fingerprint,
+            "gymnasium_checked": gym_checked,
+            "episode": env_spec.episode.model_dump(mode="json"),
+            "action_space": {
+                "shape": [n_act],
+                "low": [-1.0] * n_act,
+                "high": [1.0] * n_act,
+                "channels": [a.model_dump(mode="json") for a in env_spec.actuators],
+            },
+            "observation_space": {
+                "shape": [len(env_spec.observations)],
+                "low": [float(o.clip_bounds[0]) for o in env_spec.observations],
+                "high": [float(o.clip_bounds[1]) for o in env_spec.observations],
+                "channels": [o.model_dump(mode="json") for o in env_spec.observations],
+            },
+            "reward": env_spec.reward.model_dump(mode="json"),
+        }
+    if name == "rl_policy_rollout":
+        from sphinxsim.rl.env import SPHinXsimGymEnv
+        from sphinxsim.rl.specs import GymEnvSpec
+        from sphinxsim.rl.trainers import load_exported_policy
+
+        bundle = jobs.path(arguments["policy_dir"])
+        env_spec = GymEnvSpec.model_validate_json(
+            (bundle / "env_spec.json").read_text(encoding="utf-8")
+        )
+        cfg_path = bundle / "config.json"
+        policy = load_exported_policy(bundle)
+        if policy.manifest.get("env_spec_fingerprint") != env_spec.fingerprint:
+            raise ValueError("Policy bundle env_spec fingerprint mismatch.")
+
+        out_dir = (
+            jobs.path(arguments["output_dir"], exists=False)
+            if arguments.get("output_dir")
+            else None
+        )
+        env = SPHinXsimGymEnv(
+            env_spec,
+            config_path=cfg_path if cfg_path.is_file() else None,
+            backend=arguments.get("backend", "auto"),
+            work_root=bundle / ".rollout_work",
+        )
+        try:
+            opts = {"randomize": False}
+            if out_dir is not None:
+                opts["record_output_dir"] = str(out_dir)
+            obs, info = env.reset(seed=int(arguments.get("seed", 42)), options=opts)
+            total_return = 0.0
+            steps = 0
+            done = False
+            while not done:
+                act = policy.predict(obs, deterministic=True)
+                obs, reward, terminated, truncated, info = env.step(act)
+                total_return += float(reward)
+                steps += 1
+                done = bool(terminated or truncated)
+        finally:
+            env.close()
+
+        return {
+            "env_id": env_spec.env_id,
+            "algorithm": policy.manifest.get("algorithm"),
+            "steps": steps,
+            "episode_return": total_return,
+            "diverged": bool(info.get("diverged", False)),
+            "output_dir": arguments.get("output_dir"),
+        }
     raise ValueError("Unknown authoring or analysis operation")
 
 

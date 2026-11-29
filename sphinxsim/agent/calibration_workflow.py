@@ -8,7 +8,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -23,13 +23,20 @@ from .calibration import (
     CalibrationObservation,
     CalibrationSpec,
     Monotonicity,
+    ObjectiveGoal,
     ObjectiveSpec,
     ParameterSpec,
+    SearchPolicy,
 )
+from .case_tools import CaseWorkspace
 from .executor import StaticPlanExecutor
 from .models import utc_now
-from .presets import create_runout_analysis_column_collapse_task
+from .presets import (
+    create_parameterized_analysis_task,
+    create_runout_analysis_column_collapse_task,
+)
 from .preview_review import PreviewDecision, PreviewReviewer
+from .search_policies import resolve_search_policy
 from .store import AgentTaskStore, TaskNotFoundError
 from .tools import ToolRegistry, build_builtin_tool_registry
 from sphinxsim.services import CLICommandResult, CLIInvocationError
@@ -95,7 +102,10 @@ class CalibrationWorkflowDefinition(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    generation_description: str = Field(..., min_length=1)
+    workflow_kind: Literal["calibration", "optimization", "sweep"] = "calibration"
+    generation_description: str = Field(default="")
+    baseline_config_path: str | None = None
+    template_id: str | None = None
     case_name: str = Field(
         default="column_collapse",
         min_length=1,
@@ -108,6 +118,24 @@ class CalibrationWorkflowDefinition(BaseModel):
 
     @model_validator(mode="after")
     def validate_analysis_plan(self):
+        sources = sum(
+            1
+            for item in (
+                self.generation_description.strip() or None,
+                self.baseline_config_path,
+                self.template_id,
+            )
+            if item is not None
+        )
+        if sources == 0:
+            raise ValueError(
+                "provide generation_description, baseline_config_path, or template_id"
+            )
+        if self.baseline_config_path and self.template_id:
+            raise ValueError("provide baseline_config_path or template_id, not both")
+        if not self.generation_description.strip():
+            ref = self.baseline_config_path or self.template_id or self.case_name
+            self.generation_description = f"Prepared baseline case from {ref}."
         if self.analysis_plan is None:
             if self.analysis is None:
                 raise ValueError("an analysis contract is required")
@@ -116,7 +144,7 @@ class CalibrationWorkflowDefinition(BaseModel):
         plan = self.analysis_plan
         if self.analysis is not None and (plan.kind != "builtin" or plan.builtin != self.analysis):
             raise ValueError("legacy analysis and analysis_plan disagree")
-        if plan.body_name != self.body_name:
+        if plan.kind != "time_series" and plan.body_name != self.body_name:
             raise ValueError("analysis body must match workflow body")
         if plan.metric_name != self.calibration.objective.metric_name or plan.unit != self.calibration.objective.unit:
             raise ValueError("analysis metric is not supported or does not match the objective and unit")
@@ -196,6 +224,7 @@ class CalibrationIteration(BaseModel):
 
     iteration: int = Field(..., ge=1)
     parameter_value: float
+    parameter_values: dict[str, float] | None = None
     task_id: str
     case_path: str
     run_id: str
@@ -203,6 +232,7 @@ class CalibrationIteration(BaseModel):
     metric_name: str
     metric_value: float
     absolute_error: float = Field(..., ge=0.0)
+    objective_loss: float | None = None
 
 
 class CalibrationWorkflowResult(BaseModel):
@@ -243,7 +273,7 @@ class DeterministicCalibrationWorkflow:
         planner: CalibrationPlanner,
         command_adapter: CalibrationCommandAdapter,
         *,
-        search_policy: BoundedSearchPolicy | None = None,
+        search_policy: SearchPolicy | None = None,
         tool_registry: ToolRegistry | None = None,
         command_timeout: float | None = None,
         preview_reviewer: PreviewReviewer | None = None,
@@ -252,6 +282,7 @@ class DeterministicCalibrationWorkflow:
         self.store = store
         self.planner = planner
         self.command_adapter = command_adapter
+        self._explicit_search_policy = search_policy
         self.search_policy = search_policy or BoundedSearchPolicy()
         self.tool_registry = tool_registry or build_builtin_tool_registry()
         self.command_timeout = command_timeout
@@ -273,9 +304,10 @@ class DeterministicCalibrationWorkflow:
                 self.apply_decision(result, decision)
                 if decision.status != CalibrationDecisionStatus.NEXT:
                     return result
-                if decision.candidate_value is None:
+                candidate = decision.candidate_values if decision.candidate_values is not None else decision.candidate_value
+                if candidate is None:
                     return self.fail(result, "Search policy returned no candidate value.")
-                self.execute_candidate(result, decision.candidate_value)
+                self.execute_candidate(result, candidate)
             return result
         except (CalibrationError, CLIInvocationError, OSError, ValueError) as exc:
             return self.fail(result, str(exc))
@@ -340,17 +372,37 @@ class DeterministicCalibrationWorkflow:
             return result
 
         try:
-            generated = self.command_adapter.generate(
-                result.definition.generation_description,
-                result.baseline_case_path,
-                timeout=self.command_timeout,
-            )
-            self._save_command_logs(result.workflow_id, "generate", generated)
-            if not generated.succeeded:
-                return self.fail(
-                    result,
-                    generated.stderr.strip() or "SPHinXsim generate command failed.",
+            if result.definition.baseline_config_path:
+                source_root = getattr(self.command_adapter, "cwd", Path.cwd())
+                if hasattr(self.command_adapter, "prepare_case"):
+                    self.command_adapter.prepare_case(
+                        result.definition.baseline_config_path,
+                        result.baseline_case_path,
+                    )
+                else:
+                    CaseWorkspace(self.store.root, source_root=source_root).prepare_case(
+                        result.definition.baseline_config_path,
+                        result.baseline_case_path,
+                    )
+            elif result.definition.template_id:
+                from sphinxsim.templates import init_template
+                init_template(
+                    result.definition.template_id,
+                    Path(result.baseline_case_path),
+                    overwrite=True,
                 )
+            else:
+                generated = self.command_adapter.generate(
+                    result.definition.generation_description,
+                    result.baseline_case_path,
+                    timeout=self.command_timeout,
+                )
+                self._save_command_logs(result.workflow_id, "generate", generated)
+                if not generated.succeeded:
+                    return self.fail(
+                        result,
+                        generated.stderr.strip() or "SPHinXsim generate command failed.",
+                    )
             if not Path(result.baseline_case_path).is_file():
                 return self.fail(
                     result,
@@ -503,13 +555,19 @@ class DeterministicCalibrationWorkflow:
         observations = [
             CalibrationObservation(
                 parameter_value=item.parameter_value,
+                parameter_values=item.parameter_values,
                 metric_value=item.metric_value,
                 run_id=item.run_id,
                 analysis_id=item.analysis_id,
             )
             for item in result.iterations
         ]
-        return self.search_policy.propose_next(
+        policy = (
+            self._explicit_search_policy
+            if self._explicit_search_policy is not None
+            else resolve_search_policy(result.definition.calibration)
+        )
+        return policy.propose_next(
             result.definition.calibration,
             observations,
         )
@@ -533,7 +591,7 @@ class DeterministicCalibrationWorkflow:
     def execute_candidate(
         self,
         result: CalibrationWorkflowResult,
-        parameter_value: float,
+        parameter_value: float | dict[str, float],
     ) -> CalibrationIteration:
         """Execute and persist one candidate, recovering a completed child task."""
         if result.status != CalibrationWorkflowStatus.RUNNING:
@@ -547,33 +605,99 @@ class DeterministicCalibrationWorkflow:
     def _execute_iteration(
         self,
         workflow: CalibrationWorkflowResult,
-        parameter_value: float,
+        parameter_value: float | dict[str, float],
         iteration: int,
     ) -> CalibrationIteration:
         suffix = f"{iteration:03d}"
         task_id = f"{workflow.workflow_id}_iteration_{suffix}"
-        try:
-            task = self.store.load_task(task_id)
-            plan = self.store.load_active_plan(task_id)
-            planned_value = plan.steps[1].parameters.get("friction_angle_degrees")
-            if planned_value != parameter_value:
-                raise ValueError(
-                    f"existing calibration iteration {iteration} uses a different "
-                    "parameter value"
+        params = workflow.definition.calibration.parameter_list
+        is_legacy_friction = (
+            len(params) == 1
+            and params[0].tool_name == "set_friction_angle"
+            and isinstance(parameter_value, (int, float))
+            and not isinstance(parameter_value, bool)
+        )
+        registry, spec = workflow.definition.analysis_plan.registry_and_spec()
+
+        if is_legacy_friction:
+            scalar_value = float(parameter_value)
+            named_values: dict[str, float] | None = None
+            try:
+                task = self.store.load_task(task_id)
+                plan = self.store.load_active_plan(task_id)
+                planned_value = plan.steps[1].parameters.get("friction_angle_degrees")
+                if planned_value != scalar_value:
+                    raise ValueError(
+                        f"existing calibration iteration {iteration} uses a different "
+                        "parameter value"
+                    )
+            except TaskNotFoundError:
+                task, plan = create_runout_analysis_column_collapse_task(
+                    self.store,
+                    friction_angle_degrees=scalar_value,
+                    config_path=workflow.baseline_case_path,
+                    task_id=task_id,
                 )
-        except TaskNotFoundError:
-            task, plan = create_runout_analysis_column_collapse_task(
-                self.store,
-                friction_angle_degrees=parameter_value,
-                config_path=workflow.baseline_case_path,
-                task_id=task_id,
-            )
-            plan.steps[1].parameters["body_name"] = workflow.definition.body_name
-            registry, spec = workflow.definition.analysis_plan.registry_and_spec()
-            plan.steps[-1].parameters["analysis_spec"] = spec
-            plan.steps[-1].parameters["analysis_plan"] = workflow.definition.analysis_plan.model_dump(mode="json")
-            self.store.save_plan(task_id, plan)
-        registry, _ = workflow.definition.analysis_plan.registry_and_spec()
+                plan.steps[1].parameters["body_name"] = workflow.definition.body_name
+                plan.steps[-1].parameters["analysis_spec"] = spec
+                plan.steps[-1].parameters["analysis_plan"] = workflow.definition.analysis_plan.model_dump(mode="json")
+                self.store.save_plan(task_id, plan)
+        else:
+            if isinstance(parameter_value, dict):
+                named_values = {
+                    p.effective_name: float(parameter_value[p.effective_name])
+                    for p in params
+                }
+            elif len(params) == 1 and isinstance(parameter_value, (int, float)) and not isinstance(parameter_value, bool):
+                named_values = {params[0].effective_name: float(parameter_value)}
+            else:
+                raise ValueError("multi-parameter candidate requires a parameter dictionary")
+            scalar_value = float(named_values[params[0].effective_name])
+            patches: list[dict[str, Any]] = []
+            for p in params:
+                val = named_values[p.effective_name]
+                if p.tool_name == "set_friction_angle":
+                    patches.append(
+                        {
+                            "name": p.effective_name,
+                            "value": val,
+                            "patch_target": {
+                                "path": "continuum_bodies",
+                                "match": {"name": workflow.definition.body_name},
+                                "field_path": "material.friction_angle",
+                                "scale": math.pi / 180.0,
+                            },
+                        }
+                    )
+                else:
+                    assert p.patch_target is not None
+                    patches.append(
+                        {
+                            "name": p.effective_name,
+                            "value": val,
+                            "patch_target": p.patch_target.model_dump(mode="json"),
+                        }
+                    )
+            try:
+                task = self.store.load_task(task_id)
+                plan = self.store.load_active_plan(task_id)
+                planned_values = plan.steps[1].parameters.get("parameter_values")
+                if planned_values != named_values:
+                    raise ValueError(
+                        f"existing calibration iteration {iteration} uses a different "
+                        "parameter value"
+                    )
+            except TaskNotFoundError:
+                task, plan = create_parameterized_analysis_task(
+                    self.store,
+                    parameter_patches=patches,
+                    analysis_spec=spec,
+                    analysis_plan=workflow.definition.analysis_plan.model_dump(mode="json"),
+                    config_path=workflow.baseline_case_path,
+                    case_name=workflow.definition.case_name,
+                    task_id=task_id,
+                )
+
         execution = StaticPlanExecutor(
             self.store,
             self.command_adapter,
@@ -596,7 +720,8 @@ class DeterministicCalibrationWorkflow:
         run_id = "run_001"
         analysis_id = "analysis_001"
         analysis = self.store.load_analysis(task_id, run_id, analysis_id)
-        metric_name = workflow.definition.calibration.objective.metric_name
+        objective = workflow.definition.calibration.objective
+        metric_name = objective.metric_name
         metric_value = analysis.metrics.get(metric_name, analysis.metrics.get("values", {}).get(metric_name))
         if isinstance(metric_value, bool) or not isinstance(metric_value, (int, float)):
             raise ValueError(
@@ -608,16 +733,17 @@ class DeterministicCalibrationWorkflow:
         case_path = plan.steps[1].parameters["config_path"]
         return CalibrationIteration(
             iteration=iteration,
-            parameter_value=parameter_value,
+            parameter_value=scalar_value,
+            parameter_values=named_values,
             task_id=task_id,
             case_path=case_path,
             run_id=run_id,
             analysis_id=analysis_id,
             metric_name=metric_name,
             metric_value=numeric_metric,
-            absolute_error=abs(
-                numeric_metric
-                - workflow.definition.calibration.objective.target_value
+            absolute_error=objective.error_from_target(numeric_metric),
+            objective_loss=(
+                None if is_legacy_friction and objective.goal == ObjectiveGoal.TARGET else objective.loss(numeric_metric)
             ),
         )
 
@@ -665,12 +791,16 @@ class DeterministicCalibrationWorkflow:
         upper_bound: float,
     ) -> CalibrationWorkflowResult:
         """Apply the only scientific-contract change allowed during replanning."""
+        assert result.definition.calibration.parameter is not None
         parameter = result.definition.calibration.parameter.model_copy(
             update={"lower_bound": lower_bound, "upper_bound": upper_bound}
         )
-        calibration = result.definition.calibration.model_copy(
-            update={"parameter": parameter}
-        )
+        updates: dict[str, Any] = {"parameter": parameter}
+        if result.definition.calibration.parameters:
+            updated_list = list(result.definition.calibration.parameters)
+            updated_list[0] = parameter
+            updates["parameters"] = updated_list
+        calibration = result.definition.calibration.model_copy(update=updates)
         result.definition = result.definition.model_copy(
             update={"calibration": calibration}
         )

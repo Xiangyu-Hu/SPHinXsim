@@ -39,6 +39,8 @@ chatbot = [
 cad = ["cadquery>=2.6,<2.7", "vtk>=9.3,<9.5", "manifold3d>=3.2,<4"]
 mcp = ["mcp>=1.30,<2"]
 results = ["vtk>=9.3,<9.5", "manifold3d>=3.2,<4"]
+rl = ["gymnasium>=1.0,<2.0"]
+rl-sb3 = ["gymnasium>=1.0,<2.0", "stable-baselines3>=2.3,<3.0"]
 
 [project.scripts]
 sphinxsim = "sphinxsim.cli:main"

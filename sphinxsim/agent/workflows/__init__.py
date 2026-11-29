@@ -10,14 +10,20 @@ from .base import (
 )
 from .calibration_driver import (
     CALIBRATION_WORKFLOW_CAPABILITY,
+    OPTIMIZATION_WORKFLOW_CAPABILITY,
+    SWEEP_WORKFLOW_CAPABILITY,
     CalibrationWorkflowDriver,
 )
-from .graph import (
-    DurableWorkflowGraph,
-    DurableWorkflowGraphState,
-    build_workflow_graph,
-    open_sqlite_workflow_graph,
-)
+try:
+    from .graph import (
+        DurableWorkflowGraph,
+        DurableWorkflowGraphState,
+        build_workflow_graph,
+        open_sqlite_workflow_graph,
+    )
+except ModuleNotFoundError as _exc:
+    if (_exc.name or "").split(".")[0] != "langgraph":
+        raise
 from .planner import resolve_workflow_kind
 from .registry import (
     WorkflowRegistration,
@@ -38,12 +44,27 @@ from .rl_driver import (
     StructuredRLPlanner,
 )
 
+
+def __getattr__(name: str):
+    if name in {
+        "DurableWorkflowGraph",
+        "DurableWorkflowGraphState",
+        "build_workflow_graph",
+        "open_sqlite_workflow_graph",
+    }:
+        raise ImportError(
+            f"{name} requires 'langgraph'. Install optional extra with: pip install -e '.[agent]'"
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "CALIBRATION_WORKFLOW_CAPABILITY",
     "CalibrationWorkflowDriver",
     "DurableWorkflowGraph",
     "DurableWorkflowGraphState",
     "MockSloshingRLPlanner",
+    "OPTIMIZATION_WORKFLOW_CAPABILITY",
     "RL_WORKFLOW_CAPABILITY",
     "RLChunkIteration",
     "RLPlanSummary",
@@ -51,6 +72,7 @@ __all__ = [
     "RLWorkflowDefinition",
     "RLWorkflowDriver",
     "RLWorkflowResult",
+    "SWEEP_WORKFLOW_CAPABILITY",
     "SharedCasePreflightMixin",
     "SpecFileRLPlanner",
     "StructuredRLPlanner",

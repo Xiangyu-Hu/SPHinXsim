@@ -115,9 +115,10 @@ Use `agent status`, `agent report`, `agent cancel`, or
 `agent attach <workflow-id>` followed by `agent preview` to reconnect. The desktop
 **Attach** control can also observe an existing workflow in the same workspace.
 
-Agent start still generates an isolated calibration case from its plan; it does
-not automatically optimize the editor draft. Use **Run saved case** for the
-currently edited model. Only registered AgentCAE workflows are supported.
+Agent start prepares an isolated workflow case from its plan or `--spec-file`; it
+does not automatically overwrite the editor draft. Use **Run saved case** for the
+currently edited model. All registered AgentCAE workflow families (`calibration`,
+`optimization`, `sweep`, and `rl`) are supported.
 
 Closing the window stops its chat server and preview preparation. Durable Agent
 workers continue until completion or explicit `agent cancel`. Closing during a

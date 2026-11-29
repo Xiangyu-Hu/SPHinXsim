@@ -103,6 +103,12 @@ class MCPExecutionClient(MCPClient):
         return self._result("validate", {}, lambda *_: self.call("validate", arguments, timeout=timeout), timeout)
 
     def prepare_case(self, source_config_path, output_config_path):
+        src_path = Path(source_config_path)
+        src_resolved = (src_path if src_path.is_absolute() else self.cwd / src_path).resolve()
+        if not src_resolved.is_relative_to(self.root):
+            from .case_tools import CaseWorkspace
+            dest = self.root / self.relative(output_config_path)
+            return CaseWorkspace(self.root, source_root=self.cwd).prepare_case(src_resolved, dest)
         self.call("case_prepare", {"config_file": self.relative(source_config_path), "output": self.relative(output_config_path)})
         return self.root / self.relative(output_config_path)
 
@@ -110,6 +116,13 @@ class MCPExecutionClient(MCPClient):
         result = self.call("set_friction_angle", {"config_file": self.relative(config_path),
             "body_name": body_name, "friction_angle_degrees": friction_angle_degrees})
         return self.root / result["config_file"], result["friction_angle_radians"]
+
+    def apply_parameter_patches(self, config_path, patches):
+        result = self.call("apply_parameter_patches", {
+            "config_file": self.relative(config_path),
+            "patches": patches,
+        })
+        return self.root / result["config_file"], result["applied_values"]
 
     def run(self, config_path, *, output_dir=None, timeout=None):
         if output_dir is None:

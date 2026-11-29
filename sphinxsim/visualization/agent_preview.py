@@ -53,7 +53,14 @@ class WorkflowPreviewSource:
                 best = (
                     max(iterations, key=lambda item: item["eval_mean_return"])
                     if is_rl
-                    else min(iterations, key=lambda item: item["absolute_error"])
+                    else min(
+                        iterations,
+                        key=lambda item: (
+                            item["objective_loss"]
+                            if item.get("objective_loss") is not None
+                            else item["absolute_error"]
+                        ),
+                    )
                 )
             else:
                 selected = int(self.selection.split(":", 1)[1])
@@ -71,9 +78,15 @@ class WorkflowPreviewSource:
                     f"{best['iteration']}: return={best['eval_mean_return']:.4g}"
                 )
             else:
+                param_map = best.get("parameter_values")
+                param_text = (
+                    ", ".join(f"{k}={v:g}" for k, v in param_map.items())
+                    if isinstance(param_map, dict) and len(param_map) > 1
+                    else f"{best['parameter_value']:g}"
+                )
                 label = (
                     f"{'Best candidate' if self.selection == 'best' else 'Candidate'} "
-                    f"{best['iteration']}: {best['parameter_value']:g}"
+                    f"{best['iteration']}: {param_text}"
                 )
             return ObservedRun(Path(best["case_path"]), run_dir, label, status)
         attempts = []

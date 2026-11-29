@@ -276,6 +276,17 @@ class StaticPlanExecutor:
                 artifacts=(str(prepared_path),),
             )
         if step.action == PlanAction.UPDATE_CASE:
+            if "parameter_patches" in step.parameters:
+                updated_path, applied = self.case_workspace.apply_parameter_patches(
+                    step.parameters["config_path"],
+                    step.parameters["parameter_patches"],
+                )
+                formatted = ", ".join(f"{k}={v:.12g}" for k, v in applied.items())
+                return _StepExecutionResult(
+                    succeeded=True,
+                    message=f"Parameters updated: {formatted}.",
+                    artifacts=(str(updated_path),),
+                )
             updated_path, angle_radians = self.case_workspace.update_friction_angle(
                 step.parameters["config_path"],
                 step.parameters["friction_angle_degrees"],
@@ -485,12 +496,20 @@ class StaticPlanExecutor:
             if hasattr(self.command_adapter, "call"):
                 from .analysis_plan import AnalysisPlan
                 from .declarative_extractors import DeclarativeExtractorResult
+                from .time_series_extractors import TimeSeriesExtractorResult
                 analysis_plan = step.parameters.get("analysis_plan") or AnalysisPlan(
                     builtin=AnalysisSpec.model_validate(raw_spec)).model_dump(mode="json")
                 response = self.command_adapter.call("analyze_result", {
                     "config_file": self.command_adapter.relative(config_path),
                     "output_dir": self.command_adapter.relative(run.output_dir), "analysis_plan": analysis_plan})
-                model = RunoutResult if analysis_plan["kind"] == "builtin" else DeclarativeExtractorResult
+                kind = analysis_plan["kind"]
+                model = (
+                    RunoutResult
+                    if kind == "builtin"
+                    else TimeSeriesExtractorResult
+                    if kind == "time_series"
+                    else DeclarativeExtractorResult
+                )
                 result = model.model_validate(response["metrics"])
             else:
                 result = self.extractor_registry.analyze(config_path, run.output_dir, raw_spec)

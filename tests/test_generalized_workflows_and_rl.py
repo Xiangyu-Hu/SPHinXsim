@@ -7,13 +7,12 @@ from uuid import uuid4
 
 import pytest
 
-pytest.importorskip("gymnasium")
-
 from sphinxsim.agent import (
     AgentCAE,
     AgentCAEAgentService,
     AgentTaskStore,
     MockSloshingRLPlanner,
+    ReplanAction,
     RLWorkflowDriver,
     WorkflowStatus,
     build_builtin_tool_registry,
@@ -48,11 +47,10 @@ class _LocalValidateAdapter:
 
 def test_workflow_registry_and_capability_discovery() -> None:
     wf_reg = build_default_workflow_registry()
-    assert set(wf_reg.kinds()) == {"calibration", "rl"}
+    assert set(wf_reg.kinds()) == {"calibration", "optimization", "sweep", "rl"}
 
     caps = build_capability_registry(build_builtin_tool_registry())
-    assert "calibration" in caps.workflows
-    assert "rl" in caps.workflows
+    assert set(caps.workflows) == {"calibration", "optimization", "sweep", "rl"}
     assert "cem" in caps.workflows["rl"]["details"]["algorithms"]
     assert "SPHinXsim/SloshingSuppression2D-v0" in caps.workflows["rl"]["details"]["gymnasium_env_ids"]
 
@@ -65,6 +63,20 @@ def test_workflow_intent_router_resolves_auto_explicit_and_conflicts() -> None:
             registry=reg,
         )
         == "calibration"
+    )
+    assert (
+        resolve_workflow_kind(
+            "Minimize peak right-wall pressure using Nelder-Mead.",
+            registry=reg,
+        )
+        == "optimization"
+    )
+    assert (
+        resolve_workflow_kind(
+            "Run a Cartesian parameter sweep across baffle geometry.",
+            registry=reg,
+        )
+        == "sweep"
     )
     assert (
         resolve_workflow_kind(
@@ -93,6 +105,8 @@ def test_workflow_intent_router_resolves_auto_explicit_and_conflicts() -> None:
 def test_durable_rl_service_supports_approval_chunk_interrupt_and_sqlite_resume(
     build_temp_path: Path,
 ) -> None:
+    pytest.importorskip("gymnasium")
+    pytest.importorskip("langgraph")
     root = build_temp_path / f"rl_service_{uuid4().hex}"
     store = AgentTaskStore(root / "store")
     db_path = root / "checkpoints.sqlite"
@@ -165,6 +179,8 @@ def test_facade_rl_start_report_and_live_results(
     build_temp_path: Path,
     monkeypatch,
 ) -> None:
+    pytest.importorskip("gymnasium")
+    pytest.importorskip("langgraph")
     monkeypatch.setenv("SPHINXSIM_LLM_PROVIDER", "mock")
     monkeypatch.delenv("SPHINXSIM_RUN_REAL_RL", raising=False)
     workspace = build_temp_path / f"facade_rl_{uuid4().hex}"
@@ -188,3 +204,37 @@ def test_facade_rl_start_report_and_live_results(
 
     frames = agent.live_results("facade_rl_01")
     assert frames and frames[0]["body_name"] == "WaterBody"
+
+
+def test_rl_driver_replan_stops_when_prepare_or_preview_fails(
+    build_temp_path: Path,
+) -> None:
+    root = build_temp_path / f"rl_replan_{uuid4().hex}"
+    store = AgentTaskStore(root / "store")
+    driver = RLWorkflowDriver(store, MockSloshingRLPlanner(backend_mode="mock"), _LocalValidateAdapter())
+    state = driver.draft_plan("Train RL policy.", workflow_id="rl_replan_01")
+    state = driver.fail(state, "prepare_case failed")
+
+    # Failure in prepare_case or preview_case (without a decision dict) must STOP, not RETRY_CANDIDATE
+    state_after, decision_dict, route, count = driver.replan_unit(
+        state,
+        {"failed_node": "prepare_case"},
+        0,
+    )
+    assert route == ReplanAction.STOP.value
+    assert decision_dict["action"] == ReplanAction.STOP.value
+    assert count == 0
+    assert state_after.status == WorkflowStatus.FAILED
+
+    # Transient failure in execute_candidate WITH a valid decision dict may retry once
+    state2 = driver.draft_plan("Train RL policy.", workflow_id="rl_replan_02")
+    state2 = driver.fail(state2, "transient chunk error")
+    state2_after, decision2, route2, count2 = driver.replan_unit(
+        state2,
+        {"failed_node": "execute_candidate", "decision": {"status": "next", "unit_index": 1}},
+        0,
+    )
+    assert route2 == ReplanAction.RETRY_CANDIDATE.value
+    assert decision2["action"] == ReplanAction.RETRY_CANDIDATE.value
+    assert count2 == 1
+    assert state2_after.status == WorkflowStatus.RUNNING

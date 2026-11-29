@@ -38,7 +38,14 @@ def build_capability_registry(tool_registry: ToolRegistry) -> CapabilityRegistry
                 "input_units": ["degree"],
                 "storage_unit": "radian",
                 "input_range": {"minimum": 0.0, "maximum_exclusive": 90.0},
-            }
+            },
+            "parameter_patch": {
+                "tool": "apply_parameter_patch",
+                "description": "Bounded scalar or vector config-path parameter mutation.",
+                "supports_array_match": True,
+                "supports_vector_index": True,
+                "supports_affine_scale": True,
+            },
         },
         metrics={
             "runout": {
@@ -49,7 +56,12 @@ def build_capability_registry(tool_registry: ToolRegistry) -> CapabilityRegistry
                 "geometry_representations": ["inline_bounds", "primitive_reference"],
                 "direction": "normalized_2d_or_3d_vector",
                 "unit": "m",
-            }
+            },
+            "time_series": {
+                "tool": "analyze_result",
+                "source": "dat_time_series",
+                "reductions": ["initial", "final", "minimum", "maximum", "mean", "abs_maximum", "l2"],
+            },
         },
         artifact_formats={
             "simulation_config": {"format": "json"},

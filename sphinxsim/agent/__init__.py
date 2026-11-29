@@ -23,7 +23,11 @@ from .store import (
     TaskNotFoundError,
 )
 from .executor import PlanExecutionError, PlanExecutionResult, StaticPlanExecutor
-from .case_tools import CaseToolError, CaseWorkspace
+from .case_tools import (
+    CaseToolError,
+    CaseWorkspace,
+    apply_parameter_patches_to_payload,
+)
 from .analysis import (
     AnalysisError,
     AnalysisMetric,
@@ -44,6 +48,7 @@ from .presets import (
     create_column_collapse_task,
     create_friction_angle_column_collapse_task,
     create_friction_angle_sweep_task,
+    create_parameterized_analysis_task,
     create_runout_analysis_column_collapse_task,
 )
 from .calibration import (
@@ -54,9 +59,28 @@ from .calibration import (
     CalibrationObservation,
     CalibrationSpec,
     Monotonicity,
+    ObjectiveGoal,
     ObjectiveSpec,
+    ParameterPatchTarget,
     ParameterSpec,
     SearchPolicy,
+    SearchPolicyKind,
+)
+from .search_policies import (
+    CoordinateSearchPolicy,
+    GridSweepPolicy,
+    NelderMeadSearchPolicy,
+    resolve_search_policy,
+)
+from .time_series_extractors import (
+    CompiledTimeSeriesExtractor,
+    TimeSeriesExtractorCompiler,
+    TimeSeriesExtractorResult,
+    TimeSeriesExtractorSpec,
+    TimeSeriesOutputSpec,
+    TimeSeriesReduction,
+    parse_dat_file,
+    reduce_series,
 )
 from .capabilities import CapabilityRegistry, build_capability_registry
 from .tools import ToolRegistry, build_builtin_tool_registry
@@ -77,12 +101,16 @@ from .calibration_workflow import (
     DeterministicCalibrationWorkflow,
     MockColumnCollapseCalibrationPlanner,
 )
-from .langgraph_workflow import (
-    CalibrationGraph,
-    CalibrationGraphState,
-    build_calibration_graph,
-    open_sqlite_calibration_graph,
-)
+try:
+    from .langgraph_workflow import (
+        CalibrationGraph,
+        CalibrationGraphState,
+        build_calibration_graph,
+        open_sqlite_calibration_graph,
+    )
+except ModuleNotFoundError as _exc:
+    if (_exc.name or "").split(".")[0] != "langgraph":
+        raise
 from .planner_context import PlannerContext, PlannerContextBuilder, PlannerEvidence
 from .structured_planner import (
     MockStructuredPlannerClient,
@@ -156,9 +184,9 @@ from .facade import (
 )
 from .workflows import (
     CALIBRATION_WORKFLOW_CAPABILITY,
+    OPTIMIZATION_WORKFLOW_CAPABILITY,
+    SWEEP_WORKFLOW_CAPABILITY,
     CalibrationWorkflowDriver,
-    DurableWorkflowGraph,
-    DurableWorkflowGraphState,
     MockSloshingRLPlanner,
     RL_WORKFLOW_CAPABILITY,
     RLChunkIteration,
@@ -177,10 +205,34 @@ from .workflows import (
     WorkflowUnitDecision,
     WorkflowUnitStatus,
     build_default_workflow_registry,
-    build_workflow_graph,
-    open_sqlite_workflow_graph,
     resolve_workflow_kind,
 )
+try:
+    from .workflows import (
+        DurableWorkflowGraph,
+        DurableWorkflowGraphState,
+        build_workflow_graph,
+        open_sqlite_workflow_graph,
+    )
+except ImportError:
+    pass
+
+
+def __getattr__(name: str):
+    if name in {
+        "CalibrationGraph",
+        "CalibrationGraphState",
+        "build_calibration_graph",
+        "open_sqlite_calibration_graph",
+        "DurableWorkflowGraph",
+        "DurableWorkflowGraphState",
+        "build_workflow_graph",
+        "open_sqlite_workflow_graph",
+    }:
+        raise ImportError(
+            f"{name} requires 'langgraph'. Install optional extra with: pip install -e '.[agent]'"
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "AgentAnalysis",

@@ -648,6 +648,18 @@ class RLWorkflowDriver(SharedCasePreflightMixin):
         graph_state: dict[str, Any],
         replan_count: int,
     ) -> tuple[RLWorkflowResult, dict[str, Any], str, int]:
+        failed_node = str(graph_state.get("failed_node", "unit"))
+        has_decision = isinstance(graph_state.get("decision"), dict)
+        if failed_node != "execute_candidate" or not has_decision:
+            decision = {
+                "action": ReplanAction.STOP.value,
+                "reason": (
+                    f"RL failure at {failed_node} cannot be retried as a chunk execution unit."
+                ),
+            }
+            state.replan_history.append(decision)
+            self._save(state)
+            return state, decision, ReplanAction.STOP.value, replan_count
         if replan_count >= 1:
             decision = {
                 "action": ReplanAction.STOP.value,
@@ -658,7 +670,7 @@ class RLWorkflowDriver(SharedCasePreflightMixin):
             return state, decision, ReplanAction.STOP.value, replan_count
         decision = {
             "action": ReplanAction.RETRY_CANDIDATE.value,
-            "reason": f"Retry transient RL failure at {graph_state.get('failed_node', 'unit')}.",
+            "reason": f"Retry transient RL failure at {failed_node}.",
         }
         state.replan_history.append(decision)
         state.status = WorkflowStatus.RUNNING

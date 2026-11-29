@@ -115,21 +115,38 @@ class CalibrationGraph:
     def execute_candidate(self, state: CalibrationGraphState) -> CalibrationGraphState:
         result = self._result(state)
         decision = state.get("decision")
+        candidate_dict = None if decision is None else decision.get("candidate_values")
         candidate = None if decision is None else decision.get("candidate_value")
-        if isinstance(candidate, bool) or not isinstance(candidate, (int, float)):
+        payload = (
+            candidate_dict
+            if isinstance(candidate_dict, dict) and candidate_dict
+            else candidate
+        )
+        if payload is None or (
+            not isinstance(payload, dict)
+            and (isinstance(payload, bool) or not isinstance(payload, (int, float)))
+        ):
             result = self.workflow.fail(
                 result,
                 "LangGraph candidate execution requires a numeric candidate value.",
             )
             return {"workflow_result": result.model_dump(mode="json")}
+        scalar = (
+            float(candidate)
+            if isinstance(candidate, (int, float)) and not isinstance(candidate, bool)
+            else 0.0
+        )
         try:
-            self.workflow.execute_candidate(result, float(candidate))
+            self.workflow.execute_candidate(
+                result,
+                payload if isinstance(payload, dict) else float(payload),
+            )
         except (OSError, ValueError) as exc:
             result = self.workflow.fail(result, str(exc))
             return {
                 "workflow_result": result.model_dump(mode="json"),
                 "failed_node": "execute_candidate",
-                "failed_candidate": float(candidate),
+                "failed_candidate": scalar,
             }
         return {"workflow_result": result.model_dump(mode="json")}
 
@@ -216,22 +233,35 @@ class CalibrationGraph:
         result = self._result(state)
         calibration = result.definition.calibration
         parameter = calibration.parameter
+        assert parameter is not None
         objective = calibration.objective
-        response = interrupt(
-            {
-                "action": "approve_calibration_plan",
-                "workflow_id": result.workflow_id,
-                "case_name": result.definition.case_name,
-                "parameter_name": parameter.input_field,
-                "parameter_bounds": [parameter.lower_bound, parameter.upper_bound],
-                "parameter_unit": parameter.unit,
-                "target_metric": objective.metric_name,
-                "target_value": objective.target_value,
-                "target_tolerance": objective.tolerance,
-                "maximum_simulations": calibration.maximum_iterations,
-                "message": "Approve the complete calibration Plan.",
-            }
-        )
+        approval_payload: dict[str, Any] = {
+            "action": "approve_calibration_plan",
+            "workflow_id": result.workflow_id,
+            "case_name": result.definition.case_name,
+            "parameter_name": parameter.effective_name,
+            "parameter_bounds": [parameter.lower_bound, parameter.upper_bound],
+            "parameter_unit": parameter.unit,
+            "target_metric": objective.metric_name,
+            "target_value": objective.target_value,
+            "target_tolerance": (
+                objective.tolerance if objective.tolerance is not None else 0.0
+            ),
+            "maximum_simulations": calibration.maximum_iterations,
+            "message": "Approve the complete calibration Plan.",
+        }
+        if len(calibration.parameter_list) > 1 or objective.goal.value != "target":
+            approval_payload["workflow_kind"] = result.definition.workflow_kind
+            approval_payload["objective_goal"] = objective.goal.value
+            approval_payload["parameters"] = [
+                {
+                    "name": p.effective_name,
+                    "bounds": [p.lower_bound, p.upper_bound],
+                    "unit": p.unit,
+                }
+                for p in calibration.parameter_list
+            ]
+        response = interrupt(approval_payload)
         approved = response is True or (
             isinstance(response, dict)
             and (

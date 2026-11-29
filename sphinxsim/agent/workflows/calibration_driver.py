@@ -35,8 +35,8 @@ from .base import (
 CALIBRATION_WORKFLOW_CAPABILITY = WorkflowCapabilitySpec(
     workflow_kind="calibration",
     description=(
-        "Bounded iterative scalar parameter calibration targeting an extracted "
-        "simulation metric within an explicit tolerance."
+        "Bounded iterative scalar or multi-parameter calibration targeting an "
+        "extracted simulation metric within an explicit tolerance."
     ),
     unit_label="simulations",
     supports_approval=True,
@@ -44,9 +44,72 @@ CALIBRATION_WORKFLOW_CAPABILITY = WorkflowCapabilitySpec(
     supports_replanning=True,
     supports_promote=True,
     details={
-        "search_policies": ["bounded_monotonic_bisection"],
-        "supported_parameters": ["friction_angle"],
-        "supported_metrics": ["runout_extension", "initial_front", "final_front", "declarative_position"],
+        "search_policies": [
+            "bounded_monotonic_bisection",
+            "coordinate_search",
+            "nelder_mead",
+            "grid_sweep",
+        ],
+        "supported_parameters": ["friction_angle", "parameter_patch"],
+        "supported_metrics": [
+            "runout_extension",
+            "initial_front",
+            "final_front",
+            "declarative_position",
+            "time_series",
+        ],
+    },
+)
+
+OPTIMIZATION_WORKFLOW_CAPABILITY = WorkflowCapabilitySpec(
+    workflow_kind="optimization",
+    description=(
+        "Bounded scalar or multi-parameter simulation optimization (minimize, "
+        "maximize, or target) using coordinate search or Nelder-Mead."
+    ),
+    unit_label="simulations",
+    supports_approval=True,
+    supports_visual_preflight=True,
+    supports_replanning=True,
+    supports_promote=True,
+    details={
+        "search_policies": [
+            "coordinate_search",
+            "nelder_mead",
+            "bounded_monotonic_bisection",
+        ],
+        "supported_parameters": ["friction_angle", "parameter_patch"],
+        "supported_metrics": [
+            "runout_extension",
+            "initial_front",
+            "final_front",
+            "declarative_position",
+            "time_series",
+        ],
+    },
+)
+
+SWEEP_WORKFLOW_CAPABILITY = WorkflowCapabilitySpec(
+    workflow_kind="sweep",
+    description=(
+        "Deterministic Cartesian grid sweep across scalar or multi-parameter "
+        "simulation configurations."
+    ),
+    unit_label="simulations",
+    supports_approval=True,
+    supports_visual_preflight=True,
+    supports_replanning=True,
+    supports_promote=True,
+    details={
+        "search_policies": ["grid_sweep"],
+        "supported_parameters": ["friction_angle", "parameter_patch"],
+        "supported_metrics": [
+            "runout_extension",
+            "initial_front",
+            "final_front",
+            "declarative_position",
+            "time_series",
+        ],
     },
 )
 
@@ -62,6 +125,7 @@ class CalibrationWorkflowDriver:
         planner: CalibrationPlanner,
         command_adapter: CalibrationCommandAdapter,
         *,
+        workflow_kind: str = "calibration",
         search_policy: BoundedSearchPolicy | None = None,
         tool_registry: ToolRegistry | None = None,
         command_timeout: float | None = None,
@@ -69,6 +133,7 @@ class CalibrationWorkflowDriver:
         replanner: StructuredReplanner | None = None,
         replanning_policy: BoundedReplanningPolicy | None = None,
     ) -> None:
+        self.workflow_kind = workflow_kind
         self.store = store
         self.command_adapter = command_adapter
         self.workflow = DeterministicCalibrationWorkflow(
@@ -89,7 +154,14 @@ class CalibrationWorkflowDriver:
         *,
         workflow_id: str | None = None,
     ) -> CalibrationWorkflowResult:
-        return self.workflow.draft_plan(user_prompt, workflow_id=workflow_id)
+        result = self.workflow.draft_plan(user_prompt, workflow_id=workflow_id)
+        if (
+            self.workflow_kind in {"optimization", "sweep"}
+            and result.definition.workflow_kind != self.workflow_kind
+        ):
+            result.definition.workflow_kind = self.workflow_kind  # type: ignore[assignment]
+            self.workflow._save(result)
+        return result
 
     def load(self, workflow_id: str) -> CalibrationWorkflowResult:
         return self.workflow.load(workflow_id)
@@ -112,20 +184,39 @@ class CalibrationWorkflowDriver:
     def build_approval_request(state: CalibrationWorkflowResult) -> dict[str, Any]:
         calibration = state.definition.calibration
         parameter = calibration.parameter
+        assert parameter is not None
         objective = calibration.objective
-        return {
+        payload: dict[str, Any] = {
             "action": "approve_calibration_plan",
             "workflow_id": state.workflow_id,
             "case_name": state.definition.case_name,
-            "parameter_name": parameter.input_field,
+            "parameter_name": parameter.effective_name,
             "parameter_bounds": [parameter.lower_bound, parameter.upper_bound],
             "parameter_unit": parameter.unit,
             "target_metric": objective.metric_name,
             "target_value": objective.target_value,
-            "target_tolerance": objective.tolerance,
+            "target_tolerance": (
+                objective.tolerance if objective.tolerance is not None else 0.0
+            ),
             "maximum_simulations": calibration.maximum_iterations,
-            "message": "Approve the complete calibration Plan.",
+            "message": f"Approve the complete {state.definition.workflow_kind} Plan.",
         }
+        if (
+            len(calibration.parameter_list) > 1
+            or objective.goal.value != "target"
+            or state.definition.workflow_kind != "calibration"
+        ):
+            payload["workflow_kind"] = state.definition.workflow_kind
+            payload["objective_goal"] = objective.goal.value
+            payload["parameters"] = [
+                {
+                    "name": p.effective_name,
+                    "bounds": [p.lower_bound, p.upper_bound],
+                    "unit": p.unit,
+                }
+                for p in calibration.parameter_list
+            ]
+        return payload
 
     def approve_plan(self, state: CalibrationWorkflowResult) -> CalibrationWorkflowResult:
         return self.workflow.approve_plan(state)
@@ -161,10 +252,14 @@ class CalibrationWorkflowDriver:
             CalibrationDecisionStatus.CONVERGED: WorkflowUnitStatus.CONVERGED,
             CalibrationDecisionStatus.EXHAUSTED: WorkflowUnitStatus.EXHAUSTED,
         }[decision.status]
+        payload: dict[str, Any] = {}
+        if decision.candidate_values is not None:
+            payload["candidate_values"] = dict(decision.candidate_values)
         return WorkflowUnitDecision(
             status=mapped,
             unit_index=len(state.iterations) + 1,
             candidate_value=decision.candidate_value,
+            payload=payload,
             reason=decision.reason,
         )
 
@@ -173,6 +268,17 @@ class CalibrationWorkflowDriver:
         state: CalibrationWorkflowResult,
         decision: WorkflowUnitDecision,
     ) -> CalibrationWorkflowResult:
+        cand_map = (
+            decision.payload.get("candidate_values")
+            if isinstance(decision.payload, dict)
+            else None
+        )
+        if isinstance(cand_map, dict) and cand_map:
+            self.workflow.execute_candidate(
+                state,
+                {str(k): float(v) for k, v in cand_map.items()},
+            )
+            return state
         candidate = decision.candidate_value
         if isinstance(candidate, bool) or not isinstance(candidate, (int, float)):
             raise ValueError(

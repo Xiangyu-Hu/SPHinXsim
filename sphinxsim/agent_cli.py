@@ -40,16 +40,25 @@ def configure_agent_parser(subparsers, project_root: Path) -> None:
     commands = agent.add_subparsers(dest="agent_command", required=True)
 
     start = commands.add_parser("start", help="Plan and start a new Agent workflow.")
-    start.add_argument("prompt", help="English simulation or RL control objective.")
+    start.add_argument(
+        "prompt",
+        nargs="?",
+        default="",
+        help="English simulation, optimization, sweep, or RL control objective.",
+    )
     start.add_argument("--workflow-id", default=None)
     start.add_argument(
         "--workflow-kind",
-        choices=("auto", "calibration", "rl"),
+        "--kind",
+        dest="workflow_kind",
+        choices=("auto", "calibration", "optimization", "sweep", "rl"),
         default="auto",
         help="Workflow family to run (default: auto-detect from prompt or --spec-file).",
     )
     start.add_argument(
         "--spec-file",
+        "--spec",
+        dest="spec_file",
         default=None,
         help="Optional JSON file containing an explicit CalibrationWorkflowDefinition or RLWorkflowDefinition.",
     )
@@ -198,6 +207,11 @@ def cmd_agent_start(args: argparse.Namespace) -> int:
             spec_payload=spec_payload,
             registry=build_default_workflow_registry(),
         )
+        prompt_text = args.prompt.strip()
+        if not prompt_text and spec_file is not None:
+            prompt_text = f"Execute {resolved_kind} workflow from {Path(spec_file).name}."
+        if not prompt_text:
+            raise ValueError("Provide a non-empty prompt or --spec-file FILE")
         settings = AgentRuntimeSettings(
             workflow_id=workflow_id,
             workflow_kind=resolved_kind,
@@ -216,7 +230,7 @@ def cmd_agent_start(args: argparse.Namespace) -> int:
         )
         runtime.save_settings(settings)
         status = runtime.create_service(settings, starting=True).start(
-            args.prompt,
+            prompt_text,
             workflow_id=workflow_id,
         )
         if not args.json:
@@ -325,12 +339,20 @@ def cmd_agent_report(args: argparse.Namespace) -> int:
                 print(f"Best policy bundle: {report.best_policy_dir}")
         else:
             print(f"Workflow ID: {report.workflow_id}")
+            if report.workflow_kind != "calibration":
+                print(f"Workflow Kind: {report.workflow_kind}")
             print(f"Status: {report.status.value}")
             if report.target_metric is not None and report.target_value is not None:
-                print(f"Target: {report.target_metric} = {report.target_value:g}")
+                print(f"Target: {report.target_metric} ({report.objective_goal}) = {report.target_value:g}")
             print(f"Iterations: {len(report.iterations)}")
             if report.best_result is not None:
-                print(f"Best parameter: {report.best_result.parameter_value:g}")
+                if report.best_result.parameter_values and len(report.best_result.parameter_values) > 1:
+                    formatted_params = ", ".join(
+                        f"{k}={v:g}" for k, v in report.best_result.parameter_values.items()
+                    )
+                    print(f"Best parameters: {formatted_params}")
+                else:
+                    print(f"Best parameter: {report.best_result.parameter_value:g}")
                 print(f"Best metric: {report.best_result.metric_value:g}")
                 print(f"Best absolute error: {report.best_result.absolute_error:g}")
         return _status_code(report.status.value)
@@ -414,9 +436,14 @@ def cmd_agent_promote(args: argparse.Namespace) -> int:
     from .agent.store import AgentTaskStore
     from .config.migrations import migrate_legacy_configuration
     from .config.schemas import SimulationConfig
-    from .json_editor.json_format import format_json_like_source
     from .runtime.export_vtp import hash_file
     from .runtime.physics import check_config
+
+    try:
+        from .json_editor.json_format import format_json_like_source
+    except ImportError:
+        def format_json_like_source(payload, _ref_text, _ref_path):
+            return json.dumps(payload, indent=2) + "\n"
 
     workspace = Path(args.workspace).resolve()
     workflow_file = (
@@ -442,7 +469,14 @@ def cmd_agent_promote(args: argparse.Namespace) -> int:
 
         choice = str(args.candidate).strip().lower()
         if choice == "best":
-            selected = min(iterations, key=lambda item: item["absolute_error"])
+            selected = min(
+                iterations,
+                key=lambda item: (
+                    item["objective_loss"]
+                    if item.get("objective_loss") is not None
+                    else item["absolute_error"]
+                ),
+            )
         else:
             idx = int(choice)
             selected = next(
@@ -497,8 +531,10 @@ def cmd_agent_promote(args: argparse.Namespace) -> int:
             "workflow_id": args.workflow_id,
             "iteration": selected["iteration"],
             "parameter_value": selected["parameter_value"],
+            "parameter_values": selected.get("parameter_values"),
             "metric_value": selected["metric_value"],
             "absolute_error": selected["absolute_error"],
+            "objective_loss": selected.get("objective_loss"),
             "source_case": str(candidate_path),
             "config_file": str(target_path),
             "applied": not args.dry_run,
@@ -750,8 +786,8 @@ def _print_status(status, *, as_json: bool) -> None:
         print(status.model_dump_json(indent=2))
         return
     print(f"Workflow ID: {status.workflow_id}")
-    if getattr(status, "workflow_kind", "calibration") == "rl":
-        print("Workflow Kind: rl")
+    if getattr(status, "workflow_kind", "calibration") != "calibration":
+        print(f"Workflow Kind: {status.workflow_kind}")
     print(f"Status: {status.status.value}")
     print(f"Phase: {status.phase}")
     if getattr(status, "workflow_kind", "calibration") == "rl" and status.rl_summary is not None:

@@ -60,8 +60,15 @@ class WorkflowRegistry:
 
 
 def build_default_workflow_registry() -> WorkflowRegistry:
-    """Construct the built-in AgentCAE workflow registry (calibration + RL)."""
-    from .calibration_driver import CALIBRATION_WORKFLOW_CAPABILITY, CalibrationWorkflowDriver
+    """Construct the built-in AgentCAE workflow registry."""
+    from functools import partial
+
+    from .calibration_driver import (
+        CALIBRATION_WORKFLOW_CAPABILITY,
+        OPTIMIZATION_WORKFLOW_CAPABILITY,
+        SWEEP_WORKFLOW_CAPABILITY,
+        CalibrationWorkflowDriver,
+    )
     from .rl_driver import RL_WORKFLOW_CAPABILITY, RLWorkflowDriver
 
     registry = WorkflowRegistry()
@@ -70,6 +77,26 @@ def build_default_workflow_registry() -> WorkflowRegistry:
             workflow_kind="calibration",
             capability=CALIBRATION_WORKFLOW_CAPABILITY,
             driver_factory=CalibrationWorkflowDriver,
+        )
+    )
+    registry.register(
+        WorkflowRegistration(
+            workflow_kind="optimization",
+            capability=OPTIMIZATION_WORKFLOW_CAPABILITY,
+            driver_factory=partial(
+                CalibrationWorkflowDriver,
+                workflow_kind="optimization",
+            ),
+        )
+    )
+    registry.register(
+        WorkflowRegistration(
+            workflow_kind="sweep",
+            capability=SWEEP_WORKFLOW_CAPABILITY,
+            driver_factory=partial(
+                CalibrationWorkflowDriver,
+                workflow_kind="sweep",
+            ),
         )
     )
     registry.register(

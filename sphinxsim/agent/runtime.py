@@ -52,7 +52,8 @@ from .workflows.rl_driver import (
 class _SpecFileCalibrationPlanner:
     def __init__(self, payload: dict) -> None:
         cleaned = dict(payload)
-        cleaned.pop("workflow_kind", None)
+        if cleaned.get("workflow_kind") not in {"calibration", "optimization", "sweep"}:
+            cleaned.pop("workflow_kind", None)
         self._definition = CalibrationWorkflowDefinition.model_validate(cleaned)
 
     def plan(self, user_prompt: str) -> CalibrationWorkflowDefinition:
@@ -89,6 +90,14 @@ class AgentRuntimeSettings(BaseModel):
     @classmethod
     def normalize_replanner_provider(cls, value):
         return "none" if value == "none" else normalize_llm_provider(value)
+
+
+def _resolve_mcp_root(project_root: Path, workspace: Path) -> Path:
+    """Return a shared MCP root, falling back to *workspace* across Windows drives."""
+    try:
+        return Path(os.path.commonpath([project_root, workspace]))
+    except ValueError:
+        return workspace
 
 
 class AgentRuntime:
@@ -139,7 +148,7 @@ class AgentRuntime:
                 )
         adapter = MCPExecutionClient(
             cwd=self.project_root,
-            root=os.path.commonpath([self.project_root, self.workspace]),
+            root=_resolve_mcp_root(self.project_root, self.workspace),
             environment=environment,
             default_timeout=settings.command_timeout,
             control_dir=self.workspace / "execution" / settings.workflow_id,
@@ -281,6 +290,11 @@ class AgentRuntime:
             self.store,
             planner,
             adapter,
+            workflow_kind=(
+                settings.workflow_kind
+                if settings.workflow_kind in {"calibration", "optimization", "sweep"}
+                else "calibration"
+            ),
             tool_registry=tools,
             command_timeout=settings.command_timeout,
             preview_reviewer=preview_reviewer,

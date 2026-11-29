@@ -93,6 +93,26 @@ sphinxsim agent --workspace .build-temp/agent promote slosh_rl_01 .build-temp/be
 sphinxsim rl rollout .build-temp/best_slosh_policy --output-dir .build-temp/slosh_eval_run --json
 ```
 
+## Interactive shell & MCP RL operations
+
+Inside `sphinxsim shell`, you can interactively initialize, inspect, reset, step,
+and roll out Gymnasium environments backed by `SPHinXsimGymEnv`:
+
+```text
+sphinxsim> load project/simulation/2d_sloshing_suppression/config.json
+sphinxsim> rl init --backend mock
+sphinxsim> rl info
+sphinxsim> rl reset --seed 42
+sphinxsim> rl step --zero
+sphinxsim> rl step 0.25
+sphinxsim> rl rollout --episodes 2 --seed 42
+sphinxsim> rl close
+```
+
+External MCP agents also discover `rl_env_inspect` (validating a `GymEnvSpec` and
+optional `config_file` with Gymnasium `check_env`) and `rl_policy_rollout`
+(replaying a promoted policy bundle directory deterministically).
+
 To run the real 2D C++ solver RL acceptance test when `_sphinxsys_core_2d` is built:
 
 ```bash

@@ -137,17 +137,29 @@ class AgentChatSession:
             return "\n".join(lines)
 
         result = report.best_result
+        plan_summary = getattr(report, "plan_summary", None)
+        target_unit = (
+            getattr(plan_summary, "target_unit", None)
+            or getattr(report, "target_unit", None)
+            or "m"
+        )
         lines = [
             f"🏁 Agent report: {report.workflow_id}",
             f"📌 Status: {report.status.value}",
-            f"🎯 Target: {report.target_metric} = {report.target_value:g} {getattr(report, 'target_unit', 'm')}",
+            f"🎯 Target: {report.target_metric} = {report.target_value:g} {target_unit}",
             f"🔁 Iterations: {len(report.iterations)}",
         ]
         if result is not None:
+            param_values = getattr(result, "parameter_values", None)
+            param_text = (
+                ", ".join(f"{k}={v:g}" for k, v in param_values.items())
+                if isinstance(param_values, dict) and len(param_values) > 1
+                else f"{result.parameter_value:g} {report.parameter_unit}"
+            )
             lines.extend([
-                f"🎛️ Best parameter: {result.parameter_value:g} {report.parameter_unit}",
-                f"📏 Best metric: {result.metric_value:.9g} m",
-                f"✅ Absolute error: {result.absolute_error:.9g} m",
+                f"🎛️ Best parameter: {param_text}",
+                f"📏 Best metric: {result.metric_value:.9g} {target_unit}",
+                f"✅ Absolute error: {result.absolute_error:.9g} {target_unit}",
             ])
         lines.append(
             "Report JSON: "

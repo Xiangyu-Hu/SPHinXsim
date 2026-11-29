@@ -25,11 +25,12 @@ SPHinXsim also includes two distinct AI-assisted workflows:
 - **Workbench Chat** uses the configured LLM and discovered native MCP tools to
   discuss and propose changes to the open configuration. Review proposals in
   the JSON Editor before applying or saving them.
-- **AgentCAE** runs a durable, bounded calibration workflow. It plans candidate
-  cases, asks for approval before execution by default, analyzes saved results,
-  and records a report. The currently supported example calibrates column-collapse
-  runout. Start with `python -m sphinxsim agent --help`; see
-  [AgentCAE calibration](agent-cae.md) for setup and lifecycle instructions.
+- **AgentCAE** runs durable, bounded CAE workflows (`calibration`, `optimization`,
+  `sweep`, and Gymnasium `rl`). It plans candidate cases or control policies, asks
+  for approval before execution by default, analyzes saved VTP and `.dat` results,
+  and records an auditable report. Start with `python -m sphinxsim agent --help` or
+  `python -m sphinxsim rl --help`; see [AgentCAE](agent-cae.md) and
+  [Gymnasium RL workflows](agent-rl.md) for setup and lifecycle instructions.
 
 Both use the provider configured through `SPHINXSIM_LLM_PROVIDER`. The `mock`
 provider is useful for deterministic local testing; it is not a natural-language
@@ -68,7 +69,8 @@ Alternatively, you can use direct commands for non-interactive workflows:
 - `sphinxsim results` — Summarize VTP frames, `.dat` observer/energy series, quality checks, VTK screenshots, and ray-traced **Blender Cycles** renders or portable scene bundles (`--renderer cycles`, `--fluid-surface`, `--save-bundle`)
 - `sphinxsim preview` — Render an interactive geometry/BC preview (`--watch`) or export/render pre-run setups with PyVista or Blender Cycles
 - `sphinxsim workbench` — Open the desktop JSON Editor, Preview, and Chat
-- `sphinxsim agent` — Manage durable AgentCAE workflows and `promote` winning candidates back to `config.json`
+- `sphinxsim agent` — Manage durable AgentCAE `calibration`, `optimization`, `sweep`, and `rl` workflows and `promote` winning configs or policy bundles
+- `sphinxsim rl` — Validate Gymnasium RL contracts (`check-env`) and replay exported policies (`rollout`)
 - `sphinxsim --generate-completion {bash|zsh|fish}` — Print shell completion scripts
 
 For detailed examples and all command options, see [CLI Usage](cli-usage.md).

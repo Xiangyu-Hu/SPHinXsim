@@ -397,18 +397,31 @@ void setRuntimeControlAction(
         }
         auto &simbody_system = sph_system.getSimbodySystem();
         const UnsignedInt body_idx = simbody_system.getBodyIndexByName(body_name);
-        const Real force_scale = scaling_config.getScalingRef("Force", false);
-        const Real torque_scale = scaling_config.getScalingRef("Torque", false);
+        const Real mass_scale = scaling_config.getScalingRef("Mass");
+        const Real length_scale = scaling_config.getScalingRef("Length");
+        const Real time_scale = scaling_config.getScalingRef("Time");
+        const Real force_scale = mass_scale * length_scale / (time_scale * time_scale);
+        const Real torque_scale = force_scale * length_scale;
 
         Vec3d force = Vec3d::Zero();
         for (int d = 0; d < Dimensions; ++d)
         {
-            force[d] = static_cast<Real>(values[static_cast<size_t>(d)]) / force_scale;
+            const double f_val = values[static_cast<size_t>(d)];
+            if (!std::isfinite(f_val))
+            {
+                throw std::runtime_error("setRuntimeControlAction: force must be finite.");
+            }
+            force[d] = static_cast<Real>(f_val) / force_scale;
         }
         Vec3d torque = Vec3d::Zero();
         if (values.size() >= static_cast<size_t>(Dimensions) + 1)
         {
-            torque[2] = static_cast<Real>(values[static_cast<size_t>(Dimensions)]) / torque_scale;
+            const double t_val = values[static_cast<size_t>(Dimensions)];
+            if (!std::isfinite(t_val))
+            {
+                throw std::runtime_error("setRuntimeControlAction: torque must be finite.");
+            }
+            torque[2] = static_cast<Real>(t_val) / torque_scale;
         }
         simbody_system.updateForceOnBody(body_idx, TorqueAndForce(torque, force));
         return;

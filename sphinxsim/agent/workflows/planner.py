@@ -28,6 +28,24 @@ _RL_KEYWORDS: tuple[str, ...] = (
 )
 
 
+_SWEEP_KEYWORDS: tuple[str, ...] = (
+    "grid sweep",
+    "parameter sweep",
+    "cartesian sweep",
+    "sweep across",
+)
+
+_OPTIMIZATION_KEYWORDS: tuple[str, ...] = (
+    "minimize",
+    "minimise",
+    "maximize",
+    "maximise",
+    "nelder-mead",
+    "nelder mead",
+    "coordinate search",
+)
+
+
 def resolve_workflow_kind(
     user_prompt: str,
     *,
@@ -50,11 +68,14 @@ def resolve_workflow_kind(
 
     if normalized == "auto":
         lowered = user_prompt.strip().lower()
-        normalized = (
-            "rl"
-            if any(keyword in lowered for keyword in _RL_KEYWORDS)
-            else "calibration"
-        )
+        if any(keyword in lowered for keyword in _RL_KEYWORDS):
+            normalized = "rl"
+        elif any(keyword in lowered for keyword in _SWEEP_KEYWORDS):
+            normalized = "sweep"
+        elif any(keyword in lowered for keyword in _OPTIMIZATION_KEYWORDS):
+            normalized = "optimization"
+        else:
+            normalized = "calibration"
 
     if registry is not None and not registry.has(normalized):
         supported = ", ".join(registry.kinds())

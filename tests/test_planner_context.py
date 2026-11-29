@@ -37,6 +37,7 @@ def test_context_combines_allowlisted_tools_capabilities_and_evidence() -> None:
     assert {item["name"] for item in context.tool_capabilities} == {
         "prepare_case",
         "set_friction_angle",
+        "apply_parameter_patch",
         "validate_case",
         "run_case",
         "analyze_runout",

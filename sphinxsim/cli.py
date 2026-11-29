@@ -1023,6 +1023,7 @@ _SHELL_COMMANDS = (
     "project",
     "job",
     "agent",
+    "rl",
     "ask",
     "initialize-simulation",
     "continue-to-run",
@@ -1195,7 +1196,19 @@ def cmd_shell(args: argparse.Namespace) -> int:
     agent_messages: list[dict[str, Any]] | None = None
     agent_observations: list[dict[str, Any]] = []
     shell_sim = None
+    shell_rl_env: Any = None
+    shell_rl_episode = 0
     preview_runtime = _ShellPreviewRuntime()
+
+    def _close_shell_resources() -> None:
+        nonlocal shell_rl_env
+        if shell_rl_env is not None:
+            try:
+                shell_rl_env.close()
+            except Exception:
+                pass
+            shell_rl_env = None
+        preview_runtime.close()
 
     def _safe_cli_call(sub_argv: list[str]) -> int:
         try:
@@ -1207,7 +1220,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
         try:
             line = _read_shell_input("sphinxsim> ", preview_runtime).strip()
         except (EOFError, KeyboardInterrupt):
-            preview_runtime.close()
+            _close_shell_resources()
             print()
             return 0
 
@@ -1215,7 +1228,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             continue
 
         if line in {"exit", "quit"}:
-            preview_runtime.close()
+            _close_shell_resources()
             return 0
 
         if line == "help":
@@ -1251,6 +1264,8 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("                                 - Summarize VTP frames, .dat series, and quality checks")
             print("  capabilities / compile / geometry / project / agent ...")
             print("                                 - Direct access to native SPHinXsim CLI subcommands")
+            print("  rl <init|info|check-env|reset|step|rollout|close> [--json]")
+            print("                                 - Interactive Gymnasium RL environment & policy rollout")
             print("  exit                            - Exit shell")
             continue
 
@@ -1876,6 +1891,314 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 preview_runtime.check_watched_files()
             continue
 
+        if cmd == "rl":
+            if len(parts) < 2:
+                print(
+                    "Usage: rl <init|info|check-env|reset|step|rollout|close> [--json] ...",
+                    file=sys.stderr,
+                )
+                continue
+            rl_sub = parts[1].lower()
+            as_json = "--json" in parts[2:]
+
+            if rl_sub == "check-env":
+                sub_args = ["rl", "check-env", *parts[2:]]
+                if "--config" not in parts[2:] and config_path is not None:
+                    sub_args.extend(["--config", str(_resolve_preview_config_path(str(config_path)).resolve())])
+                _ = _safe_cli_call(sub_args)
+                continue
+
+            if rl_sub == "close":
+                if shell_rl_env is not None:
+                    shell_rl_env.close()
+                    shell_rl_env = None
+                shell_rl_episode = 0
+                if as_json:
+                    print(json.dumps({"ok": True, "data": {"closed": True}}))
+                else:
+                    print("🛑 RL environment closed.")
+                continue
+
+            if rl_sub == "init":
+                backend_opt = "auto"
+                ws_opt: str | None = None
+                spec_pos: list[str] = []
+                idx_r = 2
+                parse_err = False
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--json":
+                        idx_r += 1
+                    elif tok == "--backend" and idx_r + 1 < len(parts):
+                        backend_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    elif tok == "--workspace" and idx_r + 1 < len(parts):
+                        ws_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    elif tok.startswith("-"):
+                        parse_err = True
+                        break
+                    else:
+                        spec_pos.append(tok)
+                        idx_r += 1
+                if parse_err or len(spec_pos) > 1 or backend_opt not in {"mock", "native", "auto"}:
+                    print(
+                        "Usage: rl init [SPEC_JSON] [--backend mock|native|auto] [--workspace DIR] [--json]",
+                        file=sys.stderr,
+                    )
+                    continue
+                try:
+                    from sphinxsim.rl import (
+                        GymEnvSpec,
+                        SPHinXsimGymEnv,
+                        default_sloshing_suppression_env_spec,
+                    )
+
+                    if shell_rl_env is not None:
+                        shell_rl_env.close()
+                        shell_rl_env = None
+                    root = _workspace_root_for(config_path, explicit_root)
+                    rl_ws = Path(ws_opt).resolve() if ws_opt else (root / ".build-temp" / "shell_rl")
+                    if spec_pos:
+                        raw_spec = json.loads(_shell_resolve_config_path(spec_pos[0]).read_text(encoding="utf-8"))
+                        if isinstance(raw_spec, dict) and "env" in raw_spec and raw_spec.get("workflow_kind") == "rl":
+                            raw_spec = raw_spec["env"]
+                        env_spec = GymEnvSpec.model_validate(raw_spec)
+                    else:
+                        env_spec = default_sloshing_suppression_env_spec()
+
+                    cfg_for_env = (
+                        _resolve_preview_config_path(str(config_path)).resolve()
+                        if config_path is not None
+                        else None
+                    )
+                    shell_rl_env = SPHinXsimGymEnv(
+                        env_spec,
+                        config_path=cfg_for_env,
+                        backend=backend_opt,
+                        work_root=rl_ws,
+                    )
+                    shell_rl_episode = 0
+                    info_payload = {
+                        "env_id": env_spec.env_id,
+                        "fingerprint": env_spec.fingerprint,
+                        "backend": backend_opt,
+                        "workspace": str(rl_ws),
+                        "action_dim": int(shell_rl_env.action_space.shape[0]),
+                        "observation_dim": int(shell_rl_env.observation_space.shape[0]),
+                        "actuators": [a.actuator_id for a in env_spec.actuators],
+                        "observations": [o.channel_id for o in env_spec.observations],
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": info_payload}))
+                    else:
+                        print(
+                            f"🎮 Initialized Gymnasium Env '{env_spec.env_id}' "
+                            f"(backend={backend_opt}, actuators={info_payload['actuators']}, "
+                            f"observations={info_payload['observations']})"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl init failed: {exc}", file=sys.stderr)
+                continue
+
+            if rl_sub == "rollout":
+                pos_rollout = [
+                    tok
+                    for i, tok in enumerate(parts[2:], start=2)
+                    if not tok.startswith("-")
+                    and parts[i - 1] not in {"--backend", "--output-dir", "--seed", "--episodes"}
+                ]
+                if pos_rollout:
+                    _ = _safe_cli_call(["rl", "rollout", *parts[2:]])
+                    continue
+                if shell_rl_env is None:
+                    print("Usage: rl rollout POLICY_DIR [...] or initialize an active env with 'rl init' for --zero rollout.", file=sys.stderr)
+                    continue
+                episodes_n = 1
+                seed_n = 42
+                out_dir_opt: str | None = None
+                idx_r = 2
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--episodes" and idx_r + 1 < len(parts):
+                        episodes_n = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--seed" and idx_r + 1 < len(parts):
+                        seed_n = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--output-dir" and idx_r + 1 < len(parts):
+                        out_dir_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    else:
+                        idx_r += 1
+                try:
+                    from sphinxsim.rl.trainers import evaluate_passive_zero_policy
+
+                    rec_dir = Path(out_dir_opt).resolve() if out_dir_opt else None
+                    metrics = evaluate_passive_zero_policy(
+                        shell_rl_env,
+                        episodes=episodes_n,
+                        seed=seed_n,
+                        record_output_dir=rec_dir,
+                    )
+                    if rec_dir is not None:
+                        active_output_dir = rec_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    payload = {
+                        "policy": "zero",
+                        "episodes_run": metrics.episodes_run,
+                        "mean_return": metrics.mean_return,
+                        "episode_returns": list(metrics.episode_returns),
+                        "output_dir": str(rec_dir) if rec_dir is not None else None,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": payload}))
+                    else:
+                        print(
+                            f"🏆 Zero-policy rollout ({metrics.episodes_run} ep): "
+                            f"mean_return={metrics.mean_return:.6g}"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl rollout failed: {exc}", file=sys.stderr)
+                continue
+
+            if shell_rl_env is None:
+                print("No active RL environment. Run 'rl init' first.", file=sys.stderr)
+                continue
+
+            if rl_sub == "info":
+                env_spec = shell_rl_env.spec_model
+                payload = {
+                    "env_id": env_spec.env_id,
+                    "description": env_spec.description,
+                    "fingerprint": env_spec.fingerprint,
+                    "episode": env_spec.episode.model_dump(mode="json"),
+                    "action_space": {
+                        "shape": list(shell_rl_env.action_space.shape),
+                        "channels": [a.model_dump(mode="json") for a in env_spec.actuators],
+                    },
+                    "observation_space": {
+                        "shape": list(shell_rl_env.observation_space.shape),
+                        "channels": [o.model_dump(mode="json") for o in env_spec.observations],
+                    },
+                    "reward": env_spec.reward.model_dump(mode="json"),
+                }
+                if as_json:
+                    print(json.dumps({"ok": True, "data": payload}))
+                else:
+                    print(f"Environment: {env_spec.env_id} (fingerprint={env_spec.fingerprint[:12]})")
+                    print(
+                        f"  Horizon: max_steps={env_spec.episode.max_steps}, "
+                        f"action_dt={env_spec.episode.action_dt:g}s"
+                    )
+                    print(
+                        "  Actuators: "
+                        + ", ".join(
+                            f"{a.actuator_id} [{a.lower_bound:g}, {a.upper_bound:g}] {a.unit}"
+                            for a in env_spec.actuators
+                        )
+                    )
+                    print(
+                        "  Observations: "
+                        + ", ".join(f"{o.channel_id} ({o.kind.value})" for o in env_spec.observations)
+                    )
+                continue
+
+            if rl_sub == "reset":
+                seed_val: int | None = None
+                out_dir_reset: str | None = None
+                idx_r = 2
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--seed" and idx_r + 1 < len(parts):
+                        seed_val = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--output-dir" and idx_r + 1 < len(parts):
+                        out_dir_reset = parts[idx_r + 1]
+                        idx_r += 2
+                    else:
+                        idx_r += 1
+                try:
+                    opts = (
+                        {"record_output_dir": str(Path(out_dir_reset).resolve())}
+                        if out_dir_reset
+                        else None
+                    )
+                    obs, r_info = shell_rl_env.reset(seed=seed_val, options=opts)
+                    shell_rl_episode += 1
+                    if shell_rl_env._last_record_dir is not None:
+                        active_output_dir = shell_rl_env._last_record_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    data = {
+                        "episode": shell_rl_episode,
+                        "observation": [float(x) for x in obs],
+                        "info": r_info,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": data}))
+                    else:
+                        print(
+                            f"🔄 Episode {shell_rl_episode} reset -> "
+                            f"obs={[round(float(x), 6) for x in obs]}"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl reset failed: {exc}", file=sys.stderr)
+                continue
+
+            if rl_sub == "step":
+                use_random = "--random" in parts[2:]
+                use_zero = "--zero" in parts[2:]
+                num_tokens = [tok for tok in parts[2:] if tok not in {"--json", "--random", "--zero"}]
+                try:
+                    act_dim = int(shell_rl_env.action_space.shape[0])
+                    if use_random:
+                        act_vec = shell_rl_env.action_space.sample()
+                    elif use_zero:
+                        act_vec = [0.0] * act_dim
+                    else:
+                        if len(num_tokens) != act_dim:
+                            print(
+                                f"Usage: rl step <{act_dim} normalized values in [-1, 1]> | --random | --zero [--json]",
+                                file=sys.stderr,
+                            )
+                            continue
+                        act_vec = [float(tok) for tok in num_tokens]
+                    obs, reward, terminated, truncated, s_info = shell_rl_env.step(act_vec)
+                    if shell_rl_env._last_record_dir is not None:
+                        active_output_dir = shell_rl_env._last_record_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    data = {
+                        "observation": [float(x) for x in obs],
+                        "reward": reward,
+                        "terminated": terminated,
+                        "truncated": truncated,
+                        "info": s_info,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": data}))
+                    else:
+                        print(
+                            f"⏭  Step {s_info['step_count']} (t={s_info['physical_time']:g}s): "
+                            f"reward={reward:.6g}, obs={[round(float(x), 6) for x in obs]}, "
+                            f"terminated={terminated}, truncated={truncated}"
+                        )
+                        print(f"   physical_action={s_info['physical_action']}")
+                except Exception as exc:
+                    print(f"❌ rl step failed: {exc}", file=sys.stderr)
+                continue
+
+            print(
+                f"Unknown rl subcommand: {rl_sub}. Expected init, info, check-env, reset, step, rollout, or close.",
+                file=sys.stderr,
+            )
+            continue
+
         print(f"Unknown command: {cmd}. Type 'help' for commands.", file=sys.stderr)
 
 # ---------------------------------------------------------------------------
@@ -1928,7 +2251,7 @@ COMPLETION_SCRIPTS = {
     local cur opts
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    opts="templates init restore generate validate update ask run results preview explore shell agent capabilities compile geometry project job desktop mcp --help --version --generate-completion"
+    opts="templates init restore generate validate update ask run results preview explore shell agent rl capabilities compile geometry project job desktop mcp --help --version --generate-completion"
     COMPREPLY=( $(compgen -W "${opts}" -- ${cur}) )
     return 0
 }

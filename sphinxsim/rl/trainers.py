@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 from typing import Any, Callable, Literal, Protocol
 
@@ -187,9 +188,6 @@ class TanhMLPPolicy:
             parts.append(gw.ravel())
             parts.append(gb.ravel())
         return np.concatenate(parts)
-
-
-import math  # placed above runtime usage in TanhMLPPolicy
 
 
 def evaluate_passive_zero_policy(

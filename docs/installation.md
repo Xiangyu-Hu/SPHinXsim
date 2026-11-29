@@ -23,6 +23,20 @@ $env:CMAKE_ARGS='-D CMAKE_TOOLCHAIN_FILE="' + "$pwd\..\vcpkg\scripts\buildsystem
 python -m pip install -v -e ".[dev,visualization]"
 ```
 
+- **Controlling C++ build processes & memory usage:** By default (`SPHINXSIM_BUILD_JOBS=AUTO`), Ninja builds automatically cap parallel C++ compile jobs based on system RAM (~2 GB per compile job) to prevent out-of-memory kills. To explicitly set the number of parallel C++ build processes (for example, `4` jobs), set `CMAKE_BUILD_PARALLEL_LEVEL` or pass `-D SPHINXSIM_BUILD_JOBS=<N>`:
+
+```bash
+# Linux/macOS (explicitly use 4 parallel C++ jobs)
+CMAKE_BUILD_PARALLEL_LEVEL=4 \
+CMAKE_ARGS="-D SPHINXSIM_BUILD_JOBS=4" \
+python3 -m pip install -v -e ".[dev,visualization]"
+
+# Windows (PowerShell, explicitly use 4 parallel C++ jobs)
+$env:CMAKE_BUILD_PARALLEL_LEVEL="4"
+$env:CMAKE_ARGS="-D CMAKE_C_COMPILER=cl -D CMAKE_CXX_COMPILER=cl -D SPHINXSIM_BUILD_JOBS=4"
+python -m pip install -v -e ".[dev,visualization]"
+```
+
 The Windows CI installation omits the optional CAD extra; see the
 [Windows guide](installation-windows.md) for native DLL conflict details.
 

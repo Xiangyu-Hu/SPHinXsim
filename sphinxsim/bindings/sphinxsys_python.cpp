@@ -30,8 +30,8 @@ PYBIND11_MODULE(MODULE_NAME, m)
     // Note: Eigen types (Vec2d/Vec3d) are automatically converted to/from numpy
     // arrays by pybind11/eigen.h, so no manual binding needed for vectors
 
-    // Bind the main SPHSimulation class
-    py::class_<SPHSimulation>(m, "SPHSimulation")
+    // Bind the main SPHSimulation class (module_local allows importing 2D and 3D in the same process)
+    py::class_<SPHSimulation>(m, "SPHSimulation", py::module_local())
         .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
              "Initialize SPHSimulation with path to JSON config file")
         .def("resetOutputRoot", &SPHSimulation::resetOutputRoot, py::arg("output_root"), py::arg("keep_existing") = false,
@@ -54,7 +54,7 @@ PYBIND11_MODULE(MODULE_NAME, m)
              "Advance simulation by interval in physical time");
 
     // Bind geometry builder utilities
-    py::class_<GeometryBuilder>(m, "GeometryBuilder")
+    py::class_<GeometryBuilder>(m, "GeometryBuilder", py::module_local())
         .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
              "Initialize GeometryBuilder with path to JSON config file")
         .def("resetInOutputRoot", &GeometryBuilder::resetInOutputRoot, py::arg("output_root"),

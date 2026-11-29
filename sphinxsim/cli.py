@@ -1303,7 +1303,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("  initialize-simulation           - Build and initialize the retained particle preview")
             print("  continue-to-run")
             print("                                 - Run the initialized particle preview simulation")
-            print("  replay [--relaxation]           - Replay simulation or relaxation snapshots at up to 25 FPS")
+            print("  replay [--relaxation]           - Open replay control bar and play simulation or relaxation snapshots")
             print("  run [--with-animation] [--output-dir DIR] [--detach]")
             print("                                 - Run config synchronously, with animation, or detached")
             print("  job <status|logs|wait|continue|cancel|results> [REF_JSON]")

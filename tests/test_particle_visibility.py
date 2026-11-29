@@ -828,3 +828,100 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
         app.processEvents()
 
 
+def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(960, 620), auto_update=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    runtime._particle_visibility = ParticleVisibility(plotter)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    runtime._particle_visibility.set_scene("replay-bar-scene", config)
+
+    for idx, val in enumerate((0.1, 0.4, 0.7, 1.0)):
+        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        mesh.point_data["Damage"] = [0.0, val]
+        mesh.field_data["TimeValue"] = [idx * 0.05]
+        mesh.save(str(tmp_path / f"GranularBody_{idx:04d}.vtp"))
+
+    runtime._animation_output_dir = tmp_path
+    runtime._animation_particle_body_names = {"GranularBody"}
+    runtime._animation_run_completed = True
+
+    try:
+        assert runtime.replay_animation() == 0
+        app.processEvents()
+        toolbar = plotter.app_window.findChild(QtWidgets.QToolBar, "sphinxsim-replay-toolbar")
+        assert toolbar is not None
+        assert toolbar.isVisible()
+
+        first_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-first")
+        prev_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-prev")
+        play_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-play-pause")
+        next_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-next")
+        last_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-last")
+        slider = toolbar.findChild(QtWidgets.QSlider, "sphinxsim-replay-slider")
+        spinbox = toolbar.findChild(QtWidgets.QSpinBox, "sphinxsim-replay-step-spinbox")
+        close_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-close")
+
+        # Pause playback via Play/Pause button
+        assert play_btn.isChecked()
+        play_btn.click()
+        app.processEvents()
+        assert not runtime._live_replay_mode
+        assert not play_btn.isChecked()
+
+        # First / Forward / Last / Back buttons
+        first_btn.click()
+        app.processEvents()
+        runtime._particle_visibility.set_colour("GranularBody", "Damage")
+        assert runtime._replay_index == 0
+        assert not first_btn.isEnabled()
+        assert next_btn.isEnabled()
+
+        next_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 1
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(0.4)
+
+        last_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 3
+        assert not last_btn.isEnabled()
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(1.0)
+
+        prev_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 2
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(0.7)
+
+        # Pick step via slider and spinbox
+        slider.setValue(0)
+        app.processEvents()
+        assert runtime._replay_index == 0
+        assert spinbox.value() == 0
+
+        spinbox.setValue(3)
+        app.processEvents()
+        assert runtime._replay_index == 3
+        assert slider.value() == 3
+
+        # Close button hides toolbar cleanly
+        close_btn.click()
+        app.processEvents()
+        assert not toolbar.isVisible()
+    finally:
+        runtime._stop_live_refresh()
+        plotter.close()
+        app.processEvents()
+
+
+

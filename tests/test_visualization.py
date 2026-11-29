@@ -4253,3 +4253,103 @@ class TestOrientedBoxArrowGlyphs:
         assert len(viz.preview_element_actors["geometries.oriented_boxes.1"]["visualization"]) == 2
 
 
+class TestReplayControlBarLogic:
+    def test_replay_step_navigation_loop_and_direct_step_selection(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        class FakeTimer:
+            def __init__(self):
+                self.timeout = MagicMock()
+                self.interval = None
+                self.started = False
+                self.stopped = False
+
+            def setInterval(self, interval):
+                self.interval = interval
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                self.stopped = True
+
+        timers: list[FakeTimer] = []
+
+        def make_timer():
+            t = FakeTimer()
+            timers.append(t)
+            return t
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._using_background_plotter = True
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        for seq in (0, 10, 20, 30):
+            (tmp_path / f"WaterBody_{seq:04d}.vtp").touch()
+
+        fake_pv = SimpleNamespace(
+            read=lambda path: SimpleNamespace(n_points=4, path=Path(path).name)
+        )
+        fake_qt = SimpleNamespace(
+            QtCore=SimpleNamespace(QTimer=make_timer, QSignalBlocker=MagicMock),
+            QtWidgets=SimpleNamespace(QMainWindow=type("DummyMainWindow", (), {})),
+        )
+
+        with patch.dict(sys.modules, {"pyvista": fake_pv, "qtpy": fake_qt}):
+            assert runtime.replay_animation() == 0
+            assert [seq for seq, _ in runtime._replay_frames] == [0.0, 10.0, 20.0, 30.0]
+            assert runtime._live_replay_mode is True
+
+            # Advance two ticks -> lands on index 1 (seq 10)
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 0
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 1
+
+            # Pause, step forward, step backward, first, last, and direct go_to_step
+            runtime.replay_pause()
+            assert runtime._live_replay_mode is False
+            assert runtime.replay_step_forward() is True
+            assert runtime._replay_index == 2
+            assert runtime._active_particle_vtp_map()["WaterBody"].name == "WaterBody_0020.vtp"
+
+            assert runtime.replay_step_backward() is True
+            assert runtime._replay_index == 1
+            assert runtime.replay_last_step() is True
+            assert runtime._replay_index == 3
+            assert runtime.replay_first_step() is True
+            assert runtime._replay_index == 0
+
+            # Pick arbitrary step 2 directly
+            assert runtime.replay_go_to_step(2) is True
+            assert runtime._replay_index == 2
+            assert runtime._active_particle_vtp_map()["WaterBody"].name == "WaterBody_0020.vtp"
+
+            # Resume play from step 2 -> queues remaining step 3
+            assert runtime.replay_play() == 0
+            assert runtime._live_replay_mode is True
+            assert [seq for seq, _ in runtime._live_playback_queue] == [30.0]
+
+            # Enable loop -> after step 3 finishes, playback wraps back to step 0
+            runtime.replay_set_loop(True)
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 3
+            assert runtime._live_replay_mode is True
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 0
+
+            # Disable loop -> finishes cleanly at end while keeping _replay_frames intact
+            runtime.replay_set_loop(False)
+            while runtime._live_replay_mode:
+                runtime._refresh_live_particles()
+            assert runtime._replay_index == 3
+            assert len(runtime._replay_frames) == 4
+
+            # Pressing Play from the last frame restarts from frame 0
+            assert runtime.replay_play() == 0
+            assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
+
+
+

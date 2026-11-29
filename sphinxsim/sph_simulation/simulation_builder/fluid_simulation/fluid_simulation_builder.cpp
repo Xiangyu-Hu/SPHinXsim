@@ -1,12 +1,16 @@
 #include "fluid_simulation_builder.h"
 
-#include "base_simulation_builder.hpp"
 #include "constraint_builder.h"
-#include "fluid_dynamics_builder.hpp"
-#include "solid_dynamics_builder.hpp"
+#include "io_base_ck.h"
+#include "recording_builder.h"
+#include "solid_dynamics_builder.h"
+#include "sph_simulation.h"
+#include "sph_solver.h"
+#include "thermal_dynamics_builder.h"
 
-#include "force_on_structure.h"
-#include "thermal_dynamics_builder.hpp"
+#include <iomanip>
+#include <iostream>
+#include <nlohmann/json.hpp>
 namespace SPH
 {
 using namespace fluid_dynamics;
@@ -45,8 +49,8 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
 
     auto &fluid_linear_correction_matrix = FluidDynamicsBuilder::addLinearCorrectionMatrix(sim, main_methods);
 
-    auto &fluid_acoustic_step_1st_half = FluidDynamicsBuilder::addAcousticHalfStep<AcousticStep1stHalf>(sim, main_methods);
-    auto &fluid_acoustic_step_2nd_half = FluidDynamicsBuilder::addAcousticHalfStep<AcousticStep2ndHalf>(sim, main_methods);
+    auto &fluid_acoustic_step_1st_half = FluidDynamicsBuilder::addAcousticStep1stHalf(sim, main_methods);
+    auto &fluid_acoustic_step_2nd_half = FluidDynamicsBuilder::addAcousticStep2ndHalf(sim, main_methods);
     auto &fluid_density_regularization = FluidDynamicsBuilder::addDensityRegularization(sim, main_methods);
 
     auto &fluid_advection_time_step = FluidDynamicsBuilder::addAdvectionTimeStep(sim, main_methods);

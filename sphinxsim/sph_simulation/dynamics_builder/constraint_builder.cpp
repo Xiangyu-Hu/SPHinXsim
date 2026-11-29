@@ -1,12 +1,21 @@
 #include "constraint_builder.h"
 
+#include "base_body.hpp"
+#include "base_body_part.hpp"
+#include "general_constraint_ck.hpp"
 #include "geometry_builder.h"
+#include "particle_method_container.h"
 #include "recording_builder.h"
 #include "simbody_system.h"
+#include "solid_constraint.hpp"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
 #ifdef SPHINXSIM_PROJECT
 #include "sphinxsim_project.h"
 #endif
+
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {

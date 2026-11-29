@@ -56,6 +56,14 @@ CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=$(pwd)/../vcpkg/scripts/buildsystems/vcpkg.c
 python3 -m pip install -v -e ".[dev,visualization]"
 ```
 
+By default (`SPHINXSIM_BUILD_JOBS=AUTO`), Ninja builds automatically cap parallel C++ compile jobs based on total RAM (~2 GB per job). To explicitly set the number of parallel C++ build processes during `pip install` (for example, `4` jobs):
+
+```bash
+CMAKE_BUILD_PARALLEL_LEVEL=4 \
+CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=$(pwd)/../vcpkg/scripts/buildsystems/vcpkg.cmake -D SPHINXSIM_BUILD_JOBS=4" \
+python3 -m pip install -v -e ".[dev,visualization]"
+```
+
 Optional manual CMake workflow:
 
 ```bash
@@ -65,18 +73,16 @@ cmake --preset integrated-build-release \
 cmake --build --preset integrated-build-release --parallel "$(nproc)"
 ```
 
-To avoid issue of insufficient memory,
-you need to pick the number of ` "$(nproc)"` based on your RAM.
-Rough rule: ~1.5–2 GB RAM per job for C++ projects. For example you can build with
+To avoid insufficient memory in the manual workflow, pick `--parallel <N>` (roughly ~1.5–2 GB RAM per job):
 
 ```bash
 cmake --build --preset integrated-build-release --parallel 4
 ```
 
-Install compiled C++ extension modules into the active Python environment:
+When using the manual CMake preset workflow (`SPHINXSIM_COPY_BINDINGS_AFTER_BUILD=ON` copies `_sphinxsys_core_2d` / `_sphinxsys_core_3d` into `sphinxsim/bindings/native`), you can install the editable Python package without recompiling C++:
 
 ```bash
-cmake --install build-integrated --prefix "$(python3 -c 'import sys; print(sys.prefix)')"
+CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" python3 -m pip install -e ".[dev,visualization]"
 ```
 
 ## Run Tests

@@ -3,11 +3,18 @@
 #include "continuum_simulation_builder.h"
 #include "fluid_simulation_builder.h"
 #include "geometry_builder.h"
+#include "io_environment.h"
 #include "material_builder.h"
 #include "particle_generation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
 #ifdef SPHINXSIM_PROJECT
 #include "sphinxsim_project.h"
 #endif
+
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {

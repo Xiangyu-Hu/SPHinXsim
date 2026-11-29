@@ -1,16 +1,26 @@
 #include "rl_runtime_bridge.h"
 
+#include "base_body.hpp"
+#include "base_particles.hpp"
+#include "external_force.h"
 #include "general_constraint_ck.hpp"
 #include "general_reduce_ck.hpp"
 #include "interpolation_dynamics.hpp"
+#include "observer_particles.h"
+#include "particle_method_container.h"
+#include "predefined_bodies.h"
 #include "recording_builder.h"
 #include "simbody_system.h"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+#include "update_body_relation.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 
 namespace SPH

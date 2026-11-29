@@ -33,10 +33,11 @@
 #define SPH_SIMULATION_H
 
 #include "base_simulation_builder.h"
-#include "sphinxsys.h"
+#include "sphinxsys_entity.h"
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>

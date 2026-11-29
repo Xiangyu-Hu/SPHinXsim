@@ -250,14 +250,20 @@ def check_config(payload):
                       "message": "Motion/constraint combination requires a short trial; this is not free-floating validation."})
     notes.append({"code": "combination_unverified", "severity": "warning",
                   "message": "Configuration accepted by native schema; physical combination has not been certified."})
-    spacing = normalized["geometries"]["global_resolution"].get("particle_spacing")
+    spacing = (normalized.get("geometries", {}).get("global_resolution") or {}).get("particle_spacing")
     if spacing:
-        primitives = {primitive["name"]: primitive for primitive in normalized["geometries"]["primitives"]}
-        for shape in normalized["geometries"]["shapes"]:
+        primitives = {
+            primitive["name"]: primitive
+            for primitive in normalized.get("geometries", {}).get("primitives", [])
+            if isinstance(primitive, dict) and "name" in primitive
+        }
+        for shape in normalized.get("geometries", {}).get("shapes", []):
             if shape.get("type") == "bounding_box":
-                bounds = primitives[shape["primitive"]] if shape.get("primitive") else shape
+                bounds = primitives.get(shape["primitive"]) if shape.get("primitive") else shape
+                if not bounds or "lower_bound" not in bounds or "upper_bound" not in bounds:
+                    continue
                 lengths = [b-a for a, b in zip(bounds["lower_bound"], bounds["upper_bound"])]
-                if min(lengths) < 3 * spacing:
+                if lengths and min(lengths) < 3 * spacing:
                     notes.append({"code": "thin_geometry", "severity": "warning", "body": shape["name"],
                                   "message": "A shape dimension spans fewer than three particle spacings; inspect particle coverage."})
     digest = hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

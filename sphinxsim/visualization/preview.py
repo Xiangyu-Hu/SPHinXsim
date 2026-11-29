@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import colorsys
 import json
+import math
 import tempfile
 import warnings
 from pathlib import Path
@@ -34,8 +35,11 @@ from sphinxsim.bindings.loader import load_sphinxsys_core_nd
 
 
 # Gravity arrow length is always one fifth of the displayed model height.
-# Keep this in data coordinates so the arrow follows the absolute model scale.
+# Oriented-box directional arrows scale with each box's characteristic size and
+# cap at 75% of the gravity arrow length so they remain smaller than gravity.
 GRAVITY_ARROW_LENGTH_RATIO = 1.0 / 5.0
+ORIENTED_BOX_ARROW_SIZE_FACTOR = 0.8
+ORIENTED_BOX_ARROW_MAX_GRAVITY_RATIO = 0.75
 PREVIEW_MAIN_VIEWPORT_WIDTH = 0.76
 PREVIEW_MAIN_BACKGROUND = (0.09, 0.10, 0.12)
 PREVIEW_SIDEBAR_BACKGROUND = (0.12, 0.14, 0.17)
@@ -94,6 +98,107 @@ _PARTICLE_DEFAULT_OPACITY = 0.95
 
 def _particle_label(body_name: str) -> str:
     return f"{body_name} Particles"
+
+
+def _oriented_box_direction(
+    ob: "OrientedBoxConfig", config: "SimulationConfig"
+) -> tuple[float, float, float] | None:
+    """Return the unit 3-D reference direction (+x after transform or normal) of *ob*."""
+    if ob.type.value == "boundary" or ob.normal is not None:
+        if ob.normal is None:
+            return None
+        vec = [float(v) for v in ob.normal]
+        mag = math.hypot(*vec)
+        if not math.isfinite(mag) or mag <= 0.0:
+            return None
+        nx, ny = vec[0] / mag, vec[1] / mag
+        nz = vec[2] / mag if len(vec) >= 3 else 0.0
+        return (nx, ny, nz)
+
+    transform = ob.transform
+    if transform is None and ob.primitive is not None:
+        prim = next(
+            (p for p in config.geometries.primitives if p.name == ob.primitive),
+            None,
+        )
+        if prim is not None:
+            transform = prim.transform
+    if transform is None:
+        return None
+
+    theta = float(transform.rotation_angle)
+    if not math.isfinite(theta):
+        return None
+    if len(transform.translation) == 2:
+        return (math.cos(theta), math.sin(theta), 0.0)
+
+    if transform.rotation_axis is None:
+        return (1.0, 0.0, 0.0)
+    ax, ay, az = (float(c) for c in transform.rotation_axis[:3])
+    axis_norm = math.hypot(ax, ay, az)
+    if not math.isfinite(axis_norm) or axis_norm <= 0.0:
+        return (1.0, 0.0, 0.0)
+    ux, uy, uz = ax / axis_norm, ay / axis_norm, az / axis_norm
+    c = math.cos(theta)
+    s = math.sin(theta)
+    one_minus_c = 1.0 - c
+    dx = c + one_minus_c * ux * ux
+    dy = one_minus_c * ux * uy + s * uz
+    dz = one_minus_c * ux * uz - s * uy
+    d_norm = math.hypot(dx, dy, dz)
+    if d_norm <= 0.0:
+        return (1.0, 0.0, 0.0)
+    return (dx / d_norm, dy / d_norm, dz / d_norm)
+
+
+def _oriented_box_characteristic_size(
+    ob: "OrientedBoxConfig", config: "SimulationConfig", mesh: Any = None
+) -> float:
+    """Return a characteristic span for *ob* to scale its directional arrow."""
+    if ob.type.value == "boundary":
+        if ob.radius is not None and math.isfinite(ob.radius) and ob.radius > 0.0:
+            return 2.0 * float(ob.radius)
+        if ob.surface_half_size is not None:
+            spans = [
+                2.0 * float(h)
+                for h in ob.surface_half_size
+                if math.isfinite(h) and float(h) > 0.0
+            ]
+            if spans:
+                return min(spans)
+    else:
+        half_size = ob.half_size
+        if half_size is None and ob.primitive is not None:
+            prim = next(
+                (p for p in config.geometries.primitives if p.name == ob.primitive),
+                None,
+            )
+            if prim is not None:
+                half_size = prim.half_size
+        if half_size is not None:
+            spans = [
+                2.0 * float(h)
+                for h in half_size
+                if math.isfinite(h) and float(h) > 0.0
+            ]
+            if spans:
+                return float(math.prod(spans) ** (1.0 / len(spans)))
+
+    if mesh is not None:
+        try:
+            bx = [float(v) for v in mesh.bounds]
+            if len(bx) == 6:
+                extents = [
+                    abs(bx[1] - bx[0]),
+                    abs(bx[3] - bx[2]),
+                    abs(bx[5] - bx[4]),
+                ]
+                active = [e for e in extents if math.isfinite(e) and e > 0.0]
+                if active:
+                    return float(math.prod(active) ** (1.0 / len(active)))
+        except Exception:
+            pass
+    return 0.0
 
 
 def _body_colour(body_name: str, config: "SimulationConfig") -> tuple[float, float, float]:
@@ -343,7 +448,10 @@ class ConfigVisualizer:
         return simulation, runtime_config_path
 
     def _discard_particle_simulation(self) -> None:
+        simulation = self._particle_simulation
         self._particle_simulation = None
+        if getattr(simulation, "_is_subprocess_simulation", False) is True:
+            simulation.close()
         runtime_config_path = self._particle_runtime_config_path
         self._particle_runtime_config_path = None
         _remove_temporary_file(runtime_config_path)
@@ -656,36 +764,75 @@ class ConfigVisualizer:
                 runtime_config_path = Path(tmp.name)
                 json.dump(self.config.model_dump(exclude_none=True), tmp, indent=2)
 
-            if not with_particles:
-                builder = sph.GeometryBuilder(str(runtime_config_path))
-                builder.resetInOutputRoot(str(vtp_output_dir))
-                builder.buildGeometries()
+            from sphinxsim.visualization.native_worker import (
+                SubprocessSPHSimulation,
+                is_native_binding_module,
+                run_geometry_builder_isolated,
+            )
 
-                try:
-                    self._shape_bounds_cache = self._filter_non_geometry_bounds(
-                        builder.getShapeBounds()
+            use_isolated_worker = is_native_binding_module(sph)
+
+            if not with_particles:
+                if use_isolated_worker:
+                    raw_bounds = run_geometry_builder_isolated(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
                     )
-                except Exception:
-                    self._shape_bounds_cache = None
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                else:
+                    builder = sph.GeometryBuilder(str(runtime_config_path))
+                    builder.resetInOutputRoot(str(vtp_output_dir))
+                    builder.buildGeometries()
+
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            builder.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
 
             # Optionally generate particles so preview can overlay the latest
             # body particle clouds if particle_generation is enabled.
             if with_particles and self.config.particle_generation.bodies:
-                sim = sph.SPHSimulation(str(runtime_config_path))
-                sim.resetOutputRoot(str(vtp_output_dir))
-                sim.buildGeometries()
-                sim.generateParticles()
-
-                try:
-                    self._shape_bounds_cache = self._filter_non_geometry_bounds(
-                        sim.getShapeBounds()
+                if use_isolated_worker:
+                    sim_proxy = SubprocessSPHSimulation(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
                     )
-                except Exception:
-                    self._shape_bounds_cache = None               
-                self._particle_simulation = sim
-                self._particle_runtime_config_path = runtime_config_path
+                    raw_bounds = sim_proxy.build_and_generate_particles()
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                    self._particle_simulation = sim_proxy
+                    self._particle_runtime_config_path = runtime_config_path
+                else:
+                    sim = sph.SPHSimulation(str(runtime_config_path))
+                    sim.resetOutputRoot(str(vtp_output_dir))
+                    sim.buildGeometries()
+                    sim.generateParticles()
+
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            sim.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
+                    self._particle_simulation = sim
+                    self._particle_runtime_config_path = runtime_config_path
         except Exception as exc:
             self._shape_bounds_cache = None
+            if getattr(self._particle_simulation, "_is_subprocess_simulation", False) is True:
+                self._particle_simulation.close()
             self._particle_simulation = None
             self._particle_runtime_config_path = None
             raise RuntimeError(
@@ -1037,6 +1184,7 @@ class ConfigVisualizer:
             )
 
         # --- Render oriented boxes (in/outlets and constraint regions) ---
+        rendered_oriented_boxes: list[tuple[int, "OrientedBoxConfig", Any, tuple[float, float, float]]] = []
         for box_index, ob in enumerate(config.geometries.oriented_boxes):
             mesh = self._load_oriented_box_mesh(ob, vtp_dir)
             if mesh is None:
@@ -1056,6 +1204,7 @@ class ConfigVisualizer:
                 ("geometries", "oriented_boxes", box_index), actor
             )
             _update_scene_bounds(mesh)
+            rendered_oriented_boxes.append((box_index, ob, mesh, colour))
             label_text = oriented_box_label(ob, config)
             _add_annotation_label(
                 [mesh.center],
@@ -1135,13 +1284,25 @@ class ConfigVisualizer:
             )
             _update_scene_bounds(domain_mesh)
 
+        final_scene_bounds = tuple(scene_bounds) if scene_bounds is not None else None
+
+        # --- Oriented-box directional arrow glyphs ---
+        if rendered_oriented_boxes:
+            self._add_oriented_box_arrows(
+                plotter,
+                config,
+                pv,
+                rendered_oriented_boxes,
+                scene_bounds=final_scene_bounds,
+            )
+
         # --- Gravity annotation ---
         self._add_gravity_arrow(
             plotter,
             config,
             pv,
             occupied_points,
-            scene_bounds=tuple(scene_bounds) if scene_bounds is not None else None,
+            scene_bounds=final_scene_bounds,
         )
 
         # --- Observer positions ---
@@ -1188,6 +1349,82 @@ class ConfigVisualizer:
         except AttributeError:
             pass
 
+    def _scene_bounds_and_vertical_extent(
+        self,
+        ndim: int,
+        scene_bounds: tuple[float, ...] | None = None,
+    ) -> tuple[list[float], list[float], list[float], float]:
+        """Return ``(lower, upper, extent, vertical_extent)`` for arrow scaling."""
+        domain = self.config.geometries.system_domain
+        if domain is not None:
+            lower = list(domain.lower_bound)
+            upper = list(domain.upper_bound)
+        elif scene_bounds is not None and len(scene_bounds) == 6:
+            lower = [float(scene_bounds[0]), float(scene_bounds[2])]
+            upper = [float(scene_bounds[1]), float(scene_bounds[3])]
+            if ndim == 3:
+                lower.append(float(scene_bounds[4]))
+                upper.append(float(scene_bounds[5]))
+        else:
+            lower, upper = self._scene_extent(ndim)
+
+        extent = [abs(upper[i] - lower[i]) for i in range(ndim)]
+        max_extent = max(extent) if extent else 1.0
+        if max_extent <= 0:
+            max_extent = 1.0
+        vertical_extent = extent[1] if len(extent) > 1 else max_extent
+        if vertical_extent <= 0:
+            vertical_extent = max_extent
+        return lower, upper, extent, vertical_extent
+
+    def _add_oriented_box_arrows(
+        self,
+        plotter: Any,
+        config: "SimulationConfig",
+        pv: Any,
+        rendered_oriented_boxes: list[
+            tuple[int, "OrientedBoxConfig", Any, tuple[float, float, float]]
+        ],
+        scene_bounds: tuple[float, ...] | None = None,
+    ) -> None:
+        """Render a directional arrow glyph for each oriented box."""
+        ndim = self._spatial_dim()
+        _, _, _, vertical_extent = self._scene_bounds_and_vertical_extent(
+            ndim, scene_bounds
+        )
+        gravity_arrow_length = GRAVITY_ARROW_LENGTH_RATIO * vertical_extent
+        max_arrow_length = ORIENTED_BOX_ARROW_MAX_GRAVITY_RATIO * gravity_arrow_length
+        if max_arrow_length <= 0.0:
+            return
+
+        for box_index, ob, mesh, colour in rendered_oriented_boxes:
+            direction = _oriented_box_direction(ob, config)
+            if direction is None:
+                continue
+            box_size = _oriented_box_characteristic_size(ob, config, mesh)
+            arrow_length = (
+                min(ORIENTED_BOX_ARROW_SIZE_FACTOR * box_size, max_arrow_length)
+                if box_size > 0.0
+                else max_arrow_length
+            )
+            if arrow_length <= 0.0:
+                continue
+            start = (
+                float(mesh.center[0]),
+                float(mesh.center[1]),
+                float(mesh.center[2]) if len(mesh.center) > 2 else 0.0,
+            )
+            arrow = pv.Arrow(start=start, direction=direction, scale=arrow_length)
+            actor = plotter.add_mesh(
+                arrow,
+                name=f"preview-oriented-box-arrow-{ob.name}",
+                color=colour,
+                opacity=0.85,
+            )
+            self._register_visualization_actor(
+                ("geometries", "oriented_boxes", box_index), actor
+            )
+
     def _add_gravity_arrow(
         self,
         plotter: Any,
@@ -1213,28 +1450,9 @@ class ConfigVisualizer:
         g = config.gravity
         ndim = len(g)
 
-        # Determine a scene-appropriate arrow length from the domain bounds.
-        domain = config.geometries.system_domain
-        if domain is not None:
-            lower = list(domain.lower_bound)
-            upper = list(domain.upper_bound)
-        elif scene_bounds is not None and len(scene_bounds) == 6:
-            lower = [float(scene_bounds[0]), float(scene_bounds[2])]
-            upper = [float(scene_bounds[1]), float(scene_bounds[3])]
-            if ndim == 3:
-                lower.append(float(scene_bounds[4]))
-                upper.append(float(scene_bounds[5]))
-        else:
-            # Fall back to the extent of all shape bounds if available.
-            lower, upper = self._scene_extent(ndim)
-
-        extent = [abs(upper[i] - lower[i]) for i in range(ndim)]
-        max_extent = max(extent) if extent else 1.0
-        if max_extent <= 0:
-            max_extent = 1.0
-        vertical_extent = extent[1] if len(extent) > 1 else max_extent
-        if vertical_extent <= 0:
-            vertical_extent = max_extent
+        lower, upper, extent, vertical_extent = self._scene_bounds_and_vertical_extent(
+            ndim, scene_bounds
+        )
         arrow_length = GRAVITY_ARROW_LENGTH_RATIO * vertical_extent
 
         # Gravity direction (unit vector).  PyVista's Arrow always requires a

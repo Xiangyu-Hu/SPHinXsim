@@ -101,6 +101,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._pending_simulation: Any | None = None
         self._pending_runtime_config_path: Path | None = None
         self._pending_initialized = False
+        self._active_run_simulation: Any | None = None
         self._live_run_thread: Thread | None = None
         self._live_refresh_timer: Any | None = None
         self._live_output_dir: Path | None = None
@@ -110,6 +111,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._live_result_catalog: Any | None = None
         self._live_playback_queue: list[tuple[float, dict[str, Path]]] = []
         self._live_replay_mode = False
+        self._replay_frames: list[tuple[float, dict[str, Path]]] = []
+        self._replay_index: int = -1
+        self._replay_loop = False
+        self._replay_relaxation = False
+        self._replay_toolbar: Any | None = None
+        self._replay_ui: dict[str, Any] | None = None
         self._animation_output_dir: Path | None = None
         self._animation_particle_body_names: set[str] = set()
         self._animation_particle_colours: dict[str, Any] = {}
@@ -137,9 +144,19 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._remove_hover_observer()
         self.stop_file_watch()
         self._stop_live_refresh()
+        active_sim = self._active_run_simulation
+        self._active_run_simulation = None
+        if getattr(active_sim, "_is_subprocess_simulation", False) is True:
+            active_sim.close()
         self.discard_pending_simulation()
         self._agent_observer = None
         self.plotter = None
+        self._replay_toolbar = None
+        self._replay_ui = None
+        self._replay_frames = []
+        self._replay_index = -1
+        self._replay_loop = False
+        self._replay_relaxation = False
         self._particle_time_display = None
         self._json_editor = None
         self._particle_visibility = None
@@ -182,8 +199,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""
+        simulation = self._pending_simulation
         self._pending_simulation = None
         self._pending_initialized = False
+        if getattr(simulation, "_is_subprocess_simulation", False) is True:
+            simulation.close()
         runtime_config_path = self._pending_runtime_config_path
         self._pending_runtime_config_path = None
         _remove_temporary_file(runtime_config_path, "preview configuration")
@@ -416,7 +436,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._watch_timer = timer
         return 0
 
-    def _stop_live_refresh(self, *, preserve_context: bool = False) -> None:
+    def _stop_live_refresh(
+        self,
+        *,
+        preserve_context: bool = False,
+        preserve_replay: bool = False,
+    ) -> None:
         timer = self._live_refresh_timer
         self._live_refresh_timer = None
         if timer is not None:
@@ -428,10 +453,345 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._live_output_dir = None
             self._live_particle_body_names = set()
             self._live_particle_colours = {}
+            self._live_particle_versions = {}
+        elif not preserve_replay:
+            self._live_particle_versions = {}
         self._live_result_catalog = None
-        self._live_particle_versions = {}
         self._live_playback_queue = []
         self._live_replay_mode = False
+        if not preserve_replay:
+            self._replay_frames = []
+            self._replay_index = -1
+            if self._replay_toolbar is not None:
+                try:
+                    self._replay_toolbar.hide()
+                except Exception:
+                    pass
+        else:
+            self._sync_replay_toolbar_ui()
+
+    def _render_replay_snapshot(
+        self, sequence: float, body_snapshots: dict[str, Path]
+    ) -> bool:
+        from sphinxsim.visualization.live_particles import add_or_update_particle_actor
+
+        updated = False
+        for body_name, vtp_path in body_snapshots.items():
+            try:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", message=".*vtkXMLPolyDataReader.*")
+                    import pyvista as pv
+
+                    mesh = pv.read(str(vtp_path))
+            except Exception:
+                continue
+            if getattr(mesh, "n_points", None) == 0:
+                continue
+            updated = True
+            self._live_particle_versions[body_name] = (str(vtp_path), sequence)
+            actor = add_or_update_particle_actor(
+                self.plotter,
+                body_name,
+                mesh,
+                self._live_particle_colours.get(body_name),
+            )
+            generation = vtp_path.stem[len(body_name) + 1 :].startswith("ite_")
+            if self._particle_visibility is not None:
+                self._particle_visibility.add_actor(
+                    body_name, actor, mesh, initialized=not generation
+                )
+            self._update_particle_time(body_name, mesh, generation=generation)
+        if updated and self.plotter is not None:
+            self.plotter.render()
+        return updated
+
+    def _display_replay_frame(self, index: int) -> bool:
+        if not self._replay_frames or self.plotter is None:
+            return False
+        clamped = max(0, min(int(index), len(self._replay_frames) - 1))
+        self._replay_index = clamped
+        sequence, body_snapshots = self._replay_frames[clamped]
+        updated = self._render_replay_snapshot(sequence, body_snapshots)
+        self._sync_replay_toolbar_ui()
+        return updated
+
+    def _ensure_replay_toolbar(self) -> Any | None:
+        if self.plotter is None or not self._using_background_plotter:
+            return None
+        try:
+            from qtpy import QtCore, QtWidgets
+        except ImportError:
+            return None
+
+        app_window = getattr(self.plotter, "app_window", None)
+        if not isinstance(app_window, QtWidgets.QMainWindow):
+            return None
+
+        if self._replay_toolbar is None:
+            toolbar = QtWidgets.QToolBar("Replay Controls", app_window)
+            toolbar.setObjectName("sphinxsim-replay-toolbar")
+            toolbar.setMovable(True)
+            toolbar.setStyleSheet(
+                "QToolBar#sphinxsim-replay-toolbar { "
+                "background: #202329; border: 0; border-bottom: 1px solid #3b4049; "
+                "spacing: 4px; padding: 2px 6px; }"
+                "QToolBar#sphinxsim-replay-toolbar QLabel { color: #d8dce3; padding: 0 4px; }"
+                "QToolBar#sphinxsim-replay-toolbar QToolButton { "
+                "min-width: 28px; min-height: 24px; padding: 2px 6px; "
+                "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; "
+                "font-weight: 600; }"
+                "QToolBar#sphinxsim-replay-toolbar QToolButton:hover { "
+                "background: #30343c; color: #ffffff; border-color: #75a9d0; }"
+                "QToolBar#sphinxsim-replay-toolbar QToolButton:pressed, "
+                "QToolBar#sphinxsim-replay-toolbar QToolButton:checked { "
+                "background: #315f8c; color: #ffffff; border-color: #80bde8; }"
+                "QToolBar#sphinxsim-replay-toolbar QToolButton:disabled { "
+                "background: #202329; color: #68707a; border-color: #343a43; }"
+                "QToolBar#sphinxsim-replay-toolbar QSpinBox { "
+                "min-height: 22px; min-width: 84px; padding: 1px 6px; "
+                "background: #181a1f; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
+                "QToolBar#sphinxsim-replay-toolbar QSlider::groove:horizontal { "
+                "height: 6px; background: #15171c; border: 1px solid #3b4049; border-radius: 3px; }"
+                "QToolBar#sphinxsim-replay-toolbar QSlider::sub-page:horizontal { "
+                "background: #3d75ab; border-radius: 3px; }"
+                "QToolBar#sphinxsim-replay-toolbar QSlider::handle:horizontal { "
+                "width: 12px; margin: -4px 0; background: #e6e8ec; "
+                "border: 1px solid #5794cf; border-radius: 6px; }"
+            )
+
+            mode_label = QtWidgets.QLabel("Replay:", toolbar)
+            mode_label.setObjectName("sphinxsim-replay-mode-label")
+            toolbar.addWidget(mode_label)
+
+            def _make_btn(
+                obj_name: str,
+                text: str,
+                tooltip: str,
+                callback: Callable[..., Any],
+                *,
+                checkable: bool = False,
+            ) -> Any:
+                btn = QtWidgets.QToolButton(toolbar)
+                btn.setObjectName(obj_name)
+                btn.setText(text)
+                btn.setToolTip(tooltip)
+                btn.setCheckable(checkable)
+                if checkable:
+                    btn.toggled.connect(callback)
+                else:
+                    btn.clicked.connect(lambda _checked=False: callback())
+                toolbar.addWidget(btn)
+                return btn
+
+            first_btn = _make_btn(
+                "sphinxsim-replay-first", "|<", "First step", self.replay_first_step
+            )
+            prev_btn = _make_btn(
+                "sphinxsim-replay-prev", "<", "Back step", self.replay_step_backward
+            )
+            play_btn = QtWidgets.QToolButton(toolbar)
+            play_btn.setObjectName("sphinxsim-replay-play-pause")
+            play_btn.setText("▶")
+            play_btn.setToolTip("Play / Pause")
+            play_btn.setCheckable(True)
+            play_btn.clicked.connect(lambda _checked=False: self.replay_toggle_play())
+            toolbar.addWidget(play_btn)
+            next_btn = _make_btn(
+                "sphinxsim-replay-next", ">", "Forward step", self.replay_step_forward
+            )
+            last_btn = _make_btn(
+                "sphinxsim-replay-last", ">|", "Last step", self.replay_last_step
+            )
+            loop_btn = _make_btn(
+                "sphinxsim-replay-loop",
+                "↻ Loop",
+                "Loop playback",
+                self.replay_set_loop,
+                checkable=True,
+            )
+
+            toolbar.addSeparator()
+            step_label = QtWidgets.QLabel("Step:", toolbar)
+            toolbar.addWidget(step_label)
+
+            slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal, toolbar)
+            slider.setObjectName("sphinxsim-replay-slider")
+            slider.setMinimumWidth(180)
+            slider.setMaximumWidth(320)
+            slider.setToolTip("Drag to pick a step")
+            slider.valueChanged.connect(self.replay_go_to_step)
+            toolbar.addWidget(slider)
+
+            spinbox = QtWidgets.QSpinBox(toolbar)
+            spinbox.setObjectName("sphinxsim-replay-step-spinbox")
+            spinbox.setKeyboardTracking(False)
+            spinbox.setToolTip("Pick step index")
+            spinbox.valueChanged.connect(self.replay_go_to_step)
+            toolbar.addWidget(spinbox)
+
+            info_label = QtWidgets.QLabel("", toolbar)
+            info_label.setObjectName("sphinxsim-replay-frame-info")
+            toolbar.addWidget(info_label)
+
+            close_btn = _make_btn(
+                "sphinxsim-replay-close",
+                "✕",
+                "Hide replay controls",
+                self._close_replay_toolbar,
+            )
+
+            app_window.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
+            self._replay_toolbar = toolbar
+            self._replay_ui = {
+                "mode_label": mode_label,
+                "first": first_btn,
+                "prev": prev_btn,
+                "play": play_btn,
+                "next": next_btn,
+                "last": last_btn,
+                "loop": loop_btn,
+                "slider": slider,
+                "spinbox": spinbox,
+                "info": info_label,
+                "close": close_btn,
+            }
+
+        self._replay_toolbar.show()
+        self._sync_replay_toolbar_ui()
+        return self._replay_toolbar
+
+    def _close_replay_toolbar(self) -> None:
+        self.replay_pause()
+        if self._replay_toolbar is not None:
+            self._replay_toolbar.hide()
+
+    def _sync_replay_toolbar_ui(self) -> None:
+        if self._replay_ui is None:
+            return
+        try:
+            from qtpy import QtCore
+        except ImportError:
+            return
+
+        total = len(self._replay_frames)
+        max_idx = max(0, total - 1)
+        has_frame = 0 <= self._replay_index < total
+        cur_idx = self._replay_index if has_frame else 0
+        playing = bool(self._live_replay_mode)
+
+        ui = self._replay_ui
+        ui["mode_label"].setText("Relaxation:" if self._replay_relaxation else "Replay:")
+        ui["first"].setEnabled(total > 0 and (not has_frame or cur_idx > 0))
+        ui["prev"].setEnabled(total > 0 and cur_idx > 0)
+        ui["play"].setEnabled(total > 0)
+        ui["next"].setEnabled(total > 0 and (not has_frame or cur_idx < max_idx))
+        ui["last"].setEnabled(total > 0 and (not has_frame or cur_idx < max_idx))
+
+        with QtCore.QSignalBlocker(ui["play"]):
+            ui["play"].setChecked(playing)
+            ui["play"].setText("⏸" if playing else "▶")
+            ui["play"].setToolTip("Pause" if playing else "Play")
+
+        with QtCore.QSignalBlocker(ui["loop"]):
+            ui["loop"].setChecked(bool(self._replay_loop))
+
+        with QtCore.QSignalBlocker(ui["slider"]):
+            ui["slider"].setRange(0, max_idx)
+            ui["slider"].setValue(cur_idx)
+            ui["slider"].setEnabled(total > 1)
+
+        with QtCore.QSignalBlocker(ui["spinbox"]):
+            ui["spinbox"].setRange(0, max_idx)
+            ui["spinbox"].setSuffix(f" / {max_idx}")
+            ui["spinbox"].setValue(cur_idx)
+            ui["spinbox"].setEnabled(total > 1)
+
+        if total > 0 and 0 <= self._replay_index < total:
+            seq = self._replay_frames[self._replay_index][0]
+            seq_str = str(int(seq)) if float(seq).is_integer() else f"{seq:g}"
+            prefix = "ite" if self._replay_relaxation else "frame"
+            ui["info"].setText(f"({prefix} {seq_str})")
+        else:
+            ui["info"].setText("")
+
+    def replay_pause(self) -> None:
+        """Pause active replay playback while keeping the current frame and controls."""
+        self._stop_live_refresh(preserve_context=True, preserve_replay=True)
+
+    def replay_play(self) -> int:
+        """Start or resume replay playback from the current step."""
+        if not self._replay_frames:
+            return self.replay_animation(relaxation=self._replay_relaxation)
+        if self._live_replay_mode:
+            return 0
+        try:
+            from qtpy import QtCore
+        except ImportError as exc:
+            print(
+                f"❌ Animation replay requires Qt (`pyvistaqt` with `PySide6` or `PyQt5`): {exc}",
+                file=sys.stderr,
+            )
+            return 1
+
+        total = len(self._replay_frames)
+        if self._replay_index < 0 or self._replay_index >= total - 1:
+            start_idx = 0
+        else:
+            start_idx = self._replay_index + 1
+
+        self._stop_live_refresh(preserve_context=True, preserve_replay=True)
+        self._live_playback_queue = list(self._replay_frames[start_idx:])
+        self._live_replay_mode = True
+        timer = QtCore.QTimer()
+        timer.setInterval(round(1000 / _LIVE_PREVIEW_MAX_FPS))
+        timer.timeout.connect(self._refresh_live_particles)
+        timer.start()
+        self._live_refresh_timer = timer
+        self._sync_replay_toolbar_ui()
+        return 0
+
+    def replay_toggle_play(self) -> int:
+        """Toggle between playing and paused replay states."""
+        if self._live_replay_mode:
+            self.replay_pause()
+            return 0
+        return self.replay_play()
+
+    def replay_go_to_step(self, index: int) -> bool:
+        """Pause playback and display the requested 0-based replay step."""
+        if not self._replay_frames:
+            return False
+        self.replay_pause()
+        return self._display_replay_frame(index)
+
+    def replay_first_step(self) -> bool:
+        """Jump to the first available replay step."""
+        return self.replay_go_to_step(0)
+
+    def replay_last_step(self) -> bool:
+        """Jump to the last available replay step."""
+        if not self._replay_frames:
+            return False
+        return self.replay_go_to_step(len(self._replay_frames) - 1)
+
+    def replay_step_backward(self) -> bool:
+        """Step backward by one frame."""
+        if not self._replay_frames:
+            return False
+        cur = self._replay_index if self._replay_index >= 0 else 0
+        return self.replay_go_to_step(max(0, cur - 1))
+
+    def replay_step_forward(self) -> bool:
+        """Step forward by one frame."""
+        if not self._replay_frames:
+            return False
+        next_idx = 0 if self._replay_index < 0 else min(len(self._replay_frames) - 1, self._replay_index + 1)
+        return self.replay_go_to_step(next_idx)
+
+    def replay_set_loop(self, enabled: bool) -> None:
+        """Enable or disable looping at the end of replay playback."""
+        self._replay_loop = bool(enabled)
+        self._sync_replay_toolbar_ui()
 
     def _refresh_live_particles(self) -> None:
         """Refresh the latest body snapshots or advance an explicitly requested replay."""
@@ -469,50 +829,30 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return
 
         if self._live_replay_mode and not self._live_playback_queue:
-            self._stop_live_refresh(preserve_context=True)
-            return
+            if self._replay_loop and self._replay_frames:
+                self._live_playback_queue = list(self._replay_frames)
+            else:
+                self._stop_live_refresh(preserve_context=True, preserve_replay=True)
+                return
 
-        from sphinxsim.visualization.live_particles import add_or_update_particle_actor
-
-        _, body_snapshots = self._live_playback_queue.pop(0)
-        updated = False
-        for body_name, vtp_path in body_snapshots.items():
-            try:
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", message=".*vtkXMLPolyDataReader.*")
-                    import pyvista as pv
-                    mesh = pv.read(str(vtp_path))
-            except Exception:
-                continue
-            if getattr(mesh, "n_points", None) == 0:
-                continue
-            updated = True
-            actor = add_or_update_particle_actor(
-                self.plotter,
-                body_name,
-                mesh,
-                self._live_particle_colours.get(body_name),
+        sequence, body_snapshots = self._live_playback_queue.pop(0)
+        if self._replay_frames:
+            self._replay_index = next(
+                (i for i, (seq, _) in enumerate(self._replay_frames) if seq == sequence),
+                self._replay_index + 1,
             )
-            generation = vtp_path.stem[len(body_name) + 1:].startswith("ite_")
-            if self._particle_visibility is not None:
-                self._particle_visibility.add_actor(body_name, actor, mesh, initialized=not generation)
-            self._update_particle_time(body_name, mesh, generation=generation)
-        if updated:
-            self.plotter.render()
+        self._render_replay_snapshot(sequence, body_snapshots)
+        self._sync_replay_toolbar_ui()
 
         if self._live_replay_mode and not self._live_playback_queue:
-            self._stop_live_refresh(preserve_context=True)
-            print("✅ Particle animation replay completed.")
+            if self._replay_loop and self._replay_frames:
+                self._live_playback_queue = list(self._replay_frames)
+            else:
+                self._stop_live_refresh(preserve_context=True, preserve_replay=True)
+                print("✅ Particle animation replay completed.")
 
     def _start_live_refresh(self) -> None:
-        timer = self._live_refresh_timer
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:
-                pass
-        self._live_refresh_timer = None
-        self._live_particle_versions = {}
+        self._stop_live_refresh(preserve_context=True, preserve_replay=False)
         from sphinxsim.results import ResultCatalog
 
         self._live_result_catalog = ResultCatalog()
@@ -531,7 +871,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._live_refresh_timer = timer
 
     def replay_animation(self, *, relaxation: bool = False, _automatic: bool = False) -> int:
-        """Replay simulation or relaxation snapshots at no more than 25 FPS."""
+        """Open replay controls and play simulation or relaxation snapshots at up to 25 FPS."""
         def unavailable(message: str) -> int:
             prefix = "⚠️ Relaxation playback unavailable:" if _automatic else "❌"
             print(f"{prefix} {message}", file=sys.stderr)
@@ -599,16 +939,23 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             body_name: float("-inf")
             for body_name in self._live_particle_body_names
         }
-        self._live_playback_queue = [
+        frames = [
             (sequence, body_snapshots)
             for sequence, body_snapshots in sorted(snapshots.items())
         ]
+        self._replay_frames = frames
+        self._replay_relaxation = relaxation
+        self._replay_index = -1
+        self._live_playback_queue = list(frames)
         self._live_replay_mode = True
+        if not _automatic:
+            self._ensure_replay_toolbar()
         timer = QtCore.QTimer()
         timer.setInterval(round(1000 / _LIVE_PREVIEW_MAX_FPS))
         timer.timeout.connect(self._refresh_live_particles)
         timer.start()
         self._live_refresh_timer = timer
+        self._sync_replay_toolbar_ui()
         print(
             f"▶️ Replaying {len(self._live_playback_queue)} particle frames "
             f"at up to {_LIVE_PREVIEW_MAX_FPS} FPS."
@@ -698,6 +1045,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         try:
             print("\n🚀 Running simulation...")
+            self._active_run_simulation = simulation
             self._start_live_refresh()
 
             def run_simulation() -> None:
@@ -708,6 +1056,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 except Exception as exc:
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
                 finally:
+                    if self._active_run_simulation is simulation:
+                        self._active_run_simulation = None
+                    if getattr(simulation, "_is_subprocess_simulation", False) is True:
+                        simulation.close()
                     _remove_temporary_file(runtime_config_path, "preview configuration")
 
             run_thread = Thread(target=run_simulation, daemon=True)
@@ -724,6 +1076,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return 1
         finally:
             if not run_started:
+                if self._active_run_simulation is simulation:
+                    self._active_run_simulation = None
+                if getattr(simulation, "_is_subprocess_simulation", False) is True:
+                    simulation.close()
                 if self._live_run_thread is run_thread:
                     self._live_run_thread = previous_thread
                 _remove_temporary_file(runtime_config_path, "preview configuration")
@@ -1436,6 +1792,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         self.plotter, self._particle_visibility
                     )
 
+            self._stop_live_refresh()
             if self._particle_time_display is not None:
                 self._particle_time_display.reset()
             self.plotter.clear()

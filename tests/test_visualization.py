@@ -4002,3 +4002,354 @@ class TestPreviewGravityArrow:
         arrow = next(call["mesh"] for call in fake_plotter.mesh_calls if call.get("label") == "Gravity")
         assert arrow["direction"] == (0.6, -0.8, 0.0)
         assert arrow["scale"] == pytest.approx(0.8)
+
+
+def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_config):
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    fake_plotter = MagicMock()
+    fake_plotter.renderers = [MagicMock()]
+    controller = ParticleVisibility(fake_plotter)
+    controller.set_scene("headless-bar", fluid_config)
+
+    bar = MagicMock()
+    controller.actors["WaterBody"] = MagicMock()
+    controller.scalar_bars["WaterBody"] = bar
+    controller._layout_scalar_bars()
+
+    bar.SetOrientationToHorizontal.assert_called()
+    assert bar.SetBarRatio.call_args.args[0] == pytest.approx(0.375)
+    assert bar.SetWidth.call_args.args[0] == pytest.approx(0.19)
+    assert bar.SetHeight.call_args.args[0] == pytest.approx(0.10)
+    assert bar.GetTitleTextProperty.return_value.SetFontSize.call_args.args[0] == 12
+
+    # Increasing font size proportionally widens the color bar
+    controller.set_scalar_bar_font_size("WaterBody", 18)
+    assert bar.GetTitleTextProperty.return_value.SetFontSize.call_args.args[0] == 18
+    assert bar.SetWidth.call_args.args[0] == pytest.approx(0.19 * (18 / 12))
+    assert bar.SetHeight.call_args.args[0] == pytest.approx(0.10 * (18 / 12))
+
+    controller.set_scalar_bar_font_size("WaterBody", 12)
+    with pytest.raises(ValueError, match="Font size"):
+        controller.set_scalar_bar_font_size("WaterBody", 2)
+
+    # Moving to top/bottom center keeps horizontal orientation
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.90) == "horizontal"
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.08) == "horizontal"
+
+    # Moving near left or right boundary switches to vertical orientation, docks to 0.03 / 0.97,
+    # and matches strip dimensions
+    assert controller.move_scalar_bar("WaterBody", 0.08, 0.50) == "vertical"
+    bar.SetOrientationToVertical.assert_called()
+    assert bar.SetBarRatio.call_args.args[0] == pytest.approx(0.305)
+    w_vert, h_vert = bar.SetWidth.call_args.args[0], bar.SetHeight.call_args.args[0]
+    assert h_vert > w_vert
+    assert w_vert == pytest.approx(0.0686, rel=0.05)
+    assert h_vert == pytest.approx(0.3465, rel=0.05)
+    assert bar.SetPosition.call_args.args[0] == pytest.approx(0.03)
+
+    # Moving back into interior restores horizontal orientation, and right edge docks to 0.97 - w
+    assert controller.move_scalar_bar("WaterBody", 0.50, 0.50) == "horizontal"
+    assert controller.move_scalar_bar("WaterBody", 0.92, 0.50) == "vertical"
+    assert bar.SetPosition.call_args.args[0] + bar.SetWidth.call_args.args[0] == pytest.approx(0.97)
+
+
+class TestOrientedBoxArrowGlyphs:
+    def test_2d_boundary_normal_and_region_transformed_xaxis_arrows_are_smaller_than_gravity(
+        self, fluid_config, tmp_path, monkeypatch
+    ):
+        import math
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = copy.deepcopy(fluid_config.model_dump(exclude_none=True))
+        data["geometries"]["system_domain"] = {
+            "lower_bound": [0.0, 0.0],
+            "upper_bound": [2.0, 4.0],
+        }
+        data["geometries"]["primitives"] = [
+            {
+                "name": "RefBox",
+                "type": "box",
+                "half_size": [0.1, 0.05],
+                "transform": {
+                    "translation": [1.0, 1.0],
+                    "rotation_angle": math.pi / 2.0,
+                },
+            }
+        ]
+        data["geometries"]["oriented_boxes"] = [
+            {
+                "name": "Inlet",
+                "type": "boundary",
+                "center": [0.0, 0.5],
+                "normal": [3.0, 4.0],
+                "radius": 0.1,
+            },
+            {
+                "name": "RotatedRegion",
+                "type": "region",
+                "half_size": [0.2, 0.1],
+                "transform": {
+                    "translation": [0.8, 0.6],
+                    "rotation_angle": math.pi / 3.0,
+                },
+            },
+            {
+                "name": "PrimitiveRegion",
+                "type": "region",
+                "primitive": "RefBox",
+            },
+            {
+                "name": "LargeWallRegion",
+                "type": "region",
+                "half_size": [1.0, 1.0],
+                "transform": {
+                    "translation": [1.0, 2.0],
+                    "rotation_angle": 0.0,
+                },
+            },
+        ]
+        data["gravity"] = [0.0, -9.81]
+        cfg = SimulationConfig(**data)
+        viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
+        centers = {
+            "Inlet": (0.0, 0.2, 0.4, 0.6, 0.0, 0.0),
+            "RotatedRegion": (0.7, 0.9, 0.5, 0.7, 0.0, 0.0),
+            "PrimitiveRegion": (0.9, 1.1, 0.9, 1.1, 0.0, 0.0),
+            "LargeWallRegion": (0.0, 2.0, 1.0, 3.0, 0.0, 0.0),
+        }
+        monkeypatch.setattr(
+            viz, "_load_oriented_box_mesh", lambda ob, _vtp: _FakeMesh(centers[ob.name])
+        )
+
+        fake_plotter = _FakePlotter()
+        with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
+            viz._populate_plotter(fake_plotter, vtp_dir=None)
+
+        gravity_arrow = next(
+            c["mesh"] for c in fake_plotter.mesh_calls if c.get("label") == "Gravity"
+        )
+        inlet_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-Inlet"
+        )
+        region_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-RotatedRegion"
+        )
+        prim_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-PrimitiveRegion"
+        )
+        large_call = next(
+            c for c in fake_plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-LargeWallRegion"
+        )
+
+        assert inlet_call["mesh"]["direction"] == pytest.approx((0.6, 0.8, 0.0))
+        assert inlet_call["mesh"]["start"] == pytest.approx((0.1, 0.5, 0.0))
+        assert region_call["mesh"]["direction"] == pytest.approx(
+            (math.cos(math.pi / 3.0), math.sin(math.pi / 3.0), 0.0)
+        )
+        assert prim_call["mesh"]["direction"] == pytest.approx((0.0, 1.0, 0.0), abs=1e-12)
+
+        # Scaled with each box's own characteristic size (0.8 * box_size)
+        assert inlet_call["mesh"]["scale"] == pytest.approx(0.8 * (2.0 * 0.1))
+        assert region_call["mesh"]["scale"] == pytest.approx(0.8 * math.sqrt(0.4 * 0.2))
+        assert prim_call["mesh"]["scale"] == pytest.approx(0.8 * math.sqrt(0.2 * 0.1))
+        assert region_call["mesh"]["scale"] == pytest.approx(2.0 * prim_call["mesh"]["scale"])
+
+        # Large boxes cap at 0.75 * gravity_arrow_length so every box arrow stays < gravity
+        assert large_call["mesh"]["scale"] == pytest.approx(0.75 * gravity_arrow["scale"])
+        for call in (inlet_call, region_call, prim_call, large_call):
+            assert 0.0 < call["mesh"]["scale"] < gravity_arrow["scale"]
+
+    def test_3d_oriented_box_arrows_follow_rodrigues_transform_and_register_actors(
+        self, tmp_path, monkeypatch
+    ):
+        import math
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["system_domain"] = {
+            "lower_bound": [0.0, 0.0, 0.0],
+            "upper_bound": [1.0, 2.0, 1.0],
+        }
+        data["geometries"]["shapes"] = [
+            {
+                "name": "WaterBody",
+                "type": "bounding_box",
+                "lower_bound": [0.0, 0.0, 0.0],
+                "upper_bound": [0.4, 0.2, 0.4],
+            },
+            {
+                "name": "WallBoundary",
+                "type": "bounding_box",
+                "lower_bound": [-0.05, -0.05, -0.05],
+                "upper_bound": [1.05, 1.05, 1.05],
+            },
+        ]
+        data["geometries"]["oriented_boxes"] = [
+            {
+                "name": "Inlet",
+                "type": "boundary",
+                "center": [0.0, 0.1, 0.2],
+                "normal": [0.0, 0.0, -2.0],
+                "radius": 0.05,
+            },
+            {
+                "name": "YawedRegion",
+                "type": "region",
+                "half_size": [0.1, 0.1, 0.1],
+                "transform": {
+                    "translation": [0.5, 0.5, 0.5],
+                    "rotation_angle": math.pi / 2.0,
+                    "rotation_axis": [0.0, 1.0, 0.0],
+                },
+            },
+            {
+                "name": "SurfaceBoundary",
+                "type": "boundary",
+                "center": [0.5, 0.8, 0.5],
+                "normal": [0.0, -1.0, 0.0],
+                "surface_half_size": [0.06, 0.15],
+            },
+        ]
+        data["gravity"] = [0.0, -9.81, 0.0]
+        cfg = SimulationConfig(**data)
+        viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
+        monkeypatch.setattr(
+            viz,
+            "_load_oriented_box_mesh",
+            lambda ob, _vtp: _FakeMesh((0.4, 0.6, 0.4, 0.6, 0.4, 0.6)),
+        )
+
+        class _TrackingPlotter(_FakePlotter):
+            def add_mesh(self, mesh, **kwargs):
+                super().add_mesh(mesh, **kwargs)
+                return SimpleNamespace(mesh=mesh, kwargs=kwargs)
+
+        plotter = _TrackingPlotter()
+        with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
+            viz._populate_plotter(plotter, vtp_dir=None)
+
+        inlet_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-Inlet"
+        )
+        region_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-YawedRegion"
+        )
+        surface_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("name") == "preview-oriented-box-arrow-SurfaceBoundary"
+        )
+        gravity_arrow = next(
+            c["mesh"] for c in plotter.mesh_calls if c.get("label") == "Gravity"
+        )
+
+        assert inlet_arrow["direction"] == pytest.approx((0.0, 0.0, -1.0))
+        assert inlet_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.05))
+        # +90 deg around +Y maps +X -> -Z
+        assert region_arrow["direction"] == pytest.approx((0.0, 0.0, -1.0), abs=1e-12)
+        assert region_arrow["scale"] == pytest.approx(0.8 * 0.2)
+        assert surface_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.06))
+        assert surface_arrow["scale"] < gravity_arrow["scale"]
+        assert len(viz.preview_element_actors["geometries.oriented_boxes.0"]["visualization"]) == 2
+        assert len(viz.preview_element_actors["geometries.oriented_boxes.1"]["visualization"]) == 2
+
+
+class TestReplayControlBarLogic:
+    def test_replay_step_navigation_loop_and_direct_step_selection(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        class FakeTimer:
+            def __init__(self):
+                self.timeout = MagicMock()
+                self.interval = None
+                self.started = False
+                self.stopped = False
+
+            def setInterval(self, interval):
+                self.interval = interval
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                self.stopped = True
+
+        timers: list[FakeTimer] = []
+
+        def make_timer():
+            t = FakeTimer()
+            timers.append(t)
+            return t
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._using_background_plotter = True
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        for seq in (0, 10, 20, 30):
+            (tmp_path / f"WaterBody_{seq:04d}.vtp").touch()
+
+        fake_pv = SimpleNamespace(
+            read=lambda path: SimpleNamespace(n_points=4, path=Path(path).name)
+        )
+        fake_qt = SimpleNamespace(
+            QtCore=SimpleNamespace(QTimer=make_timer, QSignalBlocker=MagicMock),
+            QtWidgets=SimpleNamespace(QMainWindow=type("DummyMainWindow", (), {})),
+        )
+
+        with patch.dict(sys.modules, {"pyvista": fake_pv, "qtpy": fake_qt}):
+            assert runtime.replay_animation() == 0
+            assert [seq for seq, _ in runtime._replay_frames] == [0.0, 10.0, 20.0, 30.0]
+            assert runtime._live_replay_mode is True
+
+            # Advance two ticks -> lands on index 1 (seq 10)
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 0
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 1
+
+            # Pause, step forward, step backward, first, last, and direct go_to_step
+            runtime.replay_pause()
+            assert runtime._live_replay_mode is False
+            assert runtime.replay_step_forward() is True
+            assert runtime._replay_index == 2
+            assert runtime._active_particle_vtp_map()["WaterBody"].name == "WaterBody_0020.vtp"
+
+            assert runtime.replay_step_backward() is True
+            assert runtime._replay_index == 1
+            assert runtime.replay_last_step() is True
+            assert runtime._replay_index == 3
+            assert runtime.replay_first_step() is True
+            assert runtime._replay_index == 0
+
+            # Pick arbitrary step 2 directly
+            assert runtime.replay_go_to_step(2) is True
+            assert runtime._replay_index == 2
+            assert runtime._active_particle_vtp_map()["WaterBody"].name == "WaterBody_0020.vtp"
+
+            # Resume play from step 2 -> queues remaining step 3
+            assert runtime.replay_play() == 0
+            assert runtime._live_replay_mode is True
+            assert [seq for seq, _ in runtime._live_playback_queue] == [30.0]
+
+            # Enable loop -> after step 3 finishes, playback wraps back to step 0
+            runtime.replay_set_loop(True)
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 3
+            assert runtime._live_replay_mode is True
+            runtime._refresh_live_particles()
+            assert runtime._replay_index == 0
+
+            # Disable loop -> finishes cleanly at end while keeping _replay_frames intact
+            runtime.replay_set_loop(False)
+            while runtime._live_replay_mode:
+                runtime._refresh_live_particles()
+            assert runtime._replay_index == 3
+            assert len(runtime._replay_frames) == 4
+
+            # Pressing Play from the last frame restarts from frame 0
+            assert runtime.replay_play() == 0
+            assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
+
+
+

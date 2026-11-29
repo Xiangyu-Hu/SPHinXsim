@@ -408,10 +408,11 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         assert mesh.point_data["_sphinxsim_colour_Velocity"] == pytest.approx([5, 0, 10])
         assert "Velocity magnitude" in controller.scalar_bars["GranularBody"].GetTitle()
         controller.set_colour("GranularBody", "OriginalID")
-        assert actor.GetMapper().GetScalarRange() == pytest.approx((0, 2))
+        assert actor.GetMapper().GetScalarRange() == pytest.approx((0, 1))
 
         later = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
         later.point_data["Pressure"] = [0.0, 1.0]
+        later.point_data["Damage"] = [0.0, 0.0]
         replacement = plotter.add_mesh(later, color="red", name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", replacement, later, initialized=True)
         assert not replacement.GetMapper().GetScalarVisibility()
@@ -421,7 +422,18 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         later.point_data["OriginalID"] = [5, 6]
         replacement = plotter.add_mesh(later, color="red", name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", replacement, later, initialized=True)
-        assert replacement.GetMapper().GetScalarRange() == pytest.approx((5, 6))
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+
+        # Unreferenced dimensionless fields (e.g. Damage=0 at initialization) default to [0, 1]
+        # and keep the exact same [0, 1] range and zero-value color when Damage evolves to [0, 1].
+        controller.set_colour("GranularBody", "Damage")
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        initial_zero_color = replacement.GetMapper().GetLookupTable().GetColor(0.0)
+        later.point_data["Damage"] = [0.0, 1.0]
+        controller.add_actor("GranularBody", replacement, later, initialized=True)
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        assert replacement.GetMapper().GetLookupTable().GetColor(0.0) == pytest.approx(initial_zero_color)
+
         controller.set_colour("GranularBody", "Pressure")
         assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
         later.field_data["ScalingReference_Pressure"] = [0.0]
@@ -430,6 +442,8 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         assert "Invalid scaling reference" in caplog.text
         later.point_data["Pressure"] = [4.0, 4.0]
         controller.set_colour("GranularBody", "Pressure")
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        controller.rescale_to_current_range("GranularBody")
         low, high = replacement.GetMapper().GetScalarRange()
         assert low < 4 < high
         later.point_data["Pressure"] = [np.nan, np.nan]
@@ -562,3 +576,389 @@ def test_native_initialized_particle_colouring_persists_into_replay(tmp_path, mo
         )
     finally:
         plotter.close()
+
+
+def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(900, 650), auto_update=False)
+    controller = ParticleVisibility(plotter)
+    event_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("drag-scene", config)
+    try:
+        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        mesh.point_data["Damage"] = [0.0, 1.0]
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody", color="orange")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.set_colour("GranularBody", "Damage")
+        plotter.render()
+        app.processEvents()
+
+        bar = controller.scalar_bars["GranularBody"]
+        renderer = plotter.renderers[0]
+        default_w, default_h = bar.GetWidth(), bar.GetHeight()
+        assert bar.GetOrientation() == 0
+        assert bar.GetBarRatio() == pytest.approx(0.375)
+        assert bar.GetUnconstrainedFontSize()
+        assert bar.GetTitleTextProperty().GetFontSize() == 12
+
+        def widget_point_for_bar_center() -> QtCore.QPoint:
+            left, bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+            right, top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+            rw_w, rw_h = plotter.render_window.GetSize()
+            cx = 0.5 * (left + right)
+            cy = 0.5 * (bottom + top)
+            return QtCore.QPoint(
+                round(cx * plotter.width() / rw_w),
+                round((rw_h - cy) * plotter.height() / rw_h),
+            )
+
+        def widget_point_for_norm(nx: float, ny: float) -> QtCore.QPoint:
+            return QtCore.QPoint(
+                round(nx * plotter.width()),
+                round((1.0 - ny) * plotter.height()),
+            )
+
+        # 1. Right-click menu Font size preset ("Large (16)") scales bar width & height proportionally
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.qWait(40)
+        font_menu = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-font-size")
+        assert font_menu is not None
+        font_actions = {a.text(): a for a in font_menu.actions()}
+        assert font_actions["Medium (12)"].isChecked()
+        font_actions["Large (16)"].trigger()
+        assert bar.GetTitleTextProperty().GetFontSize() == 16
+        assert bar.GetWidth() == pytest.approx(default_w * (16 / 12))
+        assert bar.GetHeight() == pytest.approx(default_h * (16 / 12))
+        event_filter.menu.close()
+
+        # Custom font size dialog
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.qWait(40)
+        font_menu = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-font-size")
+        custom_action = next(
+            a for a in font_menu.actions() if a.objectName() == "sphinxsim-particle-font-size-custom"
+        )
+
+        def accept_custom_font():
+            dlg = QtWidgets.QApplication.activeModalWidget()
+            spin = dlg.findChild(QtWidgets.QSpinBox, "sphinxsim-particle-font-size-spinbox")
+            spin.setValue(18)
+            dlg.findChild(QtWidgets.QDialogButtonBox).button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok
+            ).click()
+
+        QtCore.QTimer.singleShot(0, accept_custom_font)
+        custom_action.trigger()
+        assert bar.GetTitleTextProperty().GetFontSize() == 18
+        assert bar.GetWidth() == pytest.approx(default_w * (18 / 12))
+        event_filter.menu.close()
+
+        # Reset back to Medium (12) for clean drag geometry assertions
+        controller.set_scalar_bar_font_size("GranularBody", 12)
+
+        # 2. Dragging with LeftButton does NOT rotate camera or change cursor to hand,
+        #    and keeps Horizontal at top/bottom/center
+        cam_before = tuple(tuple(p) for p in plotter.camera_position)
+        start = widget_point_for_bar_center()
+        top_center = widget_point_for_norm(0.50, 0.92)
+        QtTest.QTest.mouseMove(plotter, start)
+        assert plotter.cursor().shape() not in (
+            QtCore.Qt.CursorShape.OpenHandCursor,
+            QtCore.Qt.CursorShape.ClosedHandCursor,
+        )
+        QtTest.QTest.mousePress(plotter, QtCore.Qt.MouseButton.LeftButton, pos=start)
+        assert plotter.cursor().shape() not in (
+            QtCore.Qt.CursorShape.OpenHandCursor,
+            QtCore.Qt.CursorShape.ClosedHandCursor,
+        )
+        QtTest.QTest.mouseMove(plotter, top_center)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=top_center)
+        app.processEvents()
+
+        cam_after = tuple(tuple(p) for p in plotter.camera_position)
+        assert np.allclose(cam_after, cam_before)
+        assert bar.GetOrientation() == 0
+        assert bar.GetPosition()[1] > 0.75
+
+        # 3. Dragging near the LEFT boundary flips to Vertical, docks to left margin (0.03),
+        #    and matches horizontal colored-strip thickness & length
+        h_left, h_bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        h_right, h_top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        horiz_strip_len = h_right - h_left
+        horiz_strip_thick = (h_top - h_bottom) * bar.GetBarRatio()
+
+        left_edge = widget_point_for_norm(0.08, 0.50)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, left_edge)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=left_edge)
+        app.processEvents()
+        assert bar.GetOrientation() == 1
+        assert bar.GetBarRatio() == pytest.approx(0.305)
+        assert bar.GetPosition()[0] == pytest.approx(0.03)
+        assert bar.GetHeight() > bar.GetWidth()
+        v_left, v_bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        v_right, v_top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        vert_box_len = v_top - v_bottom
+        vert_strip_thick = (v_right - v_left) * bar.GetBarRatio()
+        assert vert_strip_thick == pytest.approx(horiz_strip_thick, rel=0.06)
+        assert vert_box_len == pytest.approx(horiz_strip_len, rel=0.08)
+
+        vert_base_w, vert_base_h = bar.GetWidth(), bar.GetHeight()
+        controller.set_scalar_bar_font_size("GranularBody", 16)
+        assert bar.GetPosition()[0] == pytest.approx(0.03)
+        assert bar.GetWidth() == pytest.approx(vert_base_w * (16 / 12))
+        assert bar.GetHeight() == pytest.approx(vert_base_h * (16 / 12))
+        controller.set_scalar_bar_font_size("GranularBody", 12)
+
+        # 4. Dragging back to the interior restores Horizontal orientation
+        mid_center = widget_point_for_norm(0.50, 0.50)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, mid_center)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=mid_center)
+        app.processEvents()
+        assert bar.GetOrientation() == 0
+        assert bar.GetWidth() > bar.GetHeight()
+
+        # 5. Dragging near the RIGHT boundary flips to Vertical, docks right edge to 0.97,
+        #    and stays right-aligned across font size and frame updates
+        right_edge = widget_point_for_norm(0.92, 0.55)
+        QtTest.QTest.mousePress(
+            plotter, QtCore.Qt.MouseButton.LeftButton, pos=widget_point_for_bar_center()
+        )
+        QtTest.QTest.mouseMove(plotter, right_edge)
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=right_edge)
+        app.processEvents()
+        assert bar.GetOrientation() == 1
+        assert bar.GetPosition()[0] + bar.GetWidth() == pytest.approx(0.97)
+        controller.set_scalar_bar_font_size("GranularBody", 16)
+        assert bar.GetPosition()[0] + bar.GetWidth() == pytest.approx(0.97)
+        controller.set_scalar_bar_font_size("GranularBody", 12)
+        saved_pos = bar.GetPosition()
+
+        next_mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        next_mesh.point_data["Damage"] = [0.2, 0.9]
+        controller.add_actor("GranularBody", actor, next_mesh, initialized=True)
+        assert bar.GetOrientation() == 1
+        assert bar.GetPosition() == pytest.approx(saved_pos)
+
+        controller.set_scene("fresh-scene", config)
+        assert not controller.scalar_bar_positions
+        assert not controller.scalar_bar_orientations
+        assert not controller.scalar_bar_font_sizes
+    finally:
+        if event_filter.menu is not None:
+            event_filter.menu.close()
+        plotter.close()
+        app.processEvents()
+
+
+def test_long_variable_name_is_never_clipped_on_unmaximized_window():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+    mesh.point_data["HourglassStressDivergence"] = [0.0, 1.0]
+
+    # 1. Interactive BackgroundPlotter resize + VTK actor bounding-box verification
+    plotter = BackgroundPlotter(show=True, window_size=(1100, 700), auto_update=False)
+    plotter.set_background("black")
+    controller = ParticleVisibility(plotter)
+    install_particle_menu(plotter, controller)
+    controller.set_scene("clip-check", config)
+    try:
+        actor = plotter.add_mesh(
+            mesh.copy(), name="particle-preview-GranularBody", color="black", opacity=0.0
+        )
+        controller.add_actor("GranularBody", actor, actor.mapper.dataset, initialized=True)
+        controller.set_colour("GranularBody", "HourglassStressDivergence")
+
+        # Shrink window to unmaximized size and wait for X11/Windows ConfigureNotify + relayout timer
+        plotter.app_window.resize(680, 460)
+        QtTest.QTest.qWait(80)
+        plotter.render()
+        app.processEvents()
+
+        renderer = plotter.renderers[0]
+        title_actor = controller.scalar_bar_titles["GranularBody"]
+        rw_w, rw_h = plotter.render_window.GetSize()
+
+        def title_screen_box() -> tuple[float, float, float, float]:
+            tx, ty = title_actor.GetPosition()
+            bbox = [0.0, 0.0, 0.0, 0.0]
+            title_actor.GetBoundingBox(renderer, bbox)
+            return tx + bbox[0], tx + bbox[1], ty + bbox[2], ty + bbox[3]
+
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_min >= 5.0
+        assert x_max <= rw_w - 5.0
+        assert y_min >= 3.0
+        assert y_max <= rw_h - 3.0
+
+        # Left vertical boundary: title left-aligns with bar left edge and stays unclipped
+        assert controller.move_scalar_bar("GranularBody", 0.05, 0.50) == "vertical"
+        app.processEvents()
+        bar = controller.scalar_bars["GranularBody"]
+        bar_left_px, _ = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_min == pytest.approx(bar_left_px, abs=2.0)
+        assert x_max <= rw_w - 5.0
+
+        # Right vertical boundary: title right-aligns with bar right edge and stays unclipped
+        assert controller.move_scalar_bar("GranularBody", 0.50, 0.50) == "horizontal"
+        assert controller.move_scalar_bar("GranularBody", 0.95, 0.92) == "vertical"
+        app.processEvents()
+        bar_right_px, _ = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_max == pytest.approx(bar_right_px, abs=2.0)
+        assert x_min >= 5.0
+        assert y_max <= rw_h - 3.0
+    finally:
+        plotter.close()
+        app.processEvents()
+
+    # 2. Off-screen VTK screenshot pixel check on unmaximized (680, 460) window
+    off_plotter = pv.Plotter(off_screen=True, window_size=(680, 460))
+    off_plotter.set_background("black")
+    off_ctrl = ParticleVisibility(off_plotter)
+    off_ctrl.set_scene("clip-pixels", config)
+    try:
+        off_actor = off_plotter.add_mesh(
+            mesh.copy(), name="particle-preview-GranularBody", color="black", opacity=0.0
+        )
+        off_ctrl.add_actor("GranularBody", off_actor, off_actor.mapper.dataset, initialized=True)
+        if off_ctrl.legend is not None:
+            off_ctrl.legend.SetVisibility(False)
+        off_ctrl.set_colour("GranularBody", "HourglassStressDivergence")
+        off_plotter.show(auto_close=False, interactive_update=True)
+
+        for target_x in (0.05, 0.95):
+            off_ctrl.move_scalar_bar("GranularBody", 0.50, 0.50)
+            assert off_ctrl.move_scalar_bar("GranularBody", target_x, 0.90) == "vertical"
+            img = off_plotter.screenshot(return_img=True)
+            ys, xs = np.where(np.any(img > 15, axis=2))
+            assert xs.min() >= 5
+            assert xs.max() <= 680 - 6
+            assert ys.min() >= 3
+    finally:
+        off_plotter.close()
+
+
+def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(960, 620), auto_update=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    runtime._particle_visibility = ParticleVisibility(plotter)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    runtime._particle_visibility.set_scene("replay-bar-scene", config)
+
+    for idx, val in enumerate((0.1, 0.4, 0.7, 1.0)):
+        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+        mesh.point_data["Damage"] = [0.0, val]
+        mesh.field_data["TimeValue"] = [idx * 0.05]
+        mesh.save(str(tmp_path / f"GranularBody_{idx:04d}.vtp"))
+
+    runtime._animation_output_dir = tmp_path
+    runtime._animation_particle_body_names = {"GranularBody"}
+    runtime._animation_run_completed = True
+
+    try:
+        assert runtime.replay_animation() == 0
+        app.processEvents()
+        toolbar = plotter.app_window.findChild(QtWidgets.QToolBar, "sphinxsim-replay-toolbar")
+        assert toolbar is not None
+        assert toolbar.isVisible()
+
+        first_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-first")
+        prev_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-prev")
+        play_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-play-pause")
+        next_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-next")
+        last_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-last")
+        slider = toolbar.findChild(QtWidgets.QSlider, "sphinxsim-replay-slider")
+        spinbox = toolbar.findChild(QtWidgets.QSpinBox, "sphinxsim-replay-step-spinbox")
+        close_btn = toolbar.findChild(QtWidgets.QToolButton, "sphinxsim-replay-close")
+
+        # Pause playback via Play/Pause button
+        assert play_btn.isChecked()
+        play_btn.click()
+        app.processEvents()
+        assert not runtime._live_replay_mode
+        assert not play_btn.isChecked()
+
+        # First / Forward / Last / Back buttons
+        first_btn.click()
+        app.processEvents()
+        runtime._particle_visibility.set_colour("GranularBody", "Damage")
+        assert runtime._replay_index == 0
+        assert not first_btn.isEnabled()
+        assert next_btn.isEnabled()
+
+        next_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 1
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(0.4)
+
+        last_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 3
+        assert not last_btn.isEnabled()
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(1.0)
+
+        prev_btn.click()
+        app.processEvents()
+        assert runtime._replay_index == 2
+        assert np.max(runtime._particle_visibility.meshes["GranularBody"].point_data["Damage"]) == pytest.approx(0.7)
+
+        # Pick step via slider and spinbox
+        slider.setValue(0)
+        app.processEvents()
+        assert runtime._replay_index == 0
+        assert spinbox.value() == 0
+
+        spinbox.setValue(3)
+        app.processEvents()
+        assert runtime._replay_index == 3
+        assert slider.value() == 3
+
+        # Close button hides toolbar cleanly
+        close_btn.click()
+        app.processEvents()
+        assert not toolbar.isVisible()
+    finally:
+        runtime._stop_live_refresh()
+        plotter.close()
+        app.processEvents()
+
+
+

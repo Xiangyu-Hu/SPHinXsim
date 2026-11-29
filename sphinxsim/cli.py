@@ -87,26 +87,64 @@ def _load_config(path: Path) -> Tuple[SimulationConfig | None, int]:
     Returns ``(config, 0)`` on success or ``(None, 1)`` after printing an
     error message to stderr.
     """
+    try:
+        path = path.expanduser()
+    except (OSError, RuntimeError) as exc:
+        print(f"Invalid config file path {path}: {exc}", file=sys.stderr)
+        return None, 1
+
     # Prefer user-provided relative paths from the current working directory.
-    # Fall back to .build-temp for backward compatibility with existing workflows.
+    # Fall back to .build-temp only when the file exists there.
     if not path.is_absolute():
         cwd_path = Path.cwd() / path
         build_temp_path = PROJECT_ROOT / ".build-temp" / path
-        path = cwd_path if cwd_path.exists() else build_temp_path
-    
-    if not path.exists():
+        try:
+            use_build_temp = not cwd_path.exists() and build_temp_path.exists()
+        except OSError:
+            use_build_temp = False
+        path = build_temp_path if use_build_temp else cwd_path
+
+    try:
+        exists = path.exists()
+        is_dir = exists and path.is_dir()
+    except OSError as exc:
+        print(f"Invalid or inaccessible path {path}: {exc}", file=sys.stderr)
+        return None, 1
+
+    if not exists:
         print(f"File not found: {path}", file=sys.stderr)
         return None, 1
+    if is_dir:
+        print(f"Path is a directory, expected a JSON config file: {path}", file=sys.stderr)
+        try:
+            candidates = sorted(p.name for p in path.glob("*.json") if p.is_file())
+        except OSError:
+            candidates = []
+        if candidates:
+            shown = ", ".join(candidates[:5])
+            more = f" (+{len(candidates) - 5} more)" if len(candidates) > 5 else ""
+            print(f"Available JSON files in {path}: {shown}{more}", file=sys.stderr)
+        return None, 1
+
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         from sphinxsim.runtime.physics import check_config
         normalized, _ = check_config(data)
         return SimulationConfig(**normalized), 0
+    except UnicodeDecodeError as exc:
+        print(f"Cannot decode config file {path} as UTF-8: {exc}", file=sys.stderr)
+        return None, 1
+    except OSError as exc:
+        print(f"Cannot read config file {path}: {exc}", file=sys.stderr)
+        return None, 1
     except json.JSONDecodeError as exc:
         print(f"Invalid JSON: {exc}", file=sys.stderr)
         return None, 1
-    except (ValidationError, ValueError) as exc:
+    except (ValidationError, ValueError, KeyError, TypeError) as exc:
         print(f"Config validation failed:\n{exc}", file=sys.stderr)
+        return None, 1
+    except Exception as exc:
+        print(f"Unexpected error loading config {path}: {exc}", file=sys.stderr)
         return None, 1
 
 
@@ -216,11 +254,14 @@ def _generate_with_physical_correction_feedback(llm: Any, description: str) -> A
 
 def cmd_generate(args: argparse.Namespace) -> int:
     """Generate a SimulationConfig from a natural-language *description*."""
-    llm = get_llm()
     try:
+        llm = get_llm()
         config = _generate_with_physical_correction_feedback(llm, args.description)
     except (ValueError, ValidationError) as exc:
         print(f"Error generating config: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Unexpected error generating config: {exc}", file=sys.stderr)
         return 1
 
     output = dump_simulation_config_json(config, indent=2)
@@ -247,8 +288,8 @@ def cmd_update(args: argparse.Namespace) -> int:
         return rc
     assert config is not None
 
-    llm = get_llm()
     try:
+        llm = get_llm()
         if not hasattr(llm, "update"):
             print(
                 "The selected LLM provider does not support config updates. "
@@ -399,8 +440,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("   ninja -C ../../build-integrated", file=sys.stderr)
         return 1
 
-    if not config_path.is_absolute():
-        config_path = PROJECT_ROOT / ".build-temp" / config_path
+    config_path = _resolve_preview_config_path(str(config_path)).resolve()
 
     # Write the Pydantic-validated config to a temp file before passing to C++.
     validated_config_path: Path | None = None
@@ -663,15 +703,14 @@ def cmd_explore(args: argparse.Namespace) -> int:
         print("question must not be empty", file=sys.stderr)
         return 1
 
-    llm = get_llm()
-    if not hasattr(llm, "explore"):
-        print(
-            "The selected LLM provider does not support schema exploration.",
-            file=sys.stderr,
-        )
-        return 1
-
     try:
+        llm = get_llm()
+        if not hasattr(llm, "explore"):
+            print(
+                "The selected LLM provider does not support schema exploration.",
+                file=sys.stderr,
+            )
+            return 1
         answer = llm.explore(question, context=_schema_explore_context())
     except Exception as exc:
         print(f"Error exploring schema: {exc}", file=sys.stderr)
@@ -985,15 +1024,32 @@ def cmd_ask(args: argparse.Namespace) -> int:
 
 
 def _shell_resolve_config_path(config_file: str) -> Path:
-    path = Path(config_file)
+    try:
+        path = Path(config_file).expanduser()
+    except (OSError, RuntimeError):
+        path = Path(config_file)
     if path.is_absolute():
         return path
 
     # In shell mode, prefer paths relative to the current working directory.
-    # Keep .build-temp fallback for existing workflows and tests.
+    # Keep .build-temp fallback when the file (or target directory for generate)
+    # exists there, while reporting cwd paths when a file is missing.
     cwd_path = Path.cwd() / path
     build_temp_path = PROJECT_ROOT / ".build-temp" / path
-    return cwd_path if cwd_path.exists() else build_temp_path
+    try:
+        if cwd_path.exists():
+            return cwd_path
+        if build_temp_path.exists():
+            return build_temp_path
+        if (
+            path.parent != Path(".")
+            and not cwd_path.parent.exists()
+            and build_temp_path.parent.exists()
+        ):
+            return build_temp_path
+    except OSError:
+        pass
+    return cwd_path
 
 
 def _shell_auto_validate(config_path: Path) -> bool:
@@ -1155,12 +1211,7 @@ def _configure_shell_readline() -> None:
 
 def _resolve_preview_config_path(config_file: str) -> Path:
     """Resolve preview config path using cwd-first then .build-temp fallback."""
-    config_path = Path(config_file)
-    if config_path.is_absolute():
-        return config_path
-    cwd_path = Path.cwd() / config_path
-    build_temp_path = PROJECT_ROOT / ".build-temp" / config_path
-    return cwd_path if cwd_path.exists() else build_temp_path
+    return _shell_resolve_config_path(config_file)
 
 
 
@@ -1188,7 +1239,11 @@ def cmd_shell(args: argparse.Namespace) -> int:
             config_path = initial_cfg
             print(f"✅ Loaded config: {config_path}")
         else:
-            return 1
+            print(
+                f"⚠️ Starting shell without an active config (failed to load {initial_cfg}). "
+                "Use 'load FILE' to load a configuration.",
+                file=sys.stderr,
+            )
 
     explicit_root = getattr(args, "root", None)
     active_output_dir: Path | None = None
@@ -1214,7 +1269,13 @@ def cmd_shell(args: argparse.Namespace) -> int:
         try:
             return main(sub_argv)
         except SystemExit as exc:
-            return int(exc.code) if isinstance(exc.code, int) else 0
+            return int(exc.code) if isinstance(exc.code, int) else 1
+        except KeyboardInterrupt:
+            print("\n⚠️ Command interrupted.", file=sys.stderr)
+            return 130
+        except Exception as exc:
+            print(f"❌ Command failed: {exc}", file=sys.stderr)
+            return 1
 
     while True:
         try:
@@ -1255,7 +1316,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("  initialize-simulation           - Build and initialize the retained particle preview")
             print("  continue-to-run")
             print("                                 - Run the initialized particle preview simulation")
-            print("  replay [--relaxation]           - Replay simulation or relaxation snapshots at up to 25 FPS")
+            print("  replay [--relaxation]           - Open replay control bar and play simulation or relaxation snapshots")
             print("  run [--with-animation] [--output-dir DIR] [--detach]")
             print("                                 - Run config synchronously, with animation, or detached")
             print("  job <status|logs|wait|continue|cancel|results> [REF_JSON]")
@@ -1383,21 +1444,20 @@ def cmd_shell(args: argparse.Namespace) -> int:
             continue
 
         if cmd == "load":
-            if len(parts) < 2:
+            file_arg = " ".join(parts[1:]).strip() if len(parts) >= 2 else ""
+            if not file_arg:
                 print("Usage: load FILE", file=sys.stderr)
+                if config_path is not None:
+                    print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
                 continue
-            file_arg = " ".join(parts[1:]).strip()
-            config_path = _shell_resolve_config_path(file_arg)
-            if not config_path.exists():
-                print(f"File not found: {config_path}", file=sys.stderr)
-                config_path = None
-                continue
-            # Validate the file
-            cfg, rc = _load_config(config_path)
+            candidate_path = _shell_resolve_config_path(file_arg)
+            cfg, rc = _load_config(candidate_path)
             if rc != 0 or cfg is None:
-                print(f"Failed to load config from {config_path}", file=sys.stderr)
-                config_path = None
+                print(f"Failed to load config from {candidate_path}", file=sys.stderr)
+                if config_path is not None:
+                    print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
                 continue
+            config_path = candidate_path
             print(f"✅ Loaded config: {config_path}")
             shell_sim = None
             continue
@@ -1412,21 +1472,25 @@ def cmd_shell(args: argparse.Namespace) -> int:
             if not description or not file_arg:
                 print("Usage: generate DESCRIPTION FILE", file=sys.stderr)
                 continue
-            config_path = _shell_resolve_config_path(file_arg)
-            llm = get_llm()
+            target_config_path = _shell_resolve_config_path(file_arg)
             try:
+                llm = get_llm()
                 config = _generate_with_physical_correction_feedback(llm, description)
-                config_path.parent.mkdir(parents=True, exist_ok=True)
-                config_path.write_text(dump_simulation_config_json(config, indent=2))
+                target_config_path.parent.mkdir(parents=True, exist_ok=True)
+                target_config_path.write_text(
+                    dump_simulation_config_json(config, indent=2),
+                    encoding="utf-8",
+                )
+                config_path = target_config_path
                 print(f"✅ Config generated and written to {config_path}")
                 shell_sim = None
                 _shell_auto_validate(config_path)
             except (ValueError, ValidationError) as exc:
                 print(f"Error generating config: {exc}", file=sys.stderr)
-                config_path = None
             except OSError as exc:
                 print(f"Error writing config: {exc}", file=sys.stderr)
-                config_path = None
+            except Exception as exc:
+                print(f"Unexpected error generating config: {exc}", file=sys.stderr)
             continue
 
         if cmd == "update":
@@ -1524,7 +1588,11 @@ def cmd_shell(args: argparse.Namespace) -> int:
             renderer_opt = (_opt_val("--renderer") or "vtk").strip().lower()
             save_bundle_opt = _opt_val("--save-bundle")
             save_blend_opt = _opt_val("--save-blend")
-            samples_opt = int(_opt_val("--samples") or "64")
+            try:
+                samples_opt = int(_opt_val("--samples") or "64")
+            except ValueError:
+                print("Invalid --samples value: expected an integer.", file=sys.stderr)
+                continue
             resolution_opt = _opt_val("--resolution")
             blender_opt = _opt_val("--blender")
             color_by_opt = _opt_val("--color-by")
@@ -1735,59 +1803,88 @@ def cmd_shell(args: argparse.Namespace) -> int:
             if preview_runtime._watch_config_path is not None:
                 preview_runtime._watch_output_dir = active_output_dir
 
-            # Persistent preview keeps native UI/runtime state alive in-process.
-            # Run simulation in an isolated subprocess to avoid state leakage.
-            if preview_runtime.plotter is not None:
-                resolved_config_path = _resolve_preview_config_path(str(config_path))
-                print(
-                    "ℹ️ Running simulation in isolated subprocess (persistent preview is active).",
-                    flush=True,
-                )
+            from sphinxsim.visualization.native_worker import is_native_binding_module
+
+            ndim = _config_spatial_dim(cfg)
+            mock_sph: Any | None = None
+            if preview_runtime.plotter is None:
                 try:
-                    env = os.environ.copy()
-                    env.setdefault("PYTHONUNBUFFERED", "1")
-                    run_cmd = [sys.executable, "-m", "sphinxsim", "run", str(resolved_config_path)]
-                    if custom_out_dir is not None:
-                        run_cmd.extend(["--output-dir", str(output_dir)])
-                    process = subprocess.Popen(
-                        run_cmd,
-                        cwd=str(resolved_config_path.parent),
-                        env=env,
+                    loaded_sph = load_sphinxsys_core_nd(ndim)
+                except ImportError:
+                    _ = cmd_run(
+                        argparse.Namespace(
+                            config_file=str(config_path),
+                            output_dir=str(output_dir) if custom_out_dir else None,
+                        )
                     )
-                    while True:
-                        preview_runtime.pump_ui_events()
-                        return_code = process.poll()
-                        if return_code is not None:
-                            break
-                        time.sleep(0.05)
-                    if return_code != 0:
-                        print(f"❌ Run failed with exit code {return_code}", file=sys.stderr)
+                    continue
+                if not is_native_binding_module(loaded_sph):
+                    mock_sph = loaded_sph
+
+            if mock_sph is not None:
+                try:
+                    shell_sim = mock_sph.SPHSimulation(str(config_path))
+                    output_dir.mkdir(exist_ok=True, parents=True)
+                    shell_sim.resetOutputRoot(str(output_dir))
+                    print(f"📁 Now, the output folder is changed to: {output_dir}")
+
+                    shell_sim.buildGeometries()
+                    print("✅ Geometries built")
+                    shell_sim.generateParticles()
+                    print("✅ Particles generated")
+                    shell_sim.buildSimulation()
+                    print("✅ Simulation built")
+                    shell_sim.initializeSimulation()
+                    print("✅ Simulation initialized")
+                    print("\n🚀 Running simulation...")
+                    shell_sim.run()
+                    print("✅ Simulation completed successfully!")
                 except Exception as exc:
                     print(f"❌ Run failed: {exc}", file=sys.stderr)
                 continue
 
+            # Run C++ simulation in an isolated subprocess so native exit(1)
+            # or crashes cannot terminate sphinxsim shell (and to avoid C++
+            # IOEnvironment state leakage across runs).
+            resolved_config_path = _resolve_preview_config_path(str(config_path)).resolve()
+            if preview_runtime.plotter is not None:
+                print(
+                    "ℹ️ Running simulation in isolated subprocess (persistent preview is active).",
+                    flush=True,
+                )
+            process: subprocess.Popen[bytes] | None = None
             try:
-                ndim = _config_spatial_dim(cfg)
-                sph = load_sphinxsys_core_nd(ndim)
-
-                shell_sim = sph.SPHSimulation(str(config_path))
-                output_dir.mkdir(exist_ok=True, parents=True)
-                shell_sim.resetOutputRoot(str(output_dir))
-                print(f"📁 Now, the output folder is changed to: {output_dir}")
-
-                shell_sim.buildGeometries()
-                print("✅ Geometries built")
-                shell_sim.generateParticles()
-                print("✅ Particles generated")
-                shell_sim.buildSimulation()
-                print("✅ Simulation built")
-                shell_sim.initializeSimulation()
-                print("✅ Simulation initialized")
-                print("\n🚀 Running simulation...")
-                shell_sim.run()
-                print("✅ Simulation completed successfully!")
-            except ImportError:
-                rc = cmd_run(argparse.Namespace(config_file=str(config_path), output_dir=str(output_dir) if custom_out_dir else None))
+                env = os.environ.copy()
+                env.setdefault("PYTHONUNBUFFERED", "1")
+                root_str = str(PROJECT_ROOT.resolve())
+                existing_pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = (
+                    f"{root_str}{os.pathsep}{existing_pp}" if existing_pp else root_str
+                )
+                run_cmd = [sys.executable, "-m", "sphinxsim", "run", str(resolved_config_path)]
+                if custom_out_dir is not None:
+                    run_cmd.extend(["--output-dir", str(output_dir)])
+                process = subprocess.Popen(
+                    run_cmd,
+                    cwd=str(resolved_config_path.parent),
+                    env=env,
+                )
+                while True:
+                    preview_runtime.pump_ui_events()
+                    return_code = process.poll()
+                    if return_code is not None:
+                        break
+                    time.sleep(0.05)
+                if return_code != 0:
+                    print(f"❌ Run failed with exit code {return_code}", file=sys.stderr)
+            except KeyboardInterrupt:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                print("\n⚠️ Simulation interrupted.", file=sys.stderr)
             except Exception as exc:
                 print(f"❌ Run failed: {exc}", file=sys.stderr)
             continue
@@ -1808,11 +1905,16 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 default_out = active_output_dir or (PROJECT_ROOT / ".build-temp" / "test_simulation")
                 sub_args.extend(["--output-dir", str(default_out)])
             if "--json" in parts and "--root" not in parts:
-                cfg_for_root = config_path or Path(sub_args[1])
-                out_idx = sub_args.index("--output-dir") + 1
-                out_path = Path(sub_args[out_idx]).resolve()
-                common = Path(os.path.commonpath([str(cfg_for_root.resolve().parent), str(out_path)]))
-                sub_args.extend(["--root", str(explicit_root or common)])
+                try:
+                    cfg_for_root = config_path or Path(sub_args[1])
+                    out_idx = sub_args.index("--output-dir") + 1
+                    if out_idx < len(sub_args):
+                        out_path = Path(sub_args[out_idx]).resolve()
+                        common = Path(os.path.commonpath([str(cfg_for_root.resolve().parent), str(out_path)]))
+                        sub_args.extend(["--root", str(explicit_root or common)])
+                except (IndexError, ValueError, OSError):
+                    if explicit_root:
+                        sub_args.extend(["--root", str(explicit_root)])
             _ = _safe_cli_call(sub_args)
             continue
 
@@ -1851,8 +1953,11 @@ def cmd_shell(args: argparse.Namespace) -> int:
             sub_args = [cmd, *parts[1:]]
             if cmd == "project" and len(parts) == 1 and config_path is not None:
                 root = _workspace_root_for(config_path, explicit_root)
-                rel = _resolve_preview_config_path(str(config_path)).resolve().relative_to(root).as_posix()
-                sub_args = ["project", rel, "--root", str(root)]
+                try:
+                    rel = _resolve_preview_config_path(str(config_path)).resolve().relative_to(root).as_posix()
+                    sub_args = ["project", rel, "--root", str(root)]
+                except ValueError:
+                    pass
             _ = _safe_cli_call(sub_args)
             continue
 

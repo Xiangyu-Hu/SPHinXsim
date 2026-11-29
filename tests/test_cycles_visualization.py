@@ -489,6 +489,16 @@ def test_scalar_vector_mapping_and_clip_filtering_parity(tmp_path: Path) -> None
     assert (p_map["vmin"], p_map["vmax"]) == pytest.approx((-1500.0, 1500.0))
     assert len(p_map["stops"]) == 3
 
+    # Unreferenced dimensionless scalar field (e.g. Damage=0 at t=0) defaults to [0.0, 1.0]
+    dmg_map = resolve_scalar_mapping(
+        "ProcessingPiece",
+        "Damage",
+        {"Damage": np.zeros(4, dtype=float)},
+        {},
+    )
+    assert dmg_map is not None
+    assert (dmg_map["vmin"], dmg_map["vmax"]) == pytest.approx((0.0, 1.0))
+
     # Clip plane keeping x <= 0.2 -> keeps 2 of the 4 particles (x=0.1, 0.1; drops x=0.3, 0.4)
     state = CyclesSceneState(
         clipped_bodies={"WaterBody"},

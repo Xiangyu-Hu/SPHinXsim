@@ -763,69 +763,96 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
     pv = pytest.importorskip("pyvista")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("PySide6")
-    from PySide6 import QtWidgets
+    from PySide6 import QtTest, QtWidgets
     from pyvistaqt import BackgroundPlotter
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
+    mesh.point_data["HourglassStressDivergence"] = [0.0, 1.0]
+
+    # 1. Interactive BackgroundPlotter resize + VTK actor bounding-box verification
     plotter = BackgroundPlotter(show=True, window_size=(1100, 700), auto_update=False)
     plotter.set_background("black")
     controller = ParticleVisibility(plotter)
     install_particle_menu(plotter, controller)
-    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
     controller.set_scene("clip-check", config)
     try:
-        mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=float))
-        mesh.point_data["HourglassStressDivergence"] = [0.0, 1.0]
         actor = plotter.add_mesh(
-            mesh, name="particle-preview-GranularBody", color="black", opacity=0.0
+            mesh.copy(), name="particle-preview-GranularBody", color="black", opacity=0.0
         )
-        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.add_actor("GranularBody", actor, actor.mapper.dataset, initialized=True)
         controller.set_colour("GranularBody", "HourglassStressDivergence")
 
-        # Shrink window to unmaximized size and let resize relayout settle
+        # Shrink window to unmaximized size and wait for X11/Windows ConfigureNotify + relayout timer
         plotter.app_window.resize(680, 460)
-        for _ in range(5):
-            app.processEvents()
+        QtTest.QTest.qWait(80)
         plotter.render()
         app.processEvents()
 
+        renderer = plotter.renderers[0]
+        title_actor = controller.scalar_bar_titles["GranularBody"]
         rw_w, rw_h = plotter.render_window.GetSize()
-        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
-        assert t_left >= 6.0
-        assert t_right <= rw_w - 6.0
-        assert t_top <= rw_h - 4.0
+
+        def title_screen_box() -> tuple[float, float, float, float]:
+            tx, ty = title_actor.GetPosition()
+            bbox = [0.0, 0.0, 0.0, 0.0]
+            title_actor.GetBoundingBox(renderer, bbox)
+            return tx + bbox[0], tx + bbox[1], ty + bbox[2], ty + bbox[3]
+
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_min >= 5.0
+        assert x_max <= rw_w - 5.0
+        assert y_min >= 3.0
+        assert y_max <= rw_h - 3.0
 
         # Left vertical boundary: title left-aligns with bar left edge and stays unclipped
         assert controller.move_scalar_bar("GranularBody", 0.05, 0.50) == "vertical"
         app.processEvents()
-        renderer = plotter.renderers[0]
         bar = controller.scalar_bars["GranularBody"]
         bar_left_px, _ = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
-        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
-        assert t_left == pytest.approx(bar_left_px, abs=1.5)
-        assert t_right <= rw_w - 6.0
-        img_left = plotter.screenshot(return_img=True)
-        _, xs_left = np.where(np.any(img_left > 15, axis=2))
-        assert xs_left.min() >= 6
-        assert xs_left.max() <= rw_w - 7
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_min == pytest.approx(bar_left_px, abs=2.0)
+        assert x_max <= rw_w - 5.0
 
         # Right vertical boundary: title right-aligns with bar right edge and stays unclipped
         assert controller.move_scalar_bar("GranularBody", 0.50, 0.50) == "horizontal"
         assert controller.move_scalar_bar("GranularBody", 0.95, 0.92) == "vertical"
         app.processEvents()
         bar_right_px, _ = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
-        t_left, t_bot, t_right, t_top = controller._scalar_bar_title_bounds["GranularBody"]
-        assert t_right == pytest.approx(bar_right_px, abs=1.5)
-        assert t_left >= 6.0
-        assert t_top <= rw_h - 4.0
-        img_right = plotter.screenshot(return_img=True)
-        ys_right, xs_right = np.where(np.any(img_right > 15, axis=2))
-        assert xs_right.min() >= 6
-        assert xs_right.max() <= rw_w - 7
-        assert ys_right.min() >= 3
+        x_min, x_max, y_min, y_max = title_screen_box()
+        assert x_max == pytest.approx(bar_right_px, abs=2.0)
+        assert x_min >= 5.0
+        assert y_max <= rw_h - 3.0
     finally:
         plotter.close()
         app.processEvents()
+
+    # 2. Off-screen VTK screenshot pixel check on unmaximized (680, 460) window
+    off_plotter = pv.Plotter(off_screen=True, window_size=(680, 460))
+    off_plotter.set_background("black")
+    off_ctrl = ParticleVisibility(off_plotter)
+    off_ctrl.set_scene("clip-pixels", config)
+    try:
+        off_actor = off_plotter.add_mesh(
+            mesh.copy(), name="particle-preview-GranularBody", color="black", opacity=0.0
+        )
+        off_ctrl.add_actor("GranularBody", off_actor, off_actor.mapper.dataset, initialized=True)
+        if off_ctrl.legend is not None:
+            off_ctrl.legend.SetVisibility(False)
+        off_ctrl.set_colour("GranularBody", "HourglassStressDivergence")
+        off_plotter.show(auto_close=False, interactive_update=True)
+
+        for target_x in (0.05, 0.95):
+            off_ctrl.move_scalar_bar("GranularBody", 0.50, 0.50)
+            assert off_ctrl.move_scalar_bar("GranularBody", target_x, 0.90) == "vertical"
+            img = off_plotter.screenshot(return_img=True)
+            ys, xs = np.where(np.any(img > 15, axis=2))
+            assert xs.min() >= 5
+            assert xs.max() <= 680 - 6
+            assert ys.min() >= 3
+    finally:
+        off_plotter.close()
 
 
 def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):

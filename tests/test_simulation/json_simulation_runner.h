@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <iomanip>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <sstream>
 #include <stdexcept>

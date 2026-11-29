@@ -13,6 +13,8 @@
 #include "sph_system.hpp"
 #include "update_body_relation.hpp"
 
+#include <nlohmann/json.hpp>
+
 namespace SPH
 {
 //=================================================================================================//

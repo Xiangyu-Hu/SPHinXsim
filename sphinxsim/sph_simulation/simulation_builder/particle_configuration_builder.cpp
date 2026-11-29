@@ -1,6 +1,7 @@
 #include "base_simulation_builder.h"
 
 #include "base_body.hpp"
+#include "particle_method_container.h"
 #include "predefined_bodies.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"

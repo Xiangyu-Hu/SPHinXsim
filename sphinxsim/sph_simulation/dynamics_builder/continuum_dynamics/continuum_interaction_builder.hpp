@@ -10,6 +10,7 @@
 #include "continuum_integration_2nd_ck.hpp"
 #include "general_continuum.hpp"
 #include "kernel_correction_ck.hpp"
+#include "particle_method_container.h"
 #include "predefined_bodies.h"
 #include "riemann_solver_ck.hpp"
 #include "sph_simulation.h"

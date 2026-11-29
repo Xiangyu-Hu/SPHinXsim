@@ -3,7 +3,8 @@
 
 #include "recording_builder.h"
 
-#include "io_plt.hpp"
+#include "io_observation_ck.h"
+#include "particle_method_container.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"
 

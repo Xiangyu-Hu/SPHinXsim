@@ -9,6 +9,8 @@
 #include "viscosity.h"
 #include "weakly_compressible_fluid.h"
 
+#include <nlohmann/json.hpp>
+
 namespace SPH
 {
 //=================================================================================================//

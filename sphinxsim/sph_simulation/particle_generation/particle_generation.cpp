@@ -12,6 +12,7 @@
 #include "kernel_gradient_integral.hpp"
 #include "level_set_shape.hpp"
 #include "particle_generator_lattice.h"
+#include "particle_method_container.h"
 #include "recording_builder.h"
 #include "relaxation_stepping_ck.h"
 #include "sph_simulation.h"
@@ -23,6 +24,7 @@
 
 #include <iomanip>
 #include <iostream>
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {

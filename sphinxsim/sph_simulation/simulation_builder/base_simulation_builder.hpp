@@ -4,8 +4,11 @@
 #include "base_simulation_builder.h"
 
 #include "general_assignment.hpp"
+#include "particle_method_container.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"
+
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {

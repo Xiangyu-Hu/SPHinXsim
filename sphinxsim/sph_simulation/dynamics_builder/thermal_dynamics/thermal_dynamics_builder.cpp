@@ -4,6 +4,7 @@
 #include "diffusion_dynamics.h"
 #include "diffusion_reaction.h"
 #include "material_builder.h"
+#include "particle_method_container.h"
 #include "predefined_bodies.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"

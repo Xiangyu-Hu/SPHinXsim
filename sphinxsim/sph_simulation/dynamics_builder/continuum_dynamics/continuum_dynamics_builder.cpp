@@ -10,6 +10,7 @@
 #include "io_base_ck.hpp"
 #include "io_vtk.hpp"
 #include "kernel_correction_ck.hpp"
+#include "particle_method_container.h"
 #include "predefined_bodies.h"
 #include "recording_builder.h"
 #include "repulsion_factor.hpp"

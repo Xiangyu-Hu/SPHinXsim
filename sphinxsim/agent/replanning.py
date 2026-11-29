@@ -225,7 +225,12 @@ class BoundedReplanningPolicy:
     ) -> None:
         assert decision.lower_bound is not None
         assert decision.upper_bound is not None
+        if len(context.definition.calibration.parameter_list) > 1:
+            raise ReplanningError(
+                "scalar bound revision requires a single-parameter workflow"
+            )
         parameter = context.definition.calibration.parameter
+        assert parameter is not None
         if parameter.tool_name == "set_friction_angle" and not (
             0.0 <= decision.lower_bound < decision.upper_bound < 90.0
         ):

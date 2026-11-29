@@ -3,8 +3,18 @@
 #include "continuum_simulation_builder.h"
 #include "fluid_simulation_builder.h"
 #include "geometry_builder.h"
+#include "io_environment.h"
 #include "material_builder.h"
 #include "particle_generation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+#ifdef SPHINXSIM_PROJECT
+#include "sphinxsim_project.h"
+#endif
+
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {
@@ -65,7 +75,7 @@ EntityManager &SPHSimulation::getConfigManager()
     return config_manager_;
 }
 //=================================================================================================//
-void SPHSimulation::generateParticles()
+void SPHSimulation::generateParticles(bool skip_relaxation)
 {
     if (!geometry_built_)
     {
@@ -84,8 +94,11 @@ void SPHSimulation::generateParticles()
     ParticleGeneration particle_generation(*this, config.at("particle_generation"));
     if (restart_config.restore_step_ == 0)
     {
-        particle_generation.buildParticleGeneration(*this, config.at("particle_generation"));
-        particle_generation.runRelaxation(config_manager_);
+        if (!skip_relaxation)
+        {
+            particle_generation.buildParticleGeneration(*this, config.at("particle_generation"));
+        }
+        particle_generation.runRelaxation(config_manager_, skip_relaxation);
     }
     particles_generated_ = true;
 }
@@ -124,6 +137,9 @@ void SPHSimulation::buildSimulation()
         {
             FluidSimulationBuilder fluid_simulation_builder;
             fluid_simulation_builder.buildSimulation(*this, config);
+#ifdef SPHINXSIM_PROJECT
+            initializeRLRuntimeSensors(*this, config);
+#endif
             return;
         }
 
@@ -131,6 +147,9 @@ void SPHSimulation::buildSimulation()
         {
             ContinuumSimulationBuilder continuum_simulation_builder;
             continuum_simulation_builder.buildSimulation(*this, config);
+#ifdef SPHINXSIM_PROJECT
+            initializeRLRuntimeSensors(*this, config);
+#endif
             return;
         }
 
@@ -202,5 +221,36 @@ void SPHSimulation::stepBy(Real interval)
     Real present_time_ = time_stepper.getPhysicalTime();
     stepTo(present_time_ + interval);
 }
+//=================================================================================================//
+Real SPHSimulation::getPhysicalTime() const
+{
+    if (!sph_solver_ptr_)
+    {
+        return Real(0);
+    }
+    return sph_solver_ptr_->getTimeStepper().getPhysicalTimeWithScalingRef();
+}
+#ifdef SPHINXSIM_PROJECT
+//=================================================================================================//
+void SPHSimulation::stepByPhysical(double physical_interval)
+{
+    auto &scaling_config = config_manager_.getEntity<ScalingConfig>("ScalingConfig");
+    const Real time_scale = scaling_config.getScalingRef("Time");
+    stepBy(static_cast<Real>(physical_interval) / time_scale);
+}
+//=================================================================================================//
+void SPHSimulation::setControlAction(
+    const std::string &body_name,
+    const std::vector<double> &values,
+    const std::string &mode)
+{
+    setRuntimeControlAction(*this, body_name, values, mode);
+}
+//=================================================================================================//
+std::map<std::string, std::vector<double>> SPHSimulation::getObservationSnapshot()
+{
+    return getRuntimeObservationSnapshot(*this);
+}
+#endif
 //=================================================================================================//
 } // namespace SPH

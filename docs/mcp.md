@@ -66,6 +66,9 @@ Tool discovery includes the following authoring and analysis operations.
 | `search_docs` | Search offline SPHinXsim documentation, tutorials, tool contracts, and templates by keyword |
 | `case_prepare` | Copy a configuration and stage its STL/data resources |
 | `set_friction_angle` | Update one plastic-continuum body using degrees |
+| `apply_parameter_patches` | Apply deterministic numeric/unit parameter patches (`path`, `match`/`field_path`, `index`, `scale`/`offset`) and validate admission |
+| `rl_env_inspect` | Validate a `GymEnvSpec` (and optional `config_file`) and report action, observation, reward, and episode contracts |
+| `rl_policy_rollout` | Replay a promoted RL policy bundle directory deterministically on `SPHinXsimGymEnv` |
 | `job_wait` | Wait up to `timeout_seconds` for a job to reach a terminal or waiting state (returning logs on failure) |
 | `results_summary` | Summarize VTP frames, `.dat` observer/energy series, quality checks, and optional VTK or Blender Cycles renders/scene bundles (`renderer`, `color_by`, `frame`, `samples`, `fluid_surface`, `save_bundle`, `save_blend`) |
 | `analyze_result` | Evaluate a runout or declarative analysis plan |

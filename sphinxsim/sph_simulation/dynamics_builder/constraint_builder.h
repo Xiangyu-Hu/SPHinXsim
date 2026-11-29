@@ -30,7 +30,6 @@
 #define CONSTRAINT_BUILDER_H
 
 #include "base_simulation_builder.h"
-#include "sph_solver.h"
 
 namespace SPH
 {

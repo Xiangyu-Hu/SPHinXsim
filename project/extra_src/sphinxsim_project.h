@@ -1,6 +1,6 @@
 /**
  * @file    sphinxsim_project.h
- * @brief   tbd.
+ * @brief   Umbrella header for isolated C++ SPHinXsim project extensions.
  * @author  Xiangyu Hu
  */
 
@@ -8,7 +8,9 @@
 #define SPHINXSIM_PROJECT_H
 
 #include "base_simulation_builder.h"
+#include "rl_runtime_bridge.h"
 #include "simulation_scaling.h"
+
 namespace SPH
 {
 class EntityManager;

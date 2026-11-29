@@ -48,16 +48,47 @@ class WorkflowPreviewSource:
             iterations = workflow.get("iterations", [])
             if not iterations:
                 return None
+            is_rl = workflow.get("workflow_kind") == "rl"
             if self.selection == "best":
-                best = min(iterations, key=lambda item: item["absolute_error"])
+                best = (
+                    max(iterations, key=lambda item: item["eval_mean_return"])
+                    if is_rl
+                    else min(
+                        iterations,
+                        key=lambda item: (
+                            item["objective_loss"]
+                            if item.get("objective_loss") is not None
+                            else item["absolute_error"]
+                        ),
+                    )
+                )
             else:
                 selected = int(self.selection.split(":", 1)[1])
                 best = next((item for item in iterations if item["iteration"] == selected), None)
                 if best is None:
                     return None
-            run_dir = self.workspace / "store" / best["task_id"] / "runs" / best["run_id"]
-            return ObservedRun(Path(best["case_path"]), run_dir,
-                f"{'Best candidate' if self.selection == 'best' else 'Candidate'} {best['iteration']}: {best['parameter_value']:g}", status)
+            run_dir = (
+                Path(best["eval_output_dir"])
+                if is_rl and best.get("eval_output_dir")
+                else self.workspace / "store" / best["task_id"] / "runs" / best["run_id"]
+            )
+            if is_rl:
+                label = (
+                    f"{'Best policy' if self.selection == 'best' else 'Epoch'} "
+                    f"{best['iteration']}: return={best['eval_mean_return']:.4g}"
+                )
+            else:
+                param_map = best.get("parameter_values")
+                param_text = (
+                    ", ".join(f"{k}={v:g}" for k, v in param_map.items())
+                    if isinstance(param_map, dict) and len(param_map) > 1
+                    else f"{best['parameter_value']:g}"
+                )
+                label = (
+                    f"{'Best candidate' if self.selection == 'best' else 'Candidate'} "
+                    f"{best['iteration']}: {param_text}"
+                )
+            return ObservedRun(Path(best["case_path"]), run_dir, label, status)
         attempts = []
         for path in (self.workspace / "execution" / self.workflow_id).glob("attempts/*/attempt.json"):
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -195,8 +226,15 @@ def main():
         path = source.workspace / "store/workflows" / source.workflow_id / "workflow.json"
         if not path.exists():
             return
-        for item in json.loads(path.read_text(encoding="utf-8")).get("iterations", []):
-            action = candidate_menu.addAction(f"Candidate {item['iteration']}: {item['parameter_value']:g}")
+        workflow_doc = json.loads(path.read_text(encoding="utf-8"))
+        is_rl = workflow_doc.get("workflow_kind") == "rl"
+        for item in workflow_doc.get("iterations", []):
+            title = (
+                f"Epoch {item['iteration']}: return={item['eval_mean_return']:.4g}"
+                if is_rl
+                else f"Candidate {item['iteration']}: {item['parameter_value']:g}"
+            )
+            action = candidate_menu.addAction(title)
             action.triggered.connect(lambda checked=False, index=item["iteration"]: show_candidate(index))
     candidate_menu.aboutToShow.connect(rebuild_candidates)
     timer = QtCore.QTimer()

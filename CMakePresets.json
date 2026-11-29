@@ -30,7 +30,7 @@
       "displayName": "Integrated SPHinXsys + Python Debug Build",
       "description": "Build SPHinXsys libraries and Python bindings together",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-integrated",
+      "binaryDir": "${sourceDir}/build-integrated-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/../vcpkg/scripts/buildsystems/vcpkg.cmake",
@@ -115,7 +115,7 @@
       "displayName": "Integrated SPHinXsys + Python Debug Build Windows",
       "description": "Debug build for SPHinXsys libraries and Python bindings on Windows",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-integrated",
+      "binaryDir": "${sourceDir}/build-integrated-debug",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",

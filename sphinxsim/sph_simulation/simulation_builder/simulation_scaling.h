@@ -31,8 +31,11 @@
 
 #include "data_type.h"
 
-#include <nlohmann/json.hpp>
+#include <array>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <string>
+#include <vector>
 using json = nlohmann::json;
 
 namespace SPH

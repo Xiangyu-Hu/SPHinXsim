@@ -180,7 +180,8 @@ Inside the shell, you can use the following commands:
 | `job <status\|logs\|wait\|continue\|cancel\|results> [REF_JSON]` | Inspect, wait on, or control a detached job (defaults to `.sphinxsim/last-job.json` when omitted) |
 | `results [--output-dir DIR] [--screenshot FILE] [--renderer vtk\|cycles] [--fluid-surface] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]` | Summarize VTP frames, `.dat` observer/energy series, quality checks, and optional VTK or Blender Cycles renders (`--frame latest\|first\|all\|N`) |
 | `capabilities` / `compile` / `geometry` / `project` | Direct access to native structured SPHinXsim CLI subcommands |
-| `agent <start\|status\|approve\|report\|promote\|preview\|...>` | Manage AgentCAE calibration workflows, observe runs in the shell preview, or `promote` candidates back to `config.json` |
+| `agent <start\|status\|approve\|report\|promote\|preview\|...>` | Manage AgentCAE `calibration`, `optimization`, `sweep`, and `rl` workflows, observe runs in the shell preview, or `promote` configs and RL policy bundles |
+| `rl <init\|info\|check-env\|reset\|step\|rollout\|close> [--json]` | Interactive Gymnasium RL environment inspection, stepping, and policy rollout |
 | `replay` | Replay simulation snapshots from the latest successful animated run at up to 25 FPS |
 | `replay --relaxation` | Replay relaxation snapshots after particle preview at up to 25 FPS |
 | `help` | Show available commands |

@@ -3,6 +3,8 @@
 
 #include "thermal_dynamics_builder.h"
 
+#include "diffusion_dynamics_ck.hpp"
+#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "sph_simulation.h"
 

@@ -50,6 +50,7 @@ This enables powerful agent-driven workflows such as:
 * CAD generation and geometry review,
 * compilation of native simulation configurations,
 * persistent execution and job management,
+* durable AgentCAE calibration, multi-parameter optimization, grid sweeps, and Gymnasium reinforcement-learning control ([AgentCAE](docs/agent-cae.md), [Gymnasium RL](docs/agent-rl.md)),
 * result inspection and verified resource publication.
 
 For the complete workflow, installation guidance, and MCP configuration, see [Native CLI and external agents](docs/agent-workflows.md).

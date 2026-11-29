@@ -32,8 +32,13 @@
 
 #include "solid_dynamics_builder.h"
 
+#include "elastic_solid.hpp"
+#include "force_prior_ck.hpp"
 #include "material_builder.h"
+#include "particle_method_container.h"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "structure_dynamics.hpp"
 
 #ifdef SPHINXSIM_PROJECT
 #include "sphinxsim_project.hpp"

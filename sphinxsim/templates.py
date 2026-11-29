@@ -10,7 +10,6 @@ from typing import Any
 
 from sphinxsim.config.migrations import migrate_legacy_configuration
 from sphinxsim.config.schemas import SimulationConfig
-from sphinxsim.json_editor.json_format import format_json_like_source
 from sphinxsim.runtime.export_vtp import hash_file
 from sphinxsim.runtime.physics import check_config
 
@@ -54,6 +53,11 @@ def _candidate_sources(root: Path) -> list[tuple[str, Path]]:
     if examples_dir.is_dir():
         for path in sorted(examples_dir.glob("*/*.json")):
             candidates.append((f"examples/{path.parent.name}", path))
+
+    project_sim_dir = root / "project" / "simulation"
+    if project_sim_dir.is_dir():
+        for path in sorted(project_sim_dir.glob("*/*.json")):
+            candidates.append((f"project/{path.parent.name}", path))
 
     return candidates
 
@@ -203,7 +207,12 @@ def init_template(
     stage_assets(payload)
     normalized, report = check_config(payload)
     SimulationConfig.model_validate(normalized)
-    formatted = format_json_like_source(payload, original_text, source)
+    try:
+        from sphinxsim.json_editor.json_format import format_json_like_source
+
+        formatted = format_json_like_source(payload, original_text, source)
+    except ImportError:
+        formatted = json.dumps(payload, indent=2) + "\n"
     _atomic_write_text(target, formatted)
 
     return {

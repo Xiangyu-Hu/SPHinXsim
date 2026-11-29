@@ -134,18 +134,7 @@ class RunManager:
             try:
                 service = self.runtime.create_service(self.runtime.load_settings(workflow_id), starting=False)
                 if action == "resume":
-                    from .executor import StaticPlanExecutor
-                    from .models import TaskStatus, StepStatus
-                    result = service.workflow.load(workflow_id)
-                    task_id = f"{workflow_id}_iteration_{len(result.iterations)+1:03d}"
-                    from .store import TaskNotFoundError
-                    try:
-                        task = self.runtime.store.load_task(task_id)
-                        plan = self.runtime.store.load_active_plan(task_id)
-                        if task.status == TaskStatus.RUNNING and any(s.status == StepStatus.IN_PROGRESS for s in plan.steps):
-                            StaticPlanExecutor(self.runtime.store, service.workflow.command_adapter).recover_interrupted(task_id)
-                    except TaskNotFoundError:
-                        pass
+                    service.driver.recover_interrupted(workflow_id)
                 if (directory / "cancel.request").exists():
                     status = service.cancel(workflow_id)
                 else:

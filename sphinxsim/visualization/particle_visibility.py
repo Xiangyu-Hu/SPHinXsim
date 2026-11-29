@@ -922,7 +922,6 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             super().__init__(widget)
             self.pressed = None
             self.dragging_bar: dict[str, Any] | None = None
-            self._hover_cursor_active = False
             self._resize_pending = False
             self.menu = None
 
@@ -983,8 +982,6 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                             "orient": controller.scalar_bar_orientations.get(bar_body, "horizontal"),
                             "active": False,
                         }
-                        widget.setCursor(QtCore.Qt.CursorShape.ClosedHandCursor)
-                        self._hover_cursor_active = True
                         return True
                 elif event.button() == QtCore.Qt.MouseButton.RightButton:
                     self.pressed = (event.pos(), self._target_at(event.pos()))
@@ -993,8 +990,6 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     body = self.dragging_bar["body"]
                     if body not in controller.scalar_bars:
                         self.dragging_bar = None
-                        widget.unsetCursor()
-                        self._hover_cursor_active = False
                         return True
                     if not self.dragging_bar["active"]:
                         if (
@@ -1022,25 +1017,9 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                                 )
                                 self.dragging_bar["orient"] = new_orient
                     return True
-                if event.buttons() == QtCore.Qt.MouseButton.NoButton:
-                    coords = self._display_coords(event.pos())
-                    over_bar = coords is not None and controller.scalar_bar_at(*coords) is not None
-                    if over_bar and not self._hover_cursor_active:
-                        widget.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
-                        self._hover_cursor_active = True
-                    elif not over_bar and self._hover_cursor_active:
-                        widget.unsetCursor()
-                        self._hover_cursor_active = False
             elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
                 if event.button() == QtCore.Qt.MouseButton.LeftButton and self.dragging_bar is not None:
                     self.dragging_bar = None
-                    coords = self._display_coords(event.pos())
-                    if coords is not None and controller.scalar_bar_at(*coords) is not None:
-                        widget.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
-                        self._hover_cursor_active = True
-                    else:
-                        widget.unsetCursor()
-                        self._hover_cursor_active = False
                     return True
                 if event.button() == QtCore.Qt.MouseButton.RightButton and self.pressed:
                     position, target = self.pressed
@@ -1067,10 +1046,6 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                             controller.plotter.render()
 
                     QtCore.QTimer.singleShot(0, relayout_after_resize)
-            elif event_type == QtCore.QEvent.Type.Leave:
-                if self.dragging_bar is None and self._hover_cursor_active:
-                    widget.unsetCursor()
-                    self._hover_cursor_active = False
             return False
 
         def _show_palette_menu(self, body: str, position: Any, scene_key: Any) -> None:
@@ -1452,7 +1427,6 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     )
             self.menu.popup(position)
 
-    widget.setMouseTracking(True)
     event_filter = ParticleMenuFilter()
     widget.installEventFilter(event_filter)
     return event_filter

@@ -668,11 +668,21 @@ def test_scalar_bar_font_size_linked_width_and_mouse_drag_orientation():
         # Reset back to Medium (12) for clean drag geometry assertions
         controller.set_scalar_bar_font_size("GranularBody", 12)
 
-        # 2. Dragging with LeftButton does NOT rotate camera and keeps Horizontal at top/bottom/center
+        # 2. Dragging with LeftButton does NOT rotate camera or change cursor to hand,
+        #    and keeps Horizontal at top/bottom/center
         cam_before = tuple(tuple(p) for p in plotter.camera_position)
         start = widget_point_for_bar_center()
         top_center = widget_point_for_norm(0.50, 0.92)
+        QtTest.QTest.mouseMove(plotter, start)
+        assert plotter.cursor().shape() not in (
+            QtCore.Qt.CursorShape.OpenHandCursor,
+            QtCore.Qt.CursorShape.ClosedHandCursor,
+        )
         QtTest.QTest.mousePress(plotter, QtCore.Qt.MouseButton.LeftButton, pos=start)
+        assert plotter.cursor().shape() not in (
+            QtCore.Qt.CursorShape.OpenHandCursor,
+            QtCore.Qt.CursorShape.ClosedHandCursor,
+        )
         QtTest.QTest.mouseMove(plotter, top_center)
         QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.LeftButton, pos=top_center)
         app.processEvents()

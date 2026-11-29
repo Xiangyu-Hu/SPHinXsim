@@ -995,3 +995,140 @@ class TestShellCompletion:
         monkeypatch.setattr(cli_mod, "readline", None)
         cli_mod._configure_shell_readline()
         assert "completion and history are unavailable" in capsys.readouterr().err
+
+
+class TestShellResilienceAndNativeIsolation:
+    def test_shell_load_errors_stay_in_shell_and_preserve_active_config(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.chdir(tmp_path)
+        valid_cfg = tmp_path / "good_case.json"
+        valid_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
+
+        nested_dir = tmp_path / "cases_dir"
+        nested_dir.mkdir()
+        (nested_dir / "candidate_a.json").write_text("{}", encoding="utf-8")
+
+        bad_json = tmp_path / "broken.json"
+        bad_json.write_text("{not valid json", encoding="utf-8")
+
+        foreign_json = tmp_path / "foreign.json"
+        foreign_json.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+
+        inputs = [
+            "load",
+            "load missing_case.json",
+            f"load {nested_dir}",
+            f"load {valid_cfg.name}",
+            "load",
+            "load typo_missing.json",
+            f"load {nested_dir}",
+            f"load {bad_json.name}",
+            f"load {foreign_json.name}",
+            "validate",
+            "exit",
+        ]
+        with patch("builtins.input", side_effect=inputs):
+            assert main(["shell"]) == 0
+
+        captured = capsys.readouterr()
+        # Missing file reports path in cwd rather than .build-temp
+        assert f"File not found: {tmp_path / 'missing_case.json'}" in captured.err
+        # Directory path does not crash with PermissionError/IsADirectoryError and suggests .json files
+        assert "Path is a directory, expected a JSON config file:" in captured.err
+        assert "candidate_a.json" in captured.err
+        # Previously loaded config remained active after failed loads
+        assert "Keeping current config:" in captured.err
+        assert f"Reloaded and validated config: {valid_cfg}" in captured.out
+
+    def test_shell_startup_with_missing_or_directory_arg_stays_interactive(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.chdir(tmp_path)
+        valid_cfg = tmp_path / "recovered.json"
+        valid_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
+
+        with patch("builtins.input", side_effect=[f"load {valid_cfg.name}", "exit"]):
+            assert main(["shell", "nonexistent_startup.json"]) == 0
+
+        captured = capsys.readouterr()
+        assert "Starting shell without an active config" in captured.err
+        assert f"Loaded config: {valid_cfg}" in captured.out
+
+    def test_shell_load_expands_tilde_home(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv(
+            "USERPROFILE" if sys.platform == "win32" else "HOME",
+            str(tmp_path),
+        )
+        home_cfg = tmp_path / "home_config.json"
+        home_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
+
+        with patch("builtins.input", side_effect=["load ~/home_config.json", "exit"]):
+            assert main(["shell"]) == 0
+
+        assert f"Loaded config: {home_cfg}" in capsys.readouterr().out
+
+    def test_shell_survives_hard_cpp_exit_during_run_and_preview_worker(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        from types import ModuleType
+        from sphinxsim.visualization.native_worker import (
+            SubprocessSPHSimulation,
+            is_native_binding_module,
+            run_geometry_builder_isolated,
+        )
+
+        monkeypatch.chdir(tmp_path)
+        valid_cfg = tmp_path / "crash_case.json"
+        valid_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
+
+        # 1. Verify is_native_binding_module distinguishes real .pyd/.so modules from test mocks
+        fake_native = ModuleType("_sphinxsys_core_2d")
+        fake_native.__file__ = str(tmp_path / "_sphinxsys_core_2d.pyd")
+        assert is_native_binding_module(fake_native) is True
+        assert is_native_binding_module(_FakeNativeModule) is False
+
+        # 2. Simulate C++ calling exit(1) inside `sphinxsim shell` -> `run`
+        crash_cmd = [
+            sys.executable,
+            "-c",
+            "import os, sys; sys.stdout.write('Fatal C++ solver error\\n'); sys.stdout.flush(); os._exit(1)",
+        ]
+        real_popen = __import__("subprocess").Popen
+
+        def crashing_run_popen(cmd, *args, **kwargs):
+            if len(cmd) >= 4 and cmd[1:4] == ["-m", "sphinxsim", "run"]:
+                return real_popen(crash_cmd, *args, **kwargs)
+            return real_popen(cmd, *args, **kwargs)
+
+        with (
+            patch("sphinxsim.cli.load_sphinxsys_core_nd", return_value=fake_native),
+            patch("sphinxsim.cli.subprocess.Popen", side_effect=crashing_run_popen),
+            patch("builtins.input", side_effect=[f"load {valid_cfg.name}", "run", "validate", "exit"]),
+        ):
+            assert main(["shell"]) == 0
+
+        captured = capsys.readouterr()
+        assert "Run failed with exit code 1" in captured.err
+        assert f"Reloaded and validated config: {valid_cfg}" in captured.out
+
+        # 3. Simulate C++ calling exit(1) inside native_worker for GeometryBuilder and SubprocessSPHSimulation
+        worker_crash_script = (
+            "import json, os, sys\n"
+            "line = sys.stdin.readline()\n"
+            "sys.stdout.write('Error: particle spacing is too small!\\n')\n"
+            "sys.stdout.flush()\n"
+            "os._exit(1)\n"
+        )
+
+        def crashing_worker_popen(cmd, *args, **kwargs):
+            return real_popen([sys.executable, "-c", worker_crash_script], *args, **kwargs)
+
+        with patch("sphinxsim.visualization.native_worker.subprocess.Popen", side_effect=crashing_worker_popen):
+            with pytest.raises(RuntimeError, match="particle spacing is too small"):
+                run_geometry_builder_isolated(2, valid_cfg, tmp_path / "out", tmp_path)
+
+            sim_proxy = SubprocessSPHSimulation(2, valid_cfg, tmp_path / "out", tmp_path)
+            with pytest.raises(RuntimeError, match="exit code 1"):
+                sim_proxy.build_and_generate_particles()
+

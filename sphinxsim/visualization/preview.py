@@ -343,7 +343,10 @@ class ConfigVisualizer:
         return simulation, runtime_config_path
 
     def _discard_particle_simulation(self) -> None:
+        simulation = self._particle_simulation
         self._particle_simulation = None
+        if getattr(simulation, "_is_subprocess_simulation", False) is True:
+            simulation.close()
         runtime_config_path = self._particle_runtime_config_path
         self._particle_runtime_config_path = None
         _remove_temporary_file(runtime_config_path)
@@ -656,36 +659,75 @@ class ConfigVisualizer:
                 runtime_config_path = Path(tmp.name)
                 json.dump(self.config.model_dump(exclude_none=True), tmp, indent=2)
 
-            if not with_particles:
-                builder = sph.GeometryBuilder(str(runtime_config_path))
-                builder.resetInOutputRoot(str(vtp_output_dir))
-                builder.buildGeometries()
+            from sphinxsim.visualization.native_worker import (
+                SubprocessSPHSimulation,
+                is_native_binding_module,
+                run_geometry_builder_isolated,
+            )
 
-                try:
-                    self._shape_bounds_cache = self._filter_non_geometry_bounds(
-                        builder.getShapeBounds()
+            use_isolated_worker = is_native_binding_module(sph)
+
+            if not with_particles:
+                if use_isolated_worker:
+                    raw_bounds = run_geometry_builder_isolated(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
                     )
-                except Exception:
-                    self._shape_bounds_cache = None
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                else:
+                    builder = sph.GeometryBuilder(str(runtime_config_path))
+                    builder.resetInOutputRoot(str(vtp_output_dir))
+                    builder.buildGeometries()
+
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            builder.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
 
             # Optionally generate particles so preview can overlay the latest
             # body particle clouds if particle_generation is enabled.
             if with_particles and self.config.particle_generation.bodies:
-                sim = sph.SPHSimulation(str(runtime_config_path))
-                sim.resetOutputRoot(str(vtp_output_dir))
-                sim.buildGeometries()
-                sim.generateParticles()
-
-                try:
-                    self._shape_bounds_cache = self._filter_non_geometry_bounds(
-                        sim.getShapeBounds()
+                if use_isolated_worker:
+                    sim_proxy = SubprocessSPHSimulation(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
                     )
-                except Exception:
-                    self._shape_bounds_cache = None               
-                self._particle_simulation = sim
-                self._particle_runtime_config_path = runtime_config_path
+                    raw_bounds = sim_proxy.build_and_generate_particles()
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                    self._particle_simulation = sim_proxy
+                    self._particle_runtime_config_path = runtime_config_path
+                else:
+                    sim = sph.SPHSimulation(str(runtime_config_path))
+                    sim.resetOutputRoot(str(vtp_output_dir))
+                    sim.buildGeometries()
+                    sim.generateParticles()
+
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            sim.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
+                    self._particle_simulation = sim
+                    self._particle_runtime_config_path = runtime_config_path
         except Exception as exc:
             self._shape_bounds_cache = None
+            if getattr(self._particle_simulation, "_is_subprocess_simulation", False) is True:
+                self._particle_simulation.close()
             self._particle_simulation = None
             self._particle_runtime_config_path = None
             raise RuntimeError(

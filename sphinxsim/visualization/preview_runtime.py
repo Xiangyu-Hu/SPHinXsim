@@ -101,6 +101,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._pending_simulation: Any | None = None
         self._pending_runtime_config_path: Path | None = None
         self._pending_initialized = False
+        self._active_run_simulation: Any | None = None
         self._live_run_thread: Thread | None = None
         self._live_refresh_timer: Any | None = None
         self._live_output_dir: Path | None = None
@@ -137,6 +138,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._remove_hover_observer()
         self.stop_file_watch()
         self._stop_live_refresh()
+        active_sim = self._active_run_simulation
+        self._active_run_simulation = None
+        if getattr(active_sim, "_is_subprocess_simulation", False) is True:
+            active_sim.close()
         self.discard_pending_simulation()
         self._agent_observer = None
         self.plotter = None
@@ -182,8 +187,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""
+        simulation = self._pending_simulation
         self._pending_simulation = None
         self._pending_initialized = False
+        if getattr(simulation, "_is_subprocess_simulation", False) is True:
+            simulation.close()
         runtime_config_path = self._pending_runtime_config_path
         self._pending_runtime_config_path = None
         _remove_temporary_file(runtime_config_path, "preview configuration")
@@ -698,6 +706,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         try:
             print("\n🚀 Running simulation...")
+            self._active_run_simulation = simulation
             self._start_live_refresh()
 
             def run_simulation() -> None:
@@ -708,6 +717,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 except Exception as exc:
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
                 finally:
+                    if self._active_run_simulation is simulation:
+                        self._active_run_simulation = None
+                    if getattr(simulation, "_is_subprocess_simulation", False) is True:
+                        simulation.close()
                     _remove_temporary_file(runtime_config_path, "preview configuration")
 
             run_thread = Thread(target=run_simulation, daemon=True)
@@ -724,6 +737,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return 1
         finally:
             if not run_started:
+                if self._active_run_simulation is simulation:
+                    self._active_run_simulation = None
+                if getattr(simulation, "_is_subprocess_simulation", False) is True:
+                    simulation.close()
                 if self._live_run_thread is run_thread:
                     self._live_run_thread = previous_thread
                 _remove_temporary_file(runtime_config_path, "preview configuration")

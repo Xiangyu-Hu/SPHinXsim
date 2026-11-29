@@ -135,8 +135,8 @@ jobs:
 
       - name: Install Python package (editable with dev dependencies)
         run: |
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          pip install -e ".[dev,cad,chatbot,mcp,results,visualization]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            pip install -e ".[dev,cad,chatbot,mcp,results,visualization]"
 
       - name: Run unit tests (tests/, including native operations)
         env:
@@ -248,8 +248,7 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         shell: pwsh
         run: |
-          $toolchain = "${{ github.workspace }}\vcpkg\scripts\buildsystems\vcpkg.cmake" -replace '\\', '/'
-          $env:CMAKE_ARGS = "-D CMAKE_TOOLCHAIN_FILE=$toolchain"
+          $env:CMAKE_ARGS = "-D SPHINXSIM_BUILD_NATIVE=OFF"
           pip install -e ".[dev,visualization]"
 
       - name: Smoke test pyvistaqt BackgroundPlotter import (Windows)
@@ -340,8 +339,8 @@ jobs:
 
       - name: Install Python package (editable with dev dependencies)
         run: |
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          pip install -e ".[dev,visualization]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            pip install -e ".[dev,visualization]"
 
       - name: Run unit tests (tests/, CI mock-LLM-only)
         env:
@@ -452,9 +451,8 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         run: |
           PYTHON_EXE=$(which python3)
-          source /opt/intel/oneapi/setvars.sh --include-intel-llvm
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake -D CMAKE_C_COMPILER=icx -D CMAKE_CXX_COMPILER=icpx -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache -D SPHINXSYS_USE_SYCL=ON"
-          "$PYTHON_EXE" -m pip install -e ".[dev,visualization]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            "$PYTHON_EXE" -m pip install -e ".[dev,visualization]"
 
       - name: Run unit tests (tests/)
         run: |

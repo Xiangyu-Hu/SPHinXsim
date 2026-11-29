@@ -1,5 +1,19 @@
 #include "geometry_builder.hpp"
 
+#include "complex_geometry.h"
+#include "io_environment.h"
+#include "mapping_shape.h"
+#ifdef SPHINXSYS_2D
+#include "multi_polygon_shape.h"
+#else
+#include "triangle_mesh_shape.h"
+#endif
+
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
+
 namespace SPH
 {
 //=================================================================================================//

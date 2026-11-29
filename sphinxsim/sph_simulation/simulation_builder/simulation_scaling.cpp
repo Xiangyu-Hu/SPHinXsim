@@ -1,5 +1,7 @@
 #include "simulation_scaling.h"
 
+#include <nlohmann/json.hpp>
+
 namespace SPH
 {
 //=================================================================================================//

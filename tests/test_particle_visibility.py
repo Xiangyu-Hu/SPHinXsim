@@ -408,10 +408,11 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         assert mesh.point_data["_sphinxsim_colour_Velocity"] == pytest.approx([5, 0, 10])
         assert "Velocity magnitude" in controller.scalar_bars["GranularBody"].GetTitle()
         controller.set_colour("GranularBody", "OriginalID")
-        assert actor.GetMapper().GetScalarRange() == pytest.approx((0, 2))
+        assert actor.GetMapper().GetScalarRange() == pytest.approx((0, 1))
 
         later = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
         later.point_data["Pressure"] = [0.0, 1.0]
+        later.point_data["Damage"] = [0.0, 0.0]
         replacement = plotter.add_mesh(later, color="red", name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", replacement, later, initialized=True)
         assert not replacement.GetMapper().GetScalarVisibility()
@@ -421,7 +422,18 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         later.point_data["OriginalID"] = [5, 6]
         replacement = plotter.add_mesh(later, color="red", name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", replacement, later, initialized=True)
-        assert replacement.GetMapper().GetScalarRange() == pytest.approx((5, 6))
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+
+        # Unreferenced dimensionless fields (e.g. Damage=0 at initialization) default to [0, 1]
+        # and keep the exact same [0, 1] range and zero-value color when Damage evolves to [0, 1].
+        controller.set_colour("GranularBody", "Damage")
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        initial_zero_color = replacement.GetMapper().GetLookupTable().GetColor(0.0)
+        later.point_data["Damage"] = [0.0, 1.0]
+        controller.add_actor("GranularBody", replacement, later, initialized=True)
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        assert replacement.GetMapper().GetLookupTable().GetColor(0.0) == pytest.approx(initial_zero_color)
+
         controller.set_colour("GranularBody", "Pressure")
         assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
         later.field_data["ScalingReference_Pressure"] = [0.0]
@@ -430,6 +442,8 @@ def test_particle_colour_ranges_and_missing_fields(caplog):
         assert "Invalid scaling reference" in caplog.text
         later.point_data["Pressure"] = [4.0, 4.0]
         controller.set_colour("GranularBody", "Pressure")
+        assert replacement.GetMapper().GetScalarRange() == pytest.approx((0, 1))
+        controller.rescale_to_current_range("GranularBody")
         low, high = replacement.GetMapper().GetScalarRange()
         assert low < 4 < high
         later.point_data["Pressure"] = [np.nan, np.nan]

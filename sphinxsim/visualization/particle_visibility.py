@@ -437,14 +437,14 @@ class ParticleVisibility:
                     and np.isfinite(ref_values[0]) and ref_values[0] > 0):
                 reference = float(ref_values[0])
             else:
-                logger.warning("Invalid scaling reference for particle field %r on %s; using data range", field, body)
+                logger.warning("Invalid scaling reference for particle field %r on %s; using default [0, 1] range", field, body)
         if reference is not None:
             low, high = (0.0 if vector else -reference), reference
         else:
-            low, high = float(finite.min()), float(finite.max())
-            if low == high:
-                padding = max(abs(low) * 0.01, 1e-12)
-                low, high = low - padding, high + padding
+            # Fields without a registered ScalingReference in simulation_scaling.cpp
+            # default to the non-dimensional scalar range [0, 1] to avoid machine-tiny
+            # initial bounds and view flashes when values evolve during simulation.
+            low, high = 0.0, 1.0
         low, high = self.rescale_ranges.get((body, field), (low, high))
 
         from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor

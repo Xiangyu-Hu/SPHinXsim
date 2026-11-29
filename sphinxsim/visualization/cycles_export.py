@@ -572,10 +572,8 @@ def resolve_scalar_mapping(
     elif reference is not None:
         vmin, vmax = (0.0 if is_vector else -reference), reference
     else:
-        vmin, vmax = float(finite.min()), float(finite.max())
-        if vmin == vmax:
-            pad = max(abs(vmin) * 0.01, 1e-12)
-            vmin, vmax = vmin - pad, vmax + pad
+        # Fields not registered in simulation_scaling.cpp default to [0, 1].
+        vmin, vmax = 0.0, 1.0
 
     chosen_palette = palette_name if palette_name in _PARTICLE_PALETTES else _DEFAULT_PALETTE
     colours = list(_PARTICLE_PALETTES[chosen_palette])

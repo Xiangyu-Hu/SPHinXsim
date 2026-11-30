@@ -86,7 +86,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     auto &solver_common_config = config_manager.getEntity<SolverCommonConfig>("SolverCommonConfig");
     auto &time_stepper = sph_solver.getTimeStepper();
-    auto &advection_step = time_stepper.addTriggerByInterval(fluid_advection_time_step.exec());
+    auto &advection_step = time_stepper.addTriggerByInterval();
     auto &state_recording_trigger = time_stepper.addTriggerByInterval(solver_common_config.output_interval_);
     time_stepper.setScreeningInterval(solver_common_config.screen_interval_);
     time_stepper.setObservationInterval(solver_common_config.observation_interval_);
@@ -114,6 +114,9 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
 
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialObservation);
             body_state_recorder.writeToFile();
+
+            Real initial_advection_dt = fluid_advection_time_step.exec();
+            advection_step.resetInitialInterval(initial_advection_dt);
         });
     //----------------------------------------------------------------------
     // Define the time integration method (dual acoustic/advection stepping).

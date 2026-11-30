@@ -8,7 +8,7 @@ Compared to previous tutorials, the characteristic dimension uses a different wa
 
 ## Geometry of the milling tool
 
-Another difference is that the we need read a data file for the geometry of the milling tool, which is defined in the `geometries` section of the JSON file, under the subsection `shapes`. The parameters of the mesh file are defined as shown below:
+Another difference is that we read a data file for the geometry of the milling tool, defined under `geometries.shapes`:
 
 ```json
 {

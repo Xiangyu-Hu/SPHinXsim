@@ -1,12 +1,10 @@
-# Simulating dambreak flows with SPHinXsim
+# Simulating Dambreak Flows with SPHinXsim
 
-This is the first example use to learn how to setting up a flow simulation using SPHinXsim.
-Note that, dambreak flow is a classical benchmark case for free-surface flow simulation using SPH method,
-and it has been widely used in the literature to validate the accuracy of SPH solvers.
+This tutorial introduces setting up a free-surface flow simulation in SPHinXsim. Dambreak flow is a classical benchmark for validating free-surface SPH solvers.
 
-The 2d and 3d dambreak examples demonstrate the basic usage of SPHinXsim for simulating free-surface flows. The canonical configurations are [the 2d case](../../tests/test_simulation/test_2d_simulation/data/dambreak.json) and [the 3d case](../../tests/test_simulation/test_3d_simulation/data/dambreak.json).
+The canonical 2D and 3D configurations are [tests/test_simulation/test_2d_simulation/data/dambreak.json](../../tests/test_simulation/test_2d_simulation/data/dambreak.json) and [tests/test_simulation/test_3d_simulation/data/dambreak.json](../../tests/test_simulation/test_3d_simulation/data/dambreak.json). You can initialize a local copy directly with `sphinxsim init 2d/dambreak dambreak.json`.
 
-Here, I show (2d) simulation setting json file to illustrate the basic usage.
+Here is the 2D simulation configuration JSON:
 
 ## 2d dambreak simulation setting JSON file
 
@@ -203,8 +201,7 @@ which indicates that the body takes the role of wall boundary conditions.
 
 ### 7. Gravity
 
-Here, we define the gravity vector for the simulation.
-In this case, the gravity is set to an constant value of [0.0, -1.0].
+Here, we define the gravity vector for the simulation. In this case, gravity is set to a constant value of `[0.0, -1.0]`.
 
 ### 8. Observers
 

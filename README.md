@@ -1,4 +1,4 @@
-# ![SPHinXsys Logo](assets/images/logo.png) SPHinXsim
+# ![SPHinXsim Logo](assets/images/logo.png) SPHinXsim
 
 **Project status**  
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/mit)
@@ -10,149 +10,110 @@
 [![UI CLI Interface](https://img.shields.io/badge/UI-CLI_Interface-orange)](https://shields.io/)
 [![AI Native](https://img.shields.io/badge/AI-native-green)](https://shields.io/)
 
+SPHinXsim is the agent-ready multi-physics simulation platform for [SPHinXsys](https://github.com/Xiangyu-Hu/SPHinXsys). It provides a structured, JSON-first Python, desktop, CLI, and MCP interface for authoring, validating, visualizing, and running smoothed particle hydrodynamics (SPH) simulations—for both human engineers and autonomous AI workflows.
 
-## Weakly open Q&A on-line session
+Documentation site: <https://xiangyu-hu.github.io/SPHinXsim/>
 
-You are welcome to join our **weekly online Q&A session** to discuss SPHinXsim, SPHinXsys, and related topics.
+---
 
-**Meeting details:**
-- **When:** Every Friday at 12:00 PM (Germany local time, CET/CEST))
-- **Duration:** 30 minutes or longer
-- **Where:** Online via Microsoft Teams
-- **Join the meeting:** [Microsoft Teams Meeting Link](https://teams.microsoft.com/meet/364917695711033?p=beQ12Ie0Hxrll1W5ND)
+## Core Capabilities
 
-To help us prepare, please post your questions in advance on [GitHub Discussions](https://github.com/Xiangyu-Hu/SPHinXsim/discussions). Questions posted there will be prioritized during the session.
+* **JSON-first simulation authoring**: Strict Pydantic schemas (`SimulationConfig`) and shared native admission checks (`sphinxsim.runtime.physics`) keep `config.json` as the single source of truth across CLI, Workbench, MCP, and C++.
+* **Native SPHinXsys C++ execution & SYCL**: Compiled 2D/3D pybind11 bindings (`_sphinxsys_core_2d`, `_sphinxsys_core_3d`) supporting fluid dynamics, continuum/plastic-continuum mechanics, rigid bodies, Simbody coupling, and CPU/GPU SYCL presets.
+* **CAD geometry & verified templates**: Built-in `2d/*`, `3d/*`, and `project/*` simulation templates (`sphinxsim templates` / `init`) plus data-only CadQuery STEP/STL generation (`sphinxsim geometry`).
+* **Interactive visualization & Blender Cycles**: Real-time Qt/PyVista geometry and particle preview (`--with-particles`, `--watch`, sphere splats, per-body clipping, field colormaps) alongside isolated ray-traced **Blender Cycles** rendering and portable HPC scene bundle export (`--renderer cycles`, `--save-bundle`).
+* **Full AI & Agentic Stack**:
+  * **Natural-language & agentic CLI**: Single-step `generate` / `update` / `explore` and multi-step `sphinxsim ask` grounded on native tools, `.bak` backups, and multimodal image review.
+  * **Desktop AI Workbench**: PySide6 window combining a live PyVista viewport, searchable JSON property editor, and embedded Chainlit Chat with revision-bound `config_propose` diffs.
+  * **External Agent MCP & Native Desktop**: Official stdio MCP server (`sphinxsim mcp`) and loopback native desktop controller (`sphinxsim desktop`) exposing 31 schema-validated operations.
+  * **Durable AgentCAE & Gymnasium RL**: LangGraph + SQLite checkpointed workflows for `calibration`, `optimization`, `sweep`, and closed-loop `rl` (`SPHinXsimGymEnv`) with visual preflight, declarative VTP/`.dat` extractors, and bounded replanning.
 
-Each question has a suggested time limit of **5–7 minutes**. For topics requiring more in-depth discussion, we recommend opening a dedicated GitHub issue.
+---
 
-## Repository Description
+## Quick Start
 
-SPHinXsim is the agent-ready simulation platform for [SPHinXsys](https://github.com/Xiangyu-Hu/SPHinXsys): a structured, automation-friendly interface for building, validating, and running high-fidelity multi-physics simulations.
+First build the native C++ dependencies and extensions by following the [Installation Guide](docs/installation.md) ([Linux](docs/installation-linux.md), [Windows](docs/installation-windows.md), [macOS](docs/installation-macos.md)).
 
-From a single specification, users and external agents can validate inputs, generate CAD geometry, compile native configurations, launch simulations, and inspect verified results through one consistent CLI and MCP workflow.
+### Install Python Extras
 
-### Built for people and autonomous workflows
-
-* JSON-first simulation design with a single source of truth
-* Native CLI, shell, and MCP interfaces for interactive and automated use
-* CAD-driven geometry generation and validation before execution
-* Optional Python integration via pybind11 for embedded workflows
-* Interactive preview and result inspection with [PyVista](https://pyvista.org/), plus high-quality ray-traced rendering and portable scene export for [Blender Cycles](https://www.cycles-renderer.org/)
-* Heterogeneous CPU/GPU execution with [SYCL](https://www.khronos.org/sycl/)
-
-### SPHinXsim Agent
-
-The newest workflow makes `sphinxsim` itself the execution layer for both human operators and external agents. There is no separate proprietary agent runtime or cloud-only control plane; the same native application operations are exposed through the shell, the CLI, and the Model Context Protocol (MCP).
-
-This enables powerful agent-driven workflows such as:
-
-* schema validation and simulation input checking,
-* CAD generation and geometry review,
-* compilation of native simulation configurations,
-* persistent execution and job management,
-* durable AgentCAE calibration, multi-parameter optimization, grid sweeps, and Gymnasium reinforcement-learning control ([AgentCAE](docs/agent-cae.md), [Gymnasium RL](docs/agent-rl.md)),
-* result inspection and verified resource publication.
-
-For the complete workflow, installation guidance, and MCP configuration, see [Native CLI and external agents](docs/agent-workflows.md).
-
-## Quick start
-
-After following the [platform installation guide](docs/installation.md), install
-the desired extras. On Linux and macOS:
+Choose the extras matching your workflow (on Linux and macOS):
 
 ```bash
-python -m pip install -e '.[dev,cad,mcp,results,visualization]'
+# Full installation (CAD, MCP, headless results, RL, Workbench, visualization, tests)
+python -m pip install -e '.[dev,cad,chatbot,mcp,results,rl,visualization]'
 ```
 
-On Windows, the CI-tested installation omits the optional CAD extra:
+On Windows, omit `cad` to avoid CadQuery/CasADi DLL conflicts with the native bindings (see the [Windows guide](docs/installation-windows.md)):
 
 ```powershell
-python -m pip install -e ".[dev,visualization]"
+python -m pip install -e ".[dev,rl,visualization]"
 ```
 
-Then run:
+Verify the CLI:
 
 ```bash
 sphinxsim --help
-python -m sphinxsim --help
+sphinxsim capabilities --json
 ```
 
-### Interface options
+### 5-Minute Workflow
 
 ```bash
-# CLI-first workflow (config.json as single source of truth)
-sphinxsim capabilities --json
-sphinxsim templates --json
-sphinxsim init 2d/column_collapse project/config.json --root /workspace --json
-sphinxsim validate project/config.json --root /workspace --json
-sphinxsim results project/config.json --output-dir project/run_01 --root /workspace --json
+# 1. Start from a verified 2D/3D template
+sphinxsim templates
+sphinxsim init 2d/column_collapse project/config.json --overwrite
 
-# Interactive & agentic shell workflow
-sphinxsim shell
+# 2. Validate, preview, and edit interactively
+sphinxsim validate project/config.json
+sphinxsim preview project/config.json --watch
 
-# Python / CLI entry point
-python -m sphinxsim --help
+# 3. Ask the CLI-grounded agent (or use sphinxsim shell / sphinxsim workbench)
+sphinxsim ask "Set end_time to 0.2 s and validate the configuration" -c project/config.json
 
-# MCP / external agent workflow
-sphinxsim mcp --root /workspace
+# 4. Run and inspect quantitative results + Cycles renders
+sphinxsim run project/config.json --output-dir project/run_01
+sphinxsim results project/config.json --output-dir project/run_01 --renderer cycles --screenshot render.png --color-by Velocity
 ```
 
-## Installation, tutorials, and documentation
+Other entry points:
 
-SPHinXsim is cross-platform and can be built and used on Windows, Linux, and macOS.
+```bash
+sphinxsim shell                       # Interactive prompt with live preview & RL controls
+sphinxsim workbench                   # Desktop JSON Editor + PyVista Preview + Chainlit Chat
+sphinxsim agent --help                # Durable AgentCAE calibration, optimization, sweep & RL
+sphinxsim rl --help                   # Gymnasium environment checks & policy rollouts
+sphinxsim mcp --root /workspace       # Official stdio MCP server for external AI agents
+```
 
-For installation guides, tutorials, and the project manual, visit <https://xiangyu-hu.github.io/SPHinXsim/>.
+---
 
-For native shell usage, CLI workflows, CAD generation, and optional MCP/agent integration, see [Native CLI and external agents](docs/agent-workflows.md).
+## Documentation
 
-## Interaction with SPHinXsim and the team
+* [Documentation Home](docs/index.md)
+* [Installation Guide](docs/installation.md)
+* [CLI & Shell Reference](docs/cli-usage.md)
+* [Visualization & Blender Cycles](docs/visualization.md)
+* [Learning Tutorials & Templates](docs/learning/index.md)
+* [AI Ecosystem Overview](docs/ai-overview.md) — [Workbench](docs/workbench.md), [AgentCAE](docs/agent-cae.md), [Gymnasium RL](docs/agent-rl.md), [Native Agent Execution](docs/agent-workflows.md), [MCP Reference](docs/mcp.md), [LLM Providers & Testing](docs/llm-testing.md)
+* [Theoretical Background](docs/theoretical-background.md)
 
-Thank you for using and supporting our open-source project!
-We value each feedback.
+---
 
-#### For SPHinXsim users
+## Weekly Open Q&A Session
 
-Your input is crucial to us. We encourage you to report any issues you encounter with the library, including:
+Join our **weekly online Q&A session** to discuss SPHinXsim, SPHinXsys, and related topics:
 
-* Bug reports
-* Interface improvement suggestions, such as API design, visualization, documentation, and user experience
-* Feature requests
-* General feedback on your experience with SPHinXsim
+* **When:** Every Friday at 12:00 PM (Germany local time, CET/CEST)
+* **Duration:** 30 minutes or longer
+* **Where:** Online via Microsoft Teams ([Join Meeting](https://teams.microsoft.com/meet/364917695711033?p=beQ12Ie0Hxrll1W5ND))
 
-We particularly appreciate feedback stemming from practical simulations or projects, as these insights are essential for improving SPHinXsim.
+Please post questions in advance on [GitHub Discussions](https://github.com/Xiangyu-Hu/SPHinXsim/discussions) (prioritized during the session; ~5–7 minutes per question). For in-depth bugs or feature proposals, open a GitHub issue.
 
-#### For academic SPHinXsim users
+---
 
-If you are using SPHinXsim in your research, we would be grateful if you could cite our work in your publications. 
-For this, we are happy to help you solve any issues you may encounter with SPHinXsim. Please contact us at <xiangyu.hu@tum.de>.
+## Community, Citation & Contributing
 
-
-#### For SPHinXsim developers
-
-If you don't have a GitHub account yet, please register for one. Fork the SPHinXsim repository to add new features or improve existing ones. Once your changes are ready, commit them and initiate a pull request to have your contributions merged into the main repository.
-
-To ensure efficient and effective development, we prioritize addressing issues raised by active contributors—whether through code, documentation, or other means. We welcome any interaction with SPHinXsim and our team.
-
-You can also join us as a collaborator, enabling you to branch directly within the main repository and review pull requests.
-
-#### Developing with AI and external agents
-
-We welcome responsible usage of AI and external agents in developing SPHinXsim. There are several principles to follow in order to ensure that the development process is efficient and effective:
-
-1. **Incremental development**: Work with small, manageable changes and gradually build upon them. Each incremental changes should include testing and validation codes, and ensure full test suite carried out, to ensure that they work as intended and do not introduce any new issues or bugs. 
-
-2. **Building context**: Before implementing new features or making changes, communicate with AI agents and other developers to
-ensure that you have a clear understanding of the existing codebase and its architecture, especially on the context relevant to your changes.
-This will help you avoid introducing unnecessary complexity and ensure that your contributions align with the overall design of the project.
-During the development process, it is important to communicate with AI agents to ensure that the consistency between your intention and the agent's implementation.
-
-3. **Consistency and integrity**: Asking AI agents whether your changes are consistent with the existing codebase or whether the new feature can be considered as an component within a larger system is crucial. This will help maintain the integrity of the project and ensure that your contributions are well-integrated with the existing codebase.
-
-4. **Restraint and isolation**: Avoid making changes that are too broad or unrelated to the current development goals. Focus on the specific task at hand and ensure that your changes are well-defined and clearly documented.
-Specifically, for new feature on the SPHinXsim c++ side, only newly added codes are permitted and they should be isolated in the designated folder `project`, except very small templated interface pieces. For detailed design and implementation, please refer to the [SPHinXsim design document](/project/README.md). Other changes on the SPHinXsim c++ side requires communication with maintainers and approval from the team.
-
-5. **Testing and validation**: All changes should be thoroughly tested and validated to ensure that they work as intended and do not introduce any new issues or bugs. This includes running the full test suite and ensuring that all tests pass before submitting changes for review.
-
-Together, we can build a leading-edge multi-physics simulator open for all!
-
-If you have any further question, please contact <xiangyu.hu@tum.de>.
+* **Users**: Report bugs, API/UX suggestions, and simulation feedback via GitHub Issues.
+* **Academic users**: If SPHinXsim contributes to your research, please cite SPHinXsys / SPHinXsim in your publications. Contact <xiangyu.hu@tum.de> for academic collaboration or support.
+* **C++ & Python contributors**: Fork the repository, develop incrementally with full tests (`pytest tests/ examples/ -v` and `ctest`), and open a pull request. New C++ simulation features follow the isolated two-step workflow under `project/` described in [project/README.md](project/README.md).
+* **Developing with AI agents**: Follow incremental changes, build context from the architecture docs first, keep C++ extensions isolated in `project/`, and always run the full relevant test suite before submitting.

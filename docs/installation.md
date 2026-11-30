@@ -1,97 +1,105 @@
 # Installation Guide
 
-Choose your platform-specific setup guide:
+Building SPHinXsim from source compiles the 2D and 3D SPHinXsys pybind11 native extensions (`_sphinxsys_core_2d` and `_sphinxsys_core_3d`) and installs the Python package and CLI.
 
-- [Linux Installation](installation-linux.md)
-- [Windows Installation](installation-windows.md)
-- [macOS Installation](installation-macos.md)
+## 1. Platform Setup
 
-## Shared Notes
+Choose your platform guide for system prerequisites, `vcpkg` C++ dependencies, and build commands:
 
-- Use CMake presets from the repository root.
-- Keep vcpkg outside the repository folder (for example, `../vcpkg`).
-- Preferred workflow: use `pip install` from source so Python packaging and C++ extension build happen in one step.
-- Use pip's verbose mode to see the CMake/Ninja build output and completed/total build steps while the wheel is being built. The native build output does not provide a reliable time estimate.
+* [Linux Installation](installation-linux.md)
+* [Windows Installation](installation-windows.md)
+* [macOS Installation](installation-macos.md)
+
+## 2. Python Extras Matrix
+
+Install only the extras you need—or install the full Linux/macOS stack at once:
+
+| Extra | Purpose | Notes |
+| --- | --- | --- |
+| *(base)* | Core CLI, schemas, Pydantic validation, LangGraph, MCP SDK, PySide6 | Installed automatically with `pip install -e .` |
+| `visualization` | `pyvista`, `pyvistaqt`, `matplotlib`, `vtk` | Required for `sphinxsim preview`, live Qt viewport, and VTK screenshots |
+| `chatbot` | `chainlit` | Required for embedded Chat in `sphinxsim workbench` |
+| `cad` | `cadquery`, `vtk`, `manifold3d` | Required for `sphinxsim geometry` (data-only CAD); omit on Windows |
+| `results` | `vtk`, `manifold3d` | Headless VTP inspection and mesh checks without Qt/PyVista |
+| `rl` | `gymnasium` | Required for `SPHinXsimGymEnv`, `sphinxsim rl`, and AgentCAE `rl` workflows |
+| `rl-sb3` | `gymnasium`, `stable-baselines3` | Adds PyTorch / Stable-Baselines3 (`sb3_ppo`, `sb3_sac`) trainers |
+| `mcp` | `mcp` | Official MCP stdio SDK (also included in base dependencies) |
+| `dev` | `pytest` | Required to run the Python test suite |
+
+On **Linux and macOS**, the full recommended editable install is:
 
 ```bash
-# Linux/macOS
 CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=$(pwd)/../vcpkg/scripts/buildsystems/vcpkg.cmake" \
-python3 -m pip install -v -e ".[dev,visualization]"
+python3 -m pip install -v -e ".[dev,cad,chatbot,mcp,results,rl,visualization]"
+```
 
-# Windows (PowerShell)
+On **Windows**, omit `cad` to avoid CadQuery/CasADi runtime DLL conflicts with the native SPHinXsim bindings (see [Windows Installation](installation-windows.md)):
+
+```powershell
 $env:CMAKE_ARGS='-D CMAKE_TOOLCHAIN_FILE="' + "$pwd\..\vcpkg\scripts\buildsystems\vcpkg.cmake" + '" -D CMAKE_C_COMPILER=cl -D CMAKE_CXX_COMPILER=cl'
-python -m pip install -v -e ".[dev,visualization]"
+python -m pip install -v -e ".[dev,rl,visualization]"
 ```
 
-- **Controlling C++ build processes & memory usage:** By default (`SPHINXSIM_BUILD_JOBS=AUTO`), Ninja builds automatically cap parallel C++ compile jobs based on system RAM (~2 GB per compile job) to prevent out-of-memory kills. To explicitly set the number of parallel C++ build processes (for example, `4` jobs), set `CMAKE_BUILD_PARALLEL_LEVEL` or pass `-D SPHINXSIM_BUILD_JOBS=<N>`:
+!!! tip "Controlling parallel C++ jobs & memory"
+    By default (`SPHINXSIM_BUILD_JOBS=AUTO`), Ninja caps parallel C++ compile jobs based on system RAM (~2 GB per job) to prevent out-of-memory kills. Pass `CMAKE_BUILD_PARALLEL_LEVEL=4` and `-D SPHINXSIM_BUILD_JOBS=4` inside `CMAKE_ARGS` to override this explicitly.
+
+## 3. Manual CMake & SYCL Presets
+
+[CMakePresets.json](https://github.com/Xiangyu-Hu/SPHinXsim/blob/main/CMakePresets.json) provides preconfigured Ninja presets from the repository root:
+
+| Preset | Platform | Purpose |
+| --- | --- | --- |
+| `integrated-build-release` | Linux / macOS | Release C++ libraries + Python bindings (`build-integrated/`) |
+| `integrated-build-debug` | Linux / macOS | Debug C++ build (`build-integrated-debug/`) |
+| `integrated-build-release-windows` | Windows | Release MSVC build (`build-integrated/`) |
+| `integrated-build-debug-windows` | Windows | Debug MSVC build (`build-integrated-debug/`) |
+| `sycl-cpu-binding` | Linux (oneAPI) | Release bindings with SYCL CPU backend (`icx`/`icpx`) |
+| `sycl-gpu-binding` | Linux (oneAPI) | Release bindings with SYCL CUDA GPU backend (`nvptx64-nvidia-cuda`) |
+
+When building via a preset first (`SPHINXSIM_COPY_BINDINGS_AFTER_BUILD=ON` copies the compiled extensions into `sphinxsim/bindings/native/`), install the Python layer without rebuilding C++:
 
 ```bash
-# Linux/macOS (explicitly use 4 parallel C++ jobs)
-CMAKE_BUILD_PARALLEL_LEVEL=4 \
-CMAKE_ARGS="-D SPHINXSIM_BUILD_JOBS=4" \
-python3 -m pip install -v -e ".[dev,visualization]"
-
-# Windows (PowerShell, explicitly use 4 parallel C++ jobs)
-$env:CMAKE_BUILD_PARALLEL_LEVEL="4"
-$env:CMAKE_ARGS="-D CMAKE_C_COMPILER=cl -D CMAKE_CXX_COMPILER=cl -D SPHINXSIM_BUILD_JOBS=4"
-python -m pip install -v -e ".[dev,visualization]"
+CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" python3 -m pip install -e ".[dev,visualization]"
 ```
 
-The Windows CI installation omits the optional CAD extra; see the
-[Windows guide](installation-windows.md) for native DLL conflict details.
+## 4. Optional Tools & Shell Completion
 
-- Install Python dev dependencies before running tests:
+### Blender Cycles (Ray-Traced Rendering)
 
-```bash
-python -m pip install -e ".[dev]"
-```
+To enable `--renderer cycles` and the interactive **Render ▾** menu:
 
-- To enable the `sphinxsim preview` visualizer, install the optional PyVista dependency:
+* Install [Blender](https://www.blender.org/) 3.6 LTS or 4.x+ and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`).
+* Exporting portable Cycles scene bundles (`--save-bundle DIR`) works out of the box with base `sphinxsim` and does not require Blender or PyVista on the compute host.
 
-```bash
-python -m pip install -e ".[visualization]"
-```
+See [Visualization & Cycles](visualization.md) for details.
 
-- Optional: to enable high-quality ray-traced rendering via `--renderer cycles`, install [Blender](https://www.blender.org/) (3.6 LTS or 4.x+) and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`). Exporting portable Cycles scene bundles (`--save-bundle DIR`) works out of the box with base `sphinxsim` and does not require Blender or PyVista on the host machine.
-
-  See [Visualization](visualization.md) for details.
-
-- Optional: enable CLI shell completion.
+### CLI Shell Auto-Completion
 
 ```bash
 # bash
 echo 'eval "$(sphinxsim --generate-completion bash)"' >> ~/.bashrc
+source ~/.bashrc
 
-# zsh
+# zsh (ensure compinit is loaded)
+echo 'autoload -Uz compinit && compinit' >> ~/.zshrc
 echo 'eval "$(sphinxsim --generate-completion zsh)"' >> ~/.zshrc
+source ~/.zshrc
 
 # fish
 echo 'sphinxsim --generate-completion fish | source' >> ~/.config/fish/config.fish
+source ~/.config/fish/config.fish
 ```
 
-- Troubleshooting shell completion:
+Verify that completion generation works:
 
 ```bash
-# Reload startup config in the current terminal
-source ~/.bashrc      # bash
-source ~/.zshrc       # zsh
-source ~/.config/fish/config.fish  # fish
-```
-
-```zsh
-# zsh completion must be initialized
-autoload -Uz compinit
-compinit
-eval "$(sphinxsim --generate-completion zsh)"
-```
-
-```bash
-# Quick sanity check that completion script is produced
 sphinxsim --generate-completion bash | head
 ```
 
-- Run full Python tests (including examples):
+## 5. Verify Installation
 
 ```bash
-python -m pytest tests/ examples/ -v
+sphinxsim --help
+sphinxsim capabilities --json
+python3 -m pytest tests/ examples/ -v
 ```

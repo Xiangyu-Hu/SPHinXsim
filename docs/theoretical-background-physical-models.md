@@ -62,7 +62,7 @@ $\boldsymbol{P}$ is obtained by the alternative Kirchhoff-stress approach in thi
 
 Here, the Kirchhoff stress $\boldsymbol{\tau}$
 is decomposed into volumetric and deviatoric components,
-and can be derived form the following strain energy function \cite{simo2006computational}
+and can be derived from the following strain energy function (Simo, 2006):
 
 \begin{equation}
 \mathfrak{W}_e = \mathfrak{W}_v \left( J \right) + \mathfrak{W}_s \left(\bar {\boldsymbol{b}} \right).
@@ -81,7 +81,7 @@ weighted by the bulk modulus $K$ can be expressed as
 \end{equation}
 
 whereas the shear-dependent strain energy $\mathfrak{W}_s \left(\bar  {\boldsymbol{b}} \right)$
-weighted by the shear modulus $G$ \cite{yue2015continuum} is given by
+weighted by the shear modulus $G$ (Yue et al., 2015) is given by
 
 \begin{equation}
 \mathfrak{W}_s \left( \bar{ \boldsymbol{b}} \right) = \frac{1}{2} G \left( \operatorname{tr} \left( \bar {\boldsymbol{b}} \right) - d \right).
@@ -91,7 +91,7 @@ weighted by the shear modulus $G$ \cite{yue2015continuum} is given by
 Then, the Kirchhoff stress tensor $\boldsymbol{\tau}$ can be derived as
 
 \begin{equation}
-\boldsymbol{\tau} = \frac{\partial \mathfrak{W}_e}{\partial \boldsymbol{F} } \boldsymbol{F}^{\operatorname{T}}  
+\boldsymbol{\tau} = \frac{\partial \mathfrak{W}_e}{\partial \boldsymbol{F} } \boldsymbol{F}^{\operatorname{T}}
  = \frac{K}{2}\left( J^2 - 1 \right) \boldsymbol{I} + G \operatorname{dev} \left( \bar {\boldsymbol{b}} \right),
 \label{Kirchhoff_stress}
 \end{equation}
@@ -112,15 +112,15 @@ can be modified depending on the material property
 and all counterparts are appropriate for this study,
 only the Eq. $\eqref{Kirchhoff_stress}$ is utilized in this study.
 
-## Update Lagrangian Formulation for Solid Mechanics
+## Updated Lagrangian Formulation for Solid Mechanics
 
-The update Lagrangian formulation is an alternative approach to the total Lagrangian formulation.
+The updated Lagrangian formulation is an alternative approach to the total Lagrangian formulation.
 In this framework, the kinematics and dynamic equations are expressed
-in terms of the current, deformed configuration $\Omega \subset \boldsymbol{R}^d$. So the governing equations are very similar to those of fluid mechanics in Lagrangian framework.
-Let $\rho$ denote the current mass density, $\mathbf{v}$ the velocity vector, $\mathbf{g}$ 
-the body force per unit mass, and $\boldsymbol{\sigma}$ the Cauchy stress tensor. 
-In the absence of thermal coupling, the local balance equations for mass and 
-linear momentum are written as \cite{Borja2013,SimoHughes2006}
+in terms of the current, deformed configuration $\Omega \subset \boldsymbol{R}^d$. So the governing equations are very similar to those of fluid mechanics in the Lagrangian framework.
+Let $\rho$ denote the current mass density, $\mathbf{v}$ the velocity vector, $\mathbf{g}$
+the body force per unit mass, and $\boldsymbol{\sigma}$ the Cauchy stress tensor.
+In the absence of thermal coupling, the local balance equations for mass and
+linear momentum are written as (Borja, 2013; Simo & Hughes, 2006):
 
 \begin{equation}
 \frac{D\rho}{Dt}
@@ -138,7 +138,7 @@ and
 \nabla\cdot\boldsymbol{\sigma}
 +
 \rho\mathbf{g}.
-\label{eq:moementum}
+\label{eq:momentum}
 \end{equation}
 
 Here, the Cauchy stress is decomposed into a deviatoric contribution and a hydrostatic contribution,
@@ -149,11 +149,11 @@ Here, the Cauchy stress is decomposed into a deviatoric contribution and a hydro
 \mathbf{s}
 -
 p\mathbf{I},
-\label{eq:CoxPnull}
+\label{eq:cauchy-decomposition}
 \end{equation}
 
-where $\mathbf{s}$ denotes the deviatoric stress tensor, $p$ is the pressure 
-according to the sign convention adopted in fluid mechanics, and $\mathbf{I}$ is the 
+where $\mathbf{s}$ denotes the deviatoric stress tensor, $p$ is the pressure
+according to the sign convention adopted in fluid mechanics, and $\mathbf{I}$ is the
 second-order identity tensor. Consequently,
 
 \[
@@ -170,10 +170,10 @@ and the mean or hydrostatic stress becomes
 \label{eq:hydrostatic}
 \end{equation}
 
-This decomposition is particularly important for the present constitutive 
-framework. Plastic yielding is governed only by the deviatoric stress through the $J_2$ criterion, whereas the hydrostatic stress does not influence yielding directly \cite{Borja2013,SimoHughes2006}. In contrast, hydrostatic stress plays an essential role in ductile damage because it promotes the growth of microscopic voids and defects 
-and therefore enters the adopted damage formulation through stress triaxiality 
-\cite{Kachanov1986,LemaitreChaboche2004,CaleyronEtAl2012}.
+This decomposition is particularly important for the present constitutive
+framework. Plastic yielding is governed only by the deviatoric stress through the $J_2$ criterion, whereas the hydrostatic stress does not influence yielding directly (Borja, 2013; Simo & Hughes, 2006). In contrast, hydrostatic stress plays an essential role in ductile damage because it promotes the growth of microscopic voids and defects
+and therefore enters the adopted damage formulation through stress triaxiality
+(Kachanov, 1986; Lemaitre & Chaboche, 2004; Caleyron et al., 2012).
 
 The velocity gradient is defined as
 
@@ -203,7 +203,7 @@ and is decomposed into its symmetric and antisymmetric parts,
 \label{eq:velocity-gradient-decomposition}
 \end{equation}
 
-where $\mathbf{D}$ is the rate-of-deformation tensor and $\mathbf{W}$ is the 
+where $\mathbf{D}$ is the rate-of-deformation tensor and $\mathbf{W}$ is the
 spin tensor. The deviatoric part of the rate-of-deformation tensor is
 
 \begin{equation}
@@ -218,10 +218,10 @@ spin tensor. The deviatoric part of the rate-of-deformation tensor is
 
 where $d$ denotes the spatial dimension.
 
-Since metal cutting involves large deformation and significant material 
-rotation, an objective stress update is required. The updated-Lagrangian solid 
-formulation employed in the underlying SPH framework uses a corotational stress 
-update for the deviatoric stress \cite{ZhangEtAl2025}. In the elastic regime, the deviatoric 
+Since metal cutting involves large deformation and significant material
+rotation, an objective stress update is required. The updated-Lagrangian solid
+formulation employed in the underlying SPH framework uses a corotational stress
+update for the deviatoric stress (Zhang et al., 2025). In the elastic regime, the deviatoric
 stress rate is expressed as
 
 \begin{equation}
@@ -244,7 +244,7 @@ G
 \label{eq:shear-modulus}
 \end{equation}
 
-is the shear modulus, $E$ is Young's modulus, and $\nu$ is Poisson's ratio. 
+is the shear modulus, $E$ is Young's modulus, and $\nu$ is Poisson's ratio.
 The corresponding bulk modulus is
 
 \begin{equation}
@@ -254,15 +254,15 @@ K
 \label{eq:bulk-modulus}
 \end{equation}
 
-These relations form the elastic part of the constitutive update employed by 
-the J2 material model. They are consistent with the continuum-mechanics 
-formulation of elastoplastic solids \cite{Borja2013,SimoHughes2006} and with the updated-Lagrangian SPH 
-solid-dynamics formulation developed by Zhang et al.~\cite{ZhangEtAl2025}.
+These relations form the elastic part of the constitutive update employed by
+the J2 material model. They are consistent with the continuum-mechanics
+formulation of elastoplastic solids (Borja, 2013; Simo & Hughes, 2006) and with the updated-Lagrangian SPH
+solid-dynamics formulation developed by Zhang et al. (2025).
 
 ### J2 Plasticity
 
-The popular elastic-plastic nonlinear material model, often used for metal, is the isotropic $J_2$ plasticity with linear isotropic hardening. The $J_2$, or von Mises, model is widely used for ductile 
-metallic materials because plastic yielding is assumed to depend primarily on distortional deformation rather than on hydrostatic pressure \cite{Borja2013,SimoHughes2006}.
+The popular elastic-plastic nonlinear material model, often used for metal, is the isotropic $J_2$ plasticity with linear isotropic hardening. The $J_2$, or von Mises, model is widely used for ductile
+metallic materials because plastic yielding is assumed to depend primarily on distortional deformation rather than on hydrostatic pressure (Borja, 2013; Simo & Hughes, 2006).
 
 The second invariant of the deviatoric stress tensor is defined as
 
@@ -306,8 +306,8 @@ H\alpha.
 \label{eq:flow-stress}
 \end{equation}
 
-Here, $\sigma_y$ denotes the initial yield stress, $H$ is the isotropic 
-hardening modulus, and $\alpha$ is the accumulated hardening variable \cite{Borja2013,SimoHughes2006}.
+Here, $\sigma_y$ denotes the initial yield stress, $H$ is the isotropic
+hardening modulus, and $\alpha$ is the accumulated hardening variable (Borja, 2013; Simo & Hughes, 2006).
 
 When
 
@@ -321,28 +321,28 @@ the stress state is elastically admissible. When
 f>0,
 \]
 
-the trial stress lies outside the expanded yield surface and a plastic 
+the trial stress lies outside the expanded yield surface and a plastic
 correction is required.
 
-An important feature of J2 plasticity is that the yield criterion does not 
-depend on hydrostatic stress \cite{Borja2013,SimoHughes2006}. Consequently, two material points with 
-identical deviatoric stress but different mean stresses reach yielding at the 
-same value of $\sigma_{\mathrm{eq}}$. This assumption is appropriate for 
-describing plastic flow in dense ductile metals. However, it is insufficient 
-for describing ductile fracture because the nucleation and growth of cavities 
-are strongly affected by hydrostatic stress \cite{Kachanov1986,LemaitreChaboche2004,CaleyronEtAl2012}.
+An important feature of J2 plasticity is that the yield criterion does not
+depend on hydrostatic stress (Borja, 2013; Simo & Hughes, 2006). Consequently, two material points with
+identical deviatoric stress but different mean stresses reach yielding at the
+same value of $\sigma_{\mathrm{eq}}$. This assumption is appropriate for
+describing plastic flow in dense ductile metals. However, it is insufficient
+for describing ductile fracture because the nucleation and growth of cavities
+are strongly affected by hydrostatic stress (Kachanov, 1986; Lemaitre & Chaboche, 2004; Caleyron et al., 2012).
 
-The present formulation therefore separates the two physical mechanisms: J2 plasticity governs irreversible plastic flow, whereas the damage model 
-introduces hydrostatic-stress sensitivity into the failure process. This 
-separation allows the existing J2 constitutive model to be retained while 
+The present formulation therefore separates the two physical mechanisms: J2 plasticity governs irreversible plastic flow, whereas the damage model
+introduces hydrostatic-stress sensitivity into the failure process. This
+separation allows the existing J2 constitutive model to be retained while
 extending the formulation toward ductile fracture.
 
 ### Equivalent Plastic Strain and Hardening
 
-The tensorial plastic deformation generated by the J2 model is represented by a scalar accumulated equivalent plastic strain, 
-$\bar{\varepsilon}^{p}$, which provides a convenient history variable for isotropic hardening and ductile damage \cite{Borja2013,SimoHughes2006}.
+The tensorial plastic deformation generated by the J2 model is represented by a scalar accumulated equivalent plastic strain,
+$\bar{\varepsilon}^{p}$, which provides a convenient history variable for isotropic hardening and ductile damage (Borja, 2013; Simo & Hughes, 2006).
 
-For associative J2 plasticity, the equivalent plastic strain rate is 
+For associative J2 plasticity, the equivalent plastic strain rate is
 conventionally defined as
 
 \begin{equation}
@@ -371,8 +371,8 @@ or, in incremental form,
 \label{eq:incremental-equivalent-plastic-strain}
 \end{equation}
 
-In the present implementation, the J2 plasticity model already contains an 
-evolving scalar state variable named HardeningFactor}. This variable 
+In the present implementation, the J2 plasticity model already contains an
+evolving scalar state variable named `HardeningFactor`. This variable
 is used as the accumulated plastic-history measure,
 
 \begin{equation}
@@ -393,16 +393,16 @@ H\bar{\varepsilon}^{p}.
 \label{eq:current-yield-stress}
 \end{equation}
 
-This identification is particularly advantageous for the damage extension 
-introduced in this work. No independent plastic-history variable needs to be 
-introduced specifically for the damage model. Instead, the accumulated 
-equivalent plastic strain generated by the existing J2 algorithm is directly 
-reused as the principal history variable governing damage initiation and 
-damage evolution. This provides a natural connection between the original J2 
-constitutive formulation \cite{ZhangEtAl2025} and the ductile damage formulation of Caleyron et al.~\cite{CaleyronEtAl2012}.
+This identification is particularly advantageous for the damage extension
+introduced in this work. No independent plastic-history variable needs to be
+introduced specifically for the damage model. Instead, the accumulated
+equivalent plastic strain generated by the existing J2 algorithm is directly
+reused as the principal history variable governing damage initiation and
+damage evolution. This provides a natural connection between the original J2
+constitutive formulation (Zhang et al., 2025) and the ductile damage formulation of Caleyron et al. (2012).
 
-For a plastic trial state, the scalar plastic correction used in the current 
-implementation is related to the excess of the trial yield function. The 
+For a plastic trial state, the scalar plastic correction used in the current
+implementation is related to the excess of the trial yield function. The
 corresponding correction measure is
 
 \begin{equation}
@@ -413,7 +413,7 @@ corresponding correction measure is
 {G+H/3},
 \qquad
 f_{\mathrm{trial}}>0,
-\label{eq:CoxPnull}
+\label{eq:plastic-multiplier}
 \end{equation}
 
 from which the equivalent plastic-strain increment can be expressed as
@@ -423,7 +423,7 @@ from which the equivalent plastic-strain increment can be expressed as
 =
 \sqrt{\frac{2}{3}}
 \Delta\lambda.
-\label{eq:CoxPnull}
+\label{eq:plastic-strain-increment}
 \end{equation}
 
 The accumulated plastic strain is then updated according to
@@ -434,7 +434,7 @@ The accumulated plastic strain is then updated according to
 \bar{\varepsilon}^{p}_{n}
 +
 \Delta\bar{\varepsilon}^{p}.
-\label{eq:CoxPnull}
+\label{eq:plastic-strain-update}
 \end{equation}
 
 Because
@@ -445,7 +445,7 @@ Because
 
 the equivalent plastic strain is an irreversible history variable.
 
-This relationship establishes the first direct connection between plasticity 
+This relationship establishes the first direct connection between plasticity
 and damage in the present model:
 
 \begin{equation}
@@ -458,12 +458,12 @@ J_2\ \text{plastic flow}
 \longrightarrow
 \text{damage evolution}
 }
-\label{eq:CoxPnull}
+\label{eq:plasticity-damage-chain}
 \end{equation}
 
-Thus, damage is not driven by an independently prescribed geometric separation 
-criterion. Instead, it develops from the accumulated irreversible plastic 
-deformation already calculated by the underlying J2 constitutive model. This 
-concept is consistent with continuum ductile-damage formulations in which 
-plastic strain acts as an internal driving variable for the accumulation of 
-material defects \cite{Kachanov1986,LemaitreChaboche2004,CaleyronEtAl2012}.
+Thus, damage is not driven by an independently prescribed geometric separation
+criterion. Instead, it develops from the accumulated irreversible plastic
+deformation already calculated by the underlying J2 constitutive model. This
+concept is consistent with continuum ductile-damage formulations in which
+plastic strain acts as an internal driving variable for the accumulation of
+material defects (Kachanov, 1986; Lemaitre & Chaboche, 2004; Caleyron et al., 2012).

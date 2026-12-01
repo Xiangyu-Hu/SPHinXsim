@@ -102,7 +102,8 @@ Design rule:
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.
   Palette and range changes must update both the particle mapper and its scalar
-  bar.
+  bar. Parent particle context menus to the top-level Qt window, not the native
+  VTK child widget: Qt can otherwise reject the menu's transient parent on Windows.
 - When changing runtime behavior, inspect the CLI, desktop session, and
   visualization test call sites. Prefer focused tests in
   `tests/test_visualization.py` and `tests/runtime/test_desktop.py` as

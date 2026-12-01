@@ -1055,7 +1055,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             if self.menu is not None:
                 self.menu.close()
                 self.menu.deleteLater()
-            self.menu = QtWidgets.QMenu(widget)
+            self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-colour-bar-menu")
             presets = self.menu.addMenu("Color preset")
             presets.setObjectName("sphinxsim-particle-colour-presets")
@@ -1212,7 +1212,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             if self.menu is not None:
                 self.menu.close()
                 self.menu.deleteLater()
-            self.menu = QtWidgets.QMenu(widget)
+            self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-context-menu")
             action = self.menu.addAction("Show particles")
             action.setObjectName("sphinxsim-particle-visibility")

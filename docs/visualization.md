@@ -134,7 +134,7 @@ Click **Setting ▾** in the column header for **Expand**, **Collapse**, **Rever
 In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's **Particles** legend entry:
 
 * **Show particles**: Toggle visibility of that body's particle cloud (and associated color bar) without altering simulation outputs.
-* **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * particle_spacing` (estimated from bounds/count if unspecified).
+* **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
 * **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.

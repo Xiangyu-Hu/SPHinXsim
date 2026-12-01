@@ -56,10 +56,26 @@ _PARTICLE_PALETTES = {
 }
 
 
-def _sphere_splat_radius(mesh: Any, config: Any) -> float:
+def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> float:
     spacing = config.geometries.global_resolution.particle_spacing
     if spacing is not None:
-        return float(spacing) * 0.5
+        refinement_to_global = 1.0
+        if body is not None:
+            generation = getattr(config, "particle_generation", None)
+            for body_config in getattr(generation, "bodies", ()):
+                if getattr(body_config, "name", None) != body:
+                    continue
+                solid_body = getattr(body_config, "solid_body", None)
+                if isinstance(solid_body, dict):
+                    refinement_to_global = float(
+                        solid_body.get("refinement_to_global", 1.0)
+                    )
+                break
+        if not np.isfinite(refinement_to_global) or refinement_to_global <= 0.0:
+            raise ValueError(
+                f"Invalid refinement_to_global for particle body {body!r}."
+            )
+        return float(spacing) / refinement_to_global * 0.5
 
     bounds = mesh.bounds
     extents = [abs(float(bounds[i + 1]) - float(bounds[i])) for i in (0, 2, 4)]
@@ -195,7 +211,7 @@ class ParticleVisibility:
         mesh = self._particle_meshes.get(body)
         if mesh is None:
             raise ValueError("The particle mesh is unavailable.")
-        radius = _sphere_splat_radius(mesh, self.config)
+        radius = _sphere_splat_radius(mesh, self.config, body)
         from pyvista import PointGaussianMapper
 
         mapper = PointGaussianMapper(emissive=False, scale_factor=radius)

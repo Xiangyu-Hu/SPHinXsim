@@ -855,6 +855,38 @@ def test_setting_header_menu_expands_and_collapses_tree(editor):
     menu.hide()
 
 
+def test_setting_header_menu_adds_a_missing_root_property(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    header = tree.header()
+    menu = hooks["settings_menu"]
+    property_menu = hooks["settings_property_menu"]
+    assert "restart" not in hooks["payload"]()
+
+    position = QtCore.QPoint(
+        header.sectionViewportPosition(0) + 10,
+        header.viewport().height() // 2,
+    )
+    QtTest.QTest.mouseClick(
+        header.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=position
+    )
+    app.processEvents()
+
+    assert property_menu.menuAction().isEnabled()
+    restart_action = next(
+        action for action in property_menu.actions() if action.data() == "restart"
+    )
+    restart_action.trigger()
+    app.processEvents()
+
+    assert hooks["payload"]()["restart"]["restore_step"] == 1
+    assert hooks["is_dirty"]()
+    hooks["validate"]()
+    menu.hide()
+
+
 def _tree_items(tree):
     iterator = QtWidgets.QTreeWidgetItemIterator(tree)
     while iterator.value():

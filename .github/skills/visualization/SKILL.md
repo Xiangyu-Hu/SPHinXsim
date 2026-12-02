@@ -132,8 +132,9 @@ Design rule:
   polling when the solver thread ends.
 - Live simulation playback and plain `replay` exclude `_ite_` snapshots;
   `replay --relaxation` selects only `_ite_` snapshots and does not require
-  a completed simulation. Both read the shared output directory, which can
-  contain older files of the same kind.
+  a completed simulation. Plain replay is available after a continued run ends,
+  even if the solver failed, so partial snapshots can be inspected. Both read
+  the shared output directory, which can contain older files of the same kind.
 - Other shell commands release the retained simulation and delete its temporary
   runtime config. Replacing a preview also releases the previous simulation
   and config before adopting a newly generated one.

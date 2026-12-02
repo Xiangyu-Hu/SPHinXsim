@@ -881,7 +881,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         if thread is not None and thread.is_alive():
             return unavailable("Wait for the simulation to finish before replaying.")
         if not relaxation and not self._animation_run_completed:
-            return unavailable("Complete a successful animated run before replaying.")
+            return unavailable("Run the simulation before replaying.")
         if self._animation_output_dir is None or not self._animation_particle_body_names:
             return unavailable(
                 "No particle animation is available. Run 'run --with-animation', "
@@ -1051,11 +1051,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             def run_simulation() -> None:
                 try:
                     simulation.run()
-                    self._animation_run_completed = True
                     print("✅ Simulation completed successfully!")
                 except Exception as exc:
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
                 finally:
+                    self._animation_run_completed = True
                     if self._active_run_simulation is simulation:
                         self._active_run_simulation = None
                     if getattr(simulation, "_is_subprocess_simulation", False) is True:

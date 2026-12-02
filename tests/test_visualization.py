@@ -2569,7 +2569,40 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         runtime._animation_particle_body_names = {"WaterBody"}
 
         assert runtime.replay_animation() == 1
-        assert "Complete a successful animated run" in capsys.readouterr().err
+        assert "Run the simulation before replaying" in capsys.readouterr().err
+
+    def test_shell_runtime_replays_snapshots_after_continued_run_fails(
+        self, tmp_path, capsys
+    ):
+        from sphinxsim import cli as cli_mod
+
+        class FakeSimulation:
+            def run(self):
+                raise RuntimeError("solver failed after writing snapshots")
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime._pending_simulation = FakeSimulation()
+        runtime._pending_initialized = True
+        runtime._using_background_plotter = True
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_particle_body_names = {"WaterBody"}
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        (tmp_path / "WaterBody_1.vtp").touch()
+        timer = MagicMock()
+
+        with patch.dict(
+            sys.modules,
+            {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTimer=lambda: timer))},
+        ):
+            assert runtime.continue_to_run() == 0
+            runtime._live_run_thread.join()
+            assert runtime._animation_run_completed
+            assert runtime.replay_animation() == 0
+
+        assert len(runtime._live_playback_queue) == 1
+        assert "solver failed after writing snapshots" in capsys.readouterr().err
 
     def test_shell_runtime_opens_window_for_replay_after_regular_run(self, tmp_path):
         from sphinxsim import cli as cli_mod

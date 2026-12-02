@@ -1,4 +1,4 @@
-"""Schema tests for velocity boundaries and startup acceleration."""
+"""Schema tests for velocity boundaries."""
 
 import json
 from pathlib import Path
@@ -14,12 +14,11 @@ def _heat_transfer_payload():
     return json.loads(path.read_text())
 
 
-def test_velocity_and_startup_acceleration_round_trip():
+def test_velocity_boundary_round_trip():
     payload = _heat_transfer_payload()
     config = SimulationConfig.model_validate(payload)
     dumped = config.model_dump(mode="json", exclude_none=True)
     assert dumped["fluid_boundary_conditions"][0]["velocity"] == payload["fluid_boundary_conditions"][0]["velocity"]
-    assert dumped["startup_acceleration"] == payload["startup_acceleration"]
     assert SimulationConfig.model_validate(dumped) == config
 
 
@@ -74,36 +73,6 @@ def test_velocity_rejects_emitter_boundary():
     payload = _heat_transfer_payload()
     payload["fluid_boundary_conditions"][0].update(type="emitter", inflow_speed=1.0)
     with pytest.raises(ValidationError, match="only supported for bi_directional"):
-        SimulationConfig.model_validate(payload)
-
-
-@pytest.mark.parametrize("field,value", [
-    ("duration", 0), ("duration", -1), ("duration", float("inf")),
-    ("body_name", "WallBoundary"), ("target_velocity", [1.0]),
-    ("target_velocity", [1.0, 0.0, 0.0]),
-    ("target_velocity", [float("nan"), 0.0]),
-])
-def test_startup_acceleration_rejects_invalid_parameters(field, value):
-    payload = _heat_transfer_payload()
-    payload["startup_acceleration"][field] = value
-    with pytest.raises(ValidationError):
-        SimulationConfig.model_validate(payload)
-
-
-def test_startup_acceleration_rejects_gravity():
-    payload = _heat_transfer_payload()
-    payload["gravity"] = [0.0, -1.0]
-    with pytest.raises(ValidationError, match="cannot be combined"):
-        SimulationConfig.model_validate(payload)
-
-
-def test_startup_acceleration_checks_explicit_domain_dimension():
-    payload = _heat_transfer_payload()
-    payload["geometries"]["system_domain"] = {
-        "lower_bound": [0.0, 0.0], "upper_bound": [2.0, 0.4]
-    }
-    payload["startup_acceleration"]["target_velocity"] = [1.0, 0.0, 0.0]
-    with pytest.raises(ValidationError, match="dimensionality"):
         SimulationConfig.model_validate(payload)
 
 

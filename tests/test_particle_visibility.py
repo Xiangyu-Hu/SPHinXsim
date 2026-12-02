@@ -44,6 +44,58 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
 
 
 @pytest.mark.parametrize("surface", ["workbench", "shell"])
+def test_particle_menus_use_top_level_window_as_parent(surface):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.ui.workbench.viewport import PreviewViewport
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    if surface == "workbench":
+        window = QtWidgets.QMainWindow()
+        plotter = PreviewViewport(window)
+        window.setCentralWidget(plotter)
+        window.show()
+    else:
+        plotter = BackgroundPlotter(show=True, auto_update=False, update_app_icon=False)
+        window = plotter.app_window
+
+    controller = ParticleVisibility(plotter)
+    event_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("run", config)
+    messages = []
+    previous_handler = QtCore.qInstallMessageHandler(
+        lambda _level, _context, message: messages.append(message)
+    )
+    try:
+        mesh = pv.Sphere()
+        mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.set_colour("GranularBody", "Temperature")
+        app.processEvents()
+        position = plotter.mapToGlobal(QtCore.QPoint(100, 100))
+        for show_menu in (event_filter._show_menu, event_filter._show_palette_menu):
+            show_menu("GranularBody", position, controller.scene_key)
+            app.processEvents()
+            assert event_filter.menu.isVisible()
+            assert event_filter.menu.parentWidget() is window
+            event_filter.menu.close()
+            app.processEvents()
+        assert not any("must be a top level window" in message for message in messages)
+    finally:
+        QtCore.qInstallMessageHandler(previous_handler)
+        if event_filter.menu is not None:
+            event_filter.menu.close()
+        plotter.close()
+        window.close()
+
+
+@pytest.mark.parametrize("surface", ["workbench", "shell"])
 def test_particle_legend_menu_and_actor_replacement(surface):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")

@@ -18,6 +18,7 @@ nav:
       - Dambreak Flow: learning/dambreak.md
       - Two-Phase Dambreak Flow: learning/two-phase-dambreak.md
       - Filling a Tank: learning/filling-tank.md
+      - Heat Transfer: learning/heat-transfer.md
       - Milling (Continuum & Damage): learning/milling.md
   - AI, Agents & RL:
       - AI Ecosystem Overview: ai-overview.md

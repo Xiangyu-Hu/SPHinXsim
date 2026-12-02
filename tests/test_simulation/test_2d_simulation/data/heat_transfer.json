@@ -92,10 +92,7 @@
         "name": "WallBoundary",
         "solid_body": {}
       }
-    ],
-    "relaxation_parameters": {
-      "total_iterations": 1000
-    }
+    ]
   },
 
   "fluid_bodies": [
@@ -136,7 +133,7 @@
       "type": "bi_directional",
       "velocity": {
         "profile": "parabolic",
-        "relaxation_rate": 0.3,
+        "relaxation_rate": 0.1,
         "max_speed": 1.0,
         "channel_height": 0.4,
         "startup": {
@@ -152,12 +149,6 @@
       "pressure": 0.0
     }
   ],
-
-  "startup_acceleration": {
-    "body_name": "WaterBody",
-    "target_velocity": [0.5, 0.0],
-    "duration": 0.2
-  },
 
   "initial_conditions": [
     {

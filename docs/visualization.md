@@ -139,6 +139,9 @@ In the Qt-backed shell Preview or Workbench canvas, right-click (without draggin
 * **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
+* **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
+  * Choose **Arrow color → By magnitude** (with its own draggable/rescalable scalar bar unless already sharing the active `Color by` bar) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
+  * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
 
 ### Particle Scaling Metadata
 

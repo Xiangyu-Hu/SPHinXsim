@@ -24,6 +24,23 @@ _SPHERE_SPLAT_SHADER = (
     "}\n"
 )
 _DEFAULT_PALETTE = "Blue to red"
+_DEFAULT_VECTOR_SCALE_FACTOR = 3.0
+_MIN_VECTOR_SCALE_FACTOR = 0.25
+_MAX_VECTOR_SCALE_FACTOR = 20.0
+_DEFAULT_VECTOR_STRIDE = 1
+_MIN_VECTOR_STRIDE = 1
+_MAX_VECTOR_STRIDE = 1000
+_DEFAULT_VECTOR_COLOUR_MODE = "magnitude"
+_VECTOR_COLOUR_MODES = ("magnitude", "solid")
+_DEFAULT_VECTOR_SOLID_COLOUR = (1.0, 1.0, 1.0)
+_VECTOR_SOLID_COLOUR_PRESETS: tuple[tuple[str, tuple[float, float, float]], ...] = (
+    ("White", (1.0, 1.0, 1.0)),
+    ("Yellow", (0.95, 0.85, 0.20)),
+    ("Cyan", (0.25, 0.85, 0.95)),
+    ("Orange", (0.95, 0.55, 0.15)),
+    ("Black", (0.05, 0.05, 0.05)),
+)
+_VECTOR_BAR_SUFFIX = "::vectors"
 _DEFAULT_SCALAR_BAR_FONT_SIZE = 12
 _MIN_SCALAR_BAR_FONT_SIZE = 6
 _MAX_SCALAR_BAR_FONT_SIZE = 36
@@ -56,26 +73,18 @@ _PARTICLE_PALETTES = {
 }
 
 
-def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> float:
-    spacing = config.geometries.global_resolution.particle_spacing
+def _particle_spacing(mesh: Any, config: Any) -> float:
+    geometries = getattr(config, "geometries", None) if config is not None else None
+    global_resolution = (
+        getattr(geometries, "global_resolution", None) if geometries is not None else None
+    )
+    spacing = (
+        getattr(global_resolution, "particle_spacing", None)
+        if global_resolution is not None
+        else None
+    )
     if spacing is not None:
-        refinement_to_global = 1.0
-        if body is not None:
-            generation = getattr(config, "particle_generation", None)
-            for body_config in getattr(generation, "bodies", ()):
-                if getattr(body_config, "name", None) != body:
-                    continue
-                solid_body = getattr(body_config, "solid_body", None)
-                if isinstance(solid_body, dict):
-                    refinement_to_global = float(
-                        solid_body.get("refinement_to_global", 1.0)
-                    )
-                break
-        if not np.isfinite(refinement_to_global) or refinement_to_global <= 0.0:
-            raise ValueError(
-                f"Invalid refinement_to_global for particle body {body!r}."
-            )
-        return float(spacing) / refinement_to_global * 0.5
+        return float(spacing)
 
     bounds = mesh.bounds
     extents = [abs(float(bounds[i + 1]) - float(bounds[i])) for i in (0, 2, 4)]
@@ -84,7 +93,131 @@ def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> flo
     count = mesh.n_points
     if not active or count <= 0 or not np.all(np.isfinite(active)):
         raise ValueError("Cannot estimate particle spacing from this point cloud.")
-    return float(np.prod(active) / count) ** (1.0 / len(active)) * 0.5
+    return float(np.prod(active) / count) ** (1.0 / len(active))
+
+
+def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> float:
+    spacing = _particle_spacing(mesh, config)
+    geometries = getattr(config, "geometries", None) if config is not None else None
+    global_resolution = (
+        getattr(geometries, "global_resolution", None) if geometries is not None else None
+    )
+    configured_spacing = (
+        getattr(global_resolution, "particle_spacing", None)
+        if global_resolution is not None
+        else None
+    )
+    if configured_spacing is not None and body is not None:
+        generation = getattr(config, "particle_generation", None)
+        for body_config in getattr(generation, "bodies", ()):
+            if getattr(body_config, "name", None) != body:
+                continue
+            solid_body = getattr(body_config, "solid_body", None)
+            refinement_to_global = (
+                float(solid_body.get("refinement_to_global", 1.0))
+                if isinstance(solid_body, dict)
+                else 1.0
+            )
+            if not np.isfinite(refinement_to_global) or refinement_to_global <= 0.0:
+                raise ValueError(
+                    f"Invalid refinement_to_global for particle body {body!r}."
+                )
+            spacing /= refinement_to_global
+            break
+    return spacing * 0.5
+
+
+def _scaling_reference(mesh: Any, field: str, body: str) -> float | None:
+    reference_data = getattr(mesh, "field_data", {}).get("ScalingReference_" + field)
+    if reference_data is None:
+        return None
+    ref_values = np.asarray(reference_data).ravel()
+    if (
+        ref_values.size == 1
+        and np.issubdtype(ref_values.dtype, np.number)
+        and np.isfinite(ref_values[0])
+        and ref_values[0] > 0
+    ):
+        return float(ref_values[0])
+    logger.warning(
+        "Invalid scaling reference for particle field %r on %s; using default [0, 1] range",
+        field,
+        body,
+    )
+    return None
+
+
+def _build_colour_transfer_function(
+    palette: str, low: float, high: float, *, vector: bool
+) -> Any:
+    from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+
+    colour_map = vtkColorTransferFunction()
+    colour_map.SetColorSpaceToRGB()
+    colours = _PARTICLE_PALETTES[palette]
+    if palette == _DEFAULT_PALETTE and vector:
+        colours = (colours[0], colours[-1])
+    for index, colour in enumerate(colours):
+        position = low + (high - low) * index / (len(colours) - 1)
+        colour_map.AddRGBPoint(position, *colour)
+    colour_map.SetNanColor(0.5, 0.5, 0.5)
+    return colour_map
+
+
+def _compute_vector_glyph_data(
+    points: np.ndarray,
+    raw_vectors: np.ndarray,
+    *,
+    spacing: float,
+    scale_factor: float = _DEFAULT_VECTOR_SCALE_FACTOR,
+    reference_max: float | None = None,
+    stride: int = _DEFAULT_VECTOR_STRIDE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Sample, scale, and clamp vector glyphs to ``scale_factor * spacing``."""
+    pts = np.asarray(points, dtype=float)
+    vecs = np.asarray(raw_vectors, dtype=float)
+    if pts.size == 0 or vecs.size == 0 or len(pts) != len(vecs):
+        empty = np.zeros((0, 3), dtype=float)
+        return empty, empty, np.zeros((0,), dtype=float), 1.0
+    if pts.ndim != 2 or pts.shape[1] not in (2, 3):
+        raise ValueError("Particle points must be a 2D array with 2 or 3 columns.")
+    if vecs.ndim != 2 or vecs.shape[1] not in (2, 3):
+        raise ValueError("Vector field must be a 2D array with 2 or 3 columns.")
+
+    step = max(1, int(stride))
+    if step > 1:
+        pts = pts[::step]
+        vecs = vecs[::step]
+
+    if pts.shape[1] == 2:
+        pts = np.column_stack([pts, np.zeros(len(pts), dtype=float)])
+    if vecs.shape[1] == 2:
+        vecs = np.column_stack([vecs, np.zeros(len(vecs), dtype=float)])
+
+    magnitudes = np.linalg.norm(vecs, axis=1)
+    valid = (
+        np.all(np.isfinite(pts), axis=1)
+        & np.all(np.isfinite(vecs), axis=1)
+        & (magnitudes > 0.0)
+    )
+    if not np.any(valid):
+        empty = np.zeros((0, 3), dtype=float)
+        return empty, empty, np.zeros((0,), dtype=float), 1.0
+
+    valid_pts = pts[valid]
+    valid_vecs = vecs[valid]
+    valid_mags = magnitudes[valid]
+
+    if reference_max is not None and np.isfinite(reference_max) and reference_max > 0.0:
+        vmax = float(reference_max)
+    else:
+        vmax = float(np.max(valid_mags))
+
+    max_length = float(scale_factor) * float(spacing)
+    fractions = np.clip(valid_mags / vmax, 0.0, 1.0)
+    arrow_lengths = fractions * max_length
+    scaled_vectors = (valid_vecs / valid_mags[:, None]) * arrow_lengths[:, None]
+    return valid_pts, scaled_vectors, valid_mags, vmax
 
 
 class ParticleVisibility:
@@ -118,9 +251,19 @@ class ParticleVisibility:
         self.scalar_bar_positions: dict[str, tuple[float, float]] = {}
         self.scalar_bar_orientations: dict[str, str] = {}
         self._colour_warnings: set[tuple[str, str]] = set()
+        self.vector_fields: dict[str, str] = {}
+        self.vector_actors: dict[str, Any] = {}
+        self.vector_scalar_bars: dict[str, Any] = {}
+        self.vector_palettes: dict[str, str] = {}
+        self.vector_max_scale_factors: dict[str, float] = {}
+        self.vector_strides: dict[str, int] = {}
+        self.vector_colour_modes: dict[str, str] = {}
+        self.vector_solid_colours: dict[str, tuple[float, float, float]] = {}
+        self._vector_warnings: set[tuple[str, str]] = set()
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
         self._clear_scalar_bars()
+        self._clear_vector_actors()
         if key != self.scene_key:
             for body, actor in self.actors.items():
                 entry = self._point_mappers.get(body)
@@ -147,6 +290,13 @@ class ParticleVisibility:
             self._point_mappers.clear()
             self._particle_meshes.clear()
             self._colour_warnings.clear()
+            self.vector_fields.clear()
+            self.vector_palettes.clear()
+            self.vector_max_scale_factors.clear()
+            self.vector_strides.clear()
+            self.vector_colour_modes.clear()
+            self.vector_solid_colours.clear()
+            self._vector_warnings.clear()
             self.scene_key = key
         self.config = config
         self.bodies.clear()
@@ -186,6 +336,8 @@ class ParticleVisibility:
                 logger.warning("Cannot render sphere splats for %s: %s; showing points", body, exc)
         if body in self.colouring:
             self._apply_colouring(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
         if body not in self.bodies:
             self.bodies.add(body)
             self._update_legend()
@@ -289,6 +441,8 @@ class ParticleVisibility:
         else:
             self.inverted_clip_bodies.discard(body)
         self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
         self.plotter.render()
 
     def set_clipping(self, body: str, enabled: bool) -> None:
@@ -303,6 +457,8 @@ class ParticleVisibility:
         else:
             self.clipped_bodies.discard(body)
         self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
         self.plotter.render()
 
     def _filtered_particle_mesh(self, body: str) -> Any:
@@ -354,7 +510,7 @@ class ParticleVisibility:
             return {}
         fields = {}
         for name in mesh.point_data:
-            if name.startswith("_sphinxsim_colour_"):
+            if name.startswith(("_sphinxsim_colour_", "_sphinxsim_vector_")):
                 continue
             values = np.asarray(mesh.point_data[name])
             if not np.issubdtype(values.dtype, np.number):
@@ -365,6 +521,12 @@ class ParticleVisibility:
                 fields[name] = True
         return dict(sorted(fields.items()))
 
+    def vector_fields_for(self, body: str) -> list[str]:
+        """Return available 2D/3D vector field names for *body*."""
+        return [
+            name for name, is_vector in self.colourable_fields(body).items() if is_vector
+        ]
+
     def set_colour(self, body: str, field: str | None) -> None:
         if field is not None and field not in self.colourable_fields(body):
             raise ValueError(f"Particle field {field!r} is unavailable for {body!r}")
@@ -373,6 +535,8 @@ class ParticleVisibility:
         else:
             self.colouring[body] = field
         self._apply_colouring(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
         self.plotter.render()
 
     def set_palette(self, body: str, palette: str) -> None:
@@ -382,17 +546,15 @@ class ParticleVisibility:
             raise ValueError(f"Particle body {body!r} is unavailable")
         self.palettes[body] = palette
         self._apply_colouring(body)
+        if body in self.vector_fields and self.colouring.get(body) == self.vector_fields[body]:
+            self._apply_vector_arrows(body)
         self.plotter.render()
 
-    def rescale_to_current_range(self, body: str) -> None:
-        field = self.colouring.get(body)
-        if field is None or body not in self.scalar_bars:
-            raise ValueError(f"Particle color range is unavailable for {body!r}")
-        fields = self.colourable_fields(body)
-        if field not in fields:
-            raise ValueError(f"Particle field {field!r} is unavailable for {body!r}")
+    def _compute_current_range(
+        self, body: str, field: str, *, is_vector: bool
+    ) -> tuple[float, float]:
         values = np.asarray(self.meshes[body].point_data[field]).astype(float)
-        if fields[field]:
+        if is_vector:
             values = np.linalg.norm(values, axis=1)
         finite = values[np.isfinite(values)]
         if not finite.size:
@@ -401,6 +563,16 @@ class ParticleVisibility:
         if low == high:
             padding = max(abs(low) * 0.01, 1e-12)
             low, high = low - padding, high + padding
+        return low, high
+
+    def rescale_to_current_range(self, body: str) -> None:
+        field = self.colouring.get(body)
+        if field is None or body not in self.scalar_bars:
+            raise ValueError(f"Particle color range is unavailable for {body!r}")
+        fields = self.colourable_fields(body)
+        if field not in fields:
+            raise ValueError(f"Particle field {field!r} is unavailable for {body!r}")
+        low, high = self._compute_current_range(body, field, is_vector=fields[field])
         self._set_rescale_range(body, field, low, high, "current")
 
     def set_prescribed_range(self, body: str, low: float, high: float) -> None:
@@ -418,11 +590,92 @@ class ParticleVisibility:
         key = (body, field)
         self.rescale_ranges[key] = (low, high)
         self.rescale_modes[key] = mode
-        self._apply_colouring(body)
+        if self.colouring.get(body) == field:
+            self._apply_colouring(body)
+        if self.vector_fields.get(body) == field:
+            self._apply_vector_arrows(body)
         self.plotter.render()
 
+    def set_vector_field(self, body: str, field: str | None) -> None:
+        if field is not None and field not in self.vector_fields_for(body):
+            raise ValueError(f"Vector field {field!r} is unavailable for {body!r}")
+        if field is None:
+            self.vector_fields.pop(body, None)
+        else:
+            self.vector_fields[body] = field
+        self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def set_vector_options(
+        self,
+        body: str,
+        *,
+        max_scale_factor: float | None = None,
+        stride: int | None = None,
+        colour_mode: str | None = None,
+        solid_colour: tuple[float, float, float] | None = None,
+    ) -> None:
+        if body not in self.actors and body not in self.meshes:
+            raise ValueError(f"Particle body {body!r} is unavailable")
+        if max_scale_factor is not None:
+            factor = float(max_scale_factor)
+            if (
+                not np.isfinite(factor)
+                or factor < _MIN_VECTOR_SCALE_FACTOR
+                or factor > _MAX_VECTOR_SCALE_FACTOR
+            ):
+                raise ValueError(
+                    f"Vector scale factor must be between {_MIN_VECTOR_SCALE_FACTOR} and {_MAX_VECTOR_SCALE_FACTOR}."
+                )
+            self.vector_max_scale_factors[body] = factor
+        if stride is not None:
+            step = int(stride)
+            if step < _MIN_VECTOR_STRIDE or step > _MAX_VECTOR_STRIDE:
+                raise ValueError(
+                    f"Vector stride must be between {_MIN_VECTOR_STRIDE} and {_MAX_VECTOR_STRIDE}."
+                )
+            self.vector_strides[body] = step
+        if colour_mode is not None:
+            if colour_mode not in _VECTOR_COLOUR_MODES:
+                raise ValueError(f"Unknown vector color mode: {colour_mode!r}")
+            self.vector_colour_modes[body] = colour_mode
+        if solid_colour is not None:
+            rgb = tuple(float(c) for c in solid_colour)
+            if len(rgb) != 3 or any(not np.isfinite(c) or c < 0.0 or c > 1.0 for c in rgb):
+                raise ValueError("Vector solid color must be an RGB tuple with values in [0, 1].")
+            self.vector_solid_colours[body] = rgb
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def set_vector_palette(self, body: str, palette: str) -> None:
+        if palette not in _PARTICLE_PALETTES:
+            raise ValueError(f"Unknown particle color palette: {palette!r}")
+        if body not in self.actors and body not in self.vector_actors:
+            raise ValueError(f"Particle body {body!r} is unavailable")
+        self.vector_palettes[body] = palette
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def rescale_vector_to_current_range(self, body: str) -> None:
+        field = self.vector_fields.get(body)
+        if field is None or body not in self.vector_scalar_bars:
+            raise ValueError(f"Vector color range is unavailable for {body!r}")
+        if field not in self.vector_fields_for(body):
+            raise ValueError(f"Vector field {field!r} is unavailable for {body!r}")
+        low, high = self._compute_current_range(body, field, is_vector=True)
+        self._set_rescale_range(body, field, low, high, "current")
+
+    def set_vector_prescribed_range(self, body: str, low: float, high: float) -> None:
+        field = self.vector_fields.get(body)
+        if field is None or body not in self.vector_scalar_bars:
+            raise ValueError(f"Vector color range is unavailable for {body!r}")
+        self._set_rescale_range(body, field, low, high, "prescribed")
+
     def set_scalar_bar_font_size(self, body: str, font_size: int) -> None:
-        if body not in self.actors and body not in self.scalar_bars:
+        base_body, _ = self._split_bar_key(body)
+        if base_body not in self.actors and body not in self._all_scalar_bars():
             raise ValueError(f"Particle body {body!r} is unavailable")
         size = int(font_size)
         if size < _MIN_SCALAR_BAR_FONT_SIZE or size > _MAX_SCALAR_BAR_FONT_SIZE:
@@ -485,6 +738,44 @@ class ParticleVisibility:
             pass
         return _VIEWPORT_CLAMP_MARGIN + 0.025
 
+    @staticmethod
+    def _vector_bar_key(body: str) -> str:
+        return f"{body}{_VECTOR_BAR_SUFFIX}"
+
+    @staticmethod
+    def _split_bar_key(bar_key: str) -> tuple[str, bool]:
+        if bar_key.endswith(_VECTOR_BAR_SUFFIX):
+            return bar_key[: -len(_VECTOR_BAR_SUFFIX)], True
+        return bar_key, False
+
+    def _all_scalar_bars(self) -> dict[str, Any]:
+        bars = dict(self.scalar_bars)
+        for body, bar in self.vector_scalar_bars.items():
+            bars[self._vector_bar_key(body)] = bar
+        return bars
+
+    def _is_scalar_bar_visible(self, bar_key: str) -> bool:
+        body, is_vector = self._split_bar_key(bar_key)
+        if is_vector:
+            actor = self.vector_actors.get(body)
+            return (
+                body in self.vector_fields
+                and self.vector_colour_modes.get(body, _DEFAULT_VECTOR_COLOUR_MODE)
+                == "magnitude"
+                and actor is not None
+                and bool(actor.GetVisibility())
+            )
+        return body not in self.hidden
+
+    def _remove_vector_actor(self, body: str) -> None:
+        actor = self.vector_actors.pop(body, None)
+        if actor is not None:
+            self.plotter.renderers[0].RemoveActor(actor)
+
+    def _clear_vector_actors(self) -> None:
+        for body in list(self.vector_actors):
+            self._remove_vector_actor(body)
+
     def move_scalar_bar(
         self,
         body: str,
@@ -493,7 +784,7 @@ class ParticleVisibility:
         *,
         grab_offset: tuple[float, float] = (0.5, 0.5),
     ) -> str:
-        if body not in self.scalar_bars:
+        if body not in self._all_scalar_bars():
             raise ValueError(f"Particle color legend is unavailable for {body!r}")
         vx = float(np.clip(cursor_vx, 0.0, 1.0))
         vy = float(np.clip(cursor_vy, 0.0, 1.0))
@@ -539,19 +830,44 @@ class ParticleVisibility:
         self.plotter.render()
         return new_orient
 
-    def _remove_scalar_bar(self, body: str) -> None:
-        bar = self.scalar_bars.pop(body, None)
+    def _remove_scalar_bar(self, body: str, *, relayout: bool = True) -> None:
+        base_body, is_vector = self._split_bar_key(body)
+        target = self.vector_scalar_bars if is_vector else self.scalar_bars
+        bar = target.pop(base_body, None)
         if bar is not None:
             self.plotter.renderers[0].RemoveActor(bar)
         title_actor = self.scalar_bar_titles.pop(body, None)
         if title_actor is not None:
             self.plotter.renderers[0].RemoveActor(title_actor)
         self._scalar_bar_title_bounds.pop(body, None)
-        self._layout_scalar_bars()
+        if relayout:
+            self._layout_scalar_bars()
 
     def _clear_scalar_bars(self) -> None:
-        for body in list(self.scalar_bars):
-            self._remove_scalar_bar(body)
+        for bar_key in list(self._all_scalar_bars()):
+            self._remove_scalar_bar(bar_key, relayout=False)
+        self._layout_scalar_bars()
+
+    def _ensure_scalar_bar(self, bar_key: str, colour_map: Any, title: str) -> Any:
+        from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
+        from vtkmodules.vtkRenderingCore import vtkRenderer, vtkTextActor
+
+        base_body, is_vector = self._split_bar_key(bar_key)
+        target = self.vector_scalar_bars if is_vector else self.scalar_bars
+        renderer = self.plotter.renderers[0]
+        bar = target.get(base_body)
+        if bar is None:
+            bar = vtkScalarBarActor()
+            target[base_body] = bar
+            renderer.AddActor(bar)
+        if bar_key not in self.scalar_bar_titles and isinstance(renderer, vtkRenderer):
+            title_actor = vtkTextActor()
+            self.scalar_bar_titles[bar_key] = title_actor
+            renderer.AddActor(title_actor)
+        bar.SetLookupTable(colour_map)
+        bar.SetTitle(title)
+        bar.SetNumberOfLabels(3)
+        return bar
 
     def _update_scalar_bar_title(
         self,
@@ -692,13 +1008,14 @@ class ParticleVisibility:
         )
 
     def _layout_scalar_bars(self) -> None:
+        all_bars = self._all_scalar_bars()
         visible = [
             (body, bar)
-            for body, bar in sorted(self.scalar_bars.items())
-            if body not in self.hidden
+            for body, bar in sorted(all_bars.items())
+            if self._is_scalar_bar_visible(body)
         ]
-        for body, bar in self.scalar_bars.items():
-            is_visible = body not in self.hidden
+        for body, bar in all_bars.items():
+            is_visible = self._is_scalar_bar_visible(body)
             bar.SetVisibility(is_visible)
             title_actor = self.scalar_bar_titles.get(body)
             if title_actor is not None:
@@ -794,15 +1111,7 @@ class ParticleVisibility:
             mapper.ScalarVisibilityOff()
             logger.warning("Particle field %r for %s has no finite values; showing body colour", field, body)
             return
-        reference_data = mesh.field_data.get("ScalingReference_" + field)
-        reference = None
-        if reference_data is not None:
-            ref_values = np.asarray(reference_data).ravel()
-            if (ref_values.size == 1 and np.issubdtype(ref_values.dtype, np.number)
-                    and np.isfinite(ref_values[0]) and ref_values[0] > 0):
-                reference = float(ref_values[0])
-            else:
-                logger.warning("Invalid scaling reference for particle field %r on %s; using default [0, 1] range", field, body)
+        reference = _scaling_reference(mesh, field, body)
         if reference is not None:
             low, high = (0.0 if vector else -reference), reference
         else:
@@ -812,23 +1121,8 @@ class ParticleVisibility:
             low, high = 0.0, 1.0
         low, high = self.rescale_ranges.get((body, field), (low, high))
 
-        from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
-        from vtkmodules.vtkRenderingCore import (
-            vtkColorTransferFunction,
-            vtkRenderer,
-            vtkTextActor,
-        )
-
-        colour_map = vtkColorTransferFunction()
-        colour_map.SetColorSpaceToRGB()
         palette = self.palettes.get(body, _DEFAULT_PALETTE)
-        colours = _PARTICLE_PALETTES[palette]
-        if palette == _DEFAULT_PALETTE and vector:
-            colours = (colours[0], colours[-1])
-        for index, colour in enumerate(colours):
-            position = low + (high - low) * index / (len(colours) - 1)
-            colour_map.AddRGBPoint(position, *colour)
-        colour_map.SetNanColor(0.5, 0.5, 0.5)
+        colour_map = _build_colour_transfer_function(palette, low, high, vector=vector)
         array_name = "_sphinxsim_colour_" + field
         if body in self.sphere_splats and mapper.IsA("vtkPointGaussianMapper"):
             from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
@@ -847,19 +1141,173 @@ class ParticleVisibility:
         mapper.SetLookupTable(colour_map)
         mapper.SetScalarRange(low, high)
         mapper.ScalarVisibilityOn()
+        self._ensure_scalar_bar(
+            body, colour_map, f"{body}: {field}" + (" magnitude" if vector else "")
+        )
+        self._layout_scalar_bars()
+
+    def _apply_vector_arrows(self, body: str) -> None:
+        bar_key = self._vector_bar_key(body)
+        field = self.vector_fields.get(body)
+        if field is None:
+            self._remove_scalar_bar(bar_key)
+            self._remove_vector_actor(body)
+            return
+
+        if body not in self.meshes or field not in self.vector_fields_for(body):
+            self._remove_scalar_bar(bar_key)
+            existing = self.vector_actors.get(body)
+            if existing is not None:
+                existing.SetVisibility(False)
+            warning = (body, field)
+            if warning not in self._vector_warnings:
+                logger.warning(
+                    "Vector field %r is unavailable for %s; hiding arrows until it returns",
+                    field,
+                    body,
+                )
+                self._vector_warnings.add(warning)
+            self._layout_scalar_bars()
+            return
+        self._vector_warnings.discard((body, field))
+
+        full_mesh = self.meshes[body]
+        mesh = self._filtered_particle_mesh(body)
+        if mesh is None:
+            self._remove_scalar_bar(bar_key)
+            existing = self.vector_actors.get(body)
+            if existing is not None:
+                existing.SetVisibility(False)
+            self._layout_scalar_bars()
+            return
+
+        try:
+            spacing = _particle_spacing(full_mesh, self.config)
+        except ValueError as exc:
+            logger.warning("Cannot render vector arrows for %s: %s", body, exc)
+            self._remove_scalar_bar(bar_key)
+            existing = self.vector_actors.get(body)
+            if existing is not None:
+                existing.SetVisibility(False)
+            self._layout_scalar_bars()
+            return
+
+        reference = _scaling_reference(full_mesh, field, body)
+        prescribed = self.rescale_ranges.get((body, field))
+        reference_max = prescribed[1] if prescribed is not None and prescribed[1] > 0 else reference
+        pts, scaled_vectors, magnitudes, vmax = _compute_vector_glyph_data(
+            mesh.points,
+            mesh.point_data[field],
+            spacing=spacing,
+            scale_factor=self.vector_max_scale_factors.get(
+                body, _DEFAULT_VECTOR_SCALE_FACTOR
+            ),
+            reference_max=reference_max,
+            stride=self.vector_strides.get(body, _DEFAULT_VECTOR_STRIDE),
+        )
+        if len(pts) == 0:
+            existing = self.vector_actors.get(body)
+            if existing is not None:
+                existing.SetVisibility(False)
+            self._layout_scalar_bars()
+            return
+
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkPolyData
+        from vtkmodules.vtkFiltersCore import vtkGlyph3D
+        from vtkmodules.vtkFiltersSources import vtkArrowSource
+        from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+
+        glyph_input = vtkPolyData()
+        vtk_points = vtkPoints()
+        vtk_points.SetData(numpy_to_vtk(np.ascontiguousarray(pts, dtype=np.float64), deep=True))
+        glyph_input.SetPoints(vtk_points)
+
+        vec_vtk = numpy_to_vtk(
+            np.ascontiguousarray(scaled_vectors, dtype=np.float64), deep=True
+        )
+        vec_vtk.SetName("_sphinxsim_vector_scaled")
+        glyph_input.GetPointData().SetVectors(vec_vtk)
+
+        mag_vtk = numpy_to_vtk(
+            np.ascontiguousarray(magnitudes, dtype=np.float64), deep=True
+        )
+        mag_vtk.SetName("_sphinxsim_vector_magnitude")
+        glyph_input.GetPointData().SetScalars(mag_vtk)
+
+        arrow_source = vtkArrowSource()
+        arrow_source.SetTipResolution(8)
+        arrow_source.SetShaftResolution(8)
+        arrow_source.SetTipLength(0.35)
+        arrow_source.SetTipRadius(0.10)
+        arrow_source.SetShaftRadius(0.03)
+
+        glyph = vtkGlyph3D()
+        glyph.SetSourceConnection(arrow_source.GetOutputPort())
+        glyph.SetInputData(glyph_input)
+        glyph.SetVectorModeToUseVector()
+        glyph.SetScaleModeToScaleByVector()
+        glyph.SetScaleFactor(1.0)
+        glyph.OrientOn()
+        glyph.ClampingOff()
+        glyph.SetColorModeToColorByScalar()
+        glyph.Update()
+
+        glyph_poly = vtkPolyData()
+        glyph_poly.ShallowCopy(glyph.GetOutput())
+
         renderer = self.plotter.renderers[0]
-        bar = self.scalar_bars.get(body)
-        if bar is None:
-            bar = vtkScalarBarActor()
-            self.scalar_bars[body] = bar
-            renderer.AddActor(bar)
-        if body not in self.scalar_bar_titles and isinstance(renderer, vtkRenderer):
-            title_actor = vtkTextActor()
-            self.scalar_bar_titles[body] = title_actor
-            renderer.AddActor(title_actor)
-        bar.SetLookupTable(colour_map)
-        bar.SetTitle(f"{body}: {field}" + (" magnitude" if vector else ""))
-        bar.SetNumberOfLabels(3)
+        actor = self.vector_actors.get(body)
+        if actor is None:
+            mapper = vtkPolyDataMapper()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            self.vector_actors[body] = actor
+            renderer.AddActor(actor)
+        else:
+            mapper = actor.GetMapper()
+
+        mapper.SetInputData(glyph_poly)
+        mapper.Modified()
+        actor.SetVisibility(True)
+        actor.GetProperty().SetOpacity(1.0)
+
+        colour_mode = self.vector_colour_modes.get(body, _DEFAULT_VECTOR_COLOUR_MODE)
+        if colour_mode == "solid":
+            self._remove_scalar_bar(bar_key, relayout=False)
+            mapper.ScalarVisibilityOff()
+            solid = self.vector_solid_colours.get(body, _DEFAULT_VECTOR_SOLID_COLOUR)
+            actor.GetProperty().SetColor(*solid)
+        else:
+            shares_particle_bar = (
+                self.colouring.get(body) == field
+                and body not in self.hidden
+                and body in self.scalar_bars
+            )
+            if shares_particle_bar:
+                default_range = (0.0, reference if reference is not None else 1.0)
+                palette = self.palettes.get(body, _DEFAULT_PALETTE)
+                self._remove_scalar_bar(bar_key, relayout=False)
+            else:
+                default_range = (0.0, vmax)
+                palette = self.vector_palettes.get(
+                    body, self.palettes.get(body, _DEFAULT_PALETTE)
+                )
+            low, high = self.rescale_ranges.get((body, field), default_range)
+            colour_map = _build_colour_transfer_function(
+                palette, low, high, vector=True
+            )
+            mapper.SetScalarModeToUsePointFieldData()
+            mapper.SelectColorArray("_sphinxsim_vector_magnitude")
+            mapper.SetColorModeToMapScalars()
+            mapper.SetLookupTable(colour_map)
+            mapper.SetScalarRange(low, high)
+            mapper.ScalarVisibilityOn()
+            if not shares_particle_bar:
+                self._ensure_scalar_bar(
+                    bar_key, colour_map, f"{body}: {field} magnitude (arrows)"
+                )
         self._layout_scalar_bars()
 
     def set_visible(self, body: str, visible: bool) -> None:
@@ -870,7 +1318,10 @@ class ParticleVisibility:
         actor = self.actors.get(body)
         if actor is not None:
             actor.SetVisibility(visible)
-        self._layout_scalar_bars()
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        else:
+            self._layout_scalar_bars()
         self._update_legend_colours()
         self.plotter.render()
 
@@ -911,7 +1362,7 @@ class ParticleVisibility:
 
     def scalar_bar_at(self, x: float, y: float) -> str | None:
         renderer = self.plotter.renderers[0]
-        for body, bar in self.scalar_bars.items():
+        for body, bar in self._all_scalar_bars().items():
             if not bar.GetVisibility():
                 continue
             left, bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
@@ -981,7 +1432,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     bar_body = controller.scalar_bar_at(*coords) if coords is not None else None
                     if bar_body is not None:
                         norm = self._renderer_norm_coords(event.pos())
-                        bar = controller.scalar_bars[bar_body]
+                        bar = controller._all_scalar_bars()[bar_body]
                         bx, by = bar.GetPosition()
                         bw, bh = bar.GetWidth(), bar.GetHeight()
                         if norm is not None:
@@ -1004,7 +1455,8 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             elif event_type == QtCore.QEvent.Type.MouseMove:
                 if self.dragging_bar is not None:
                     body = self.dragging_bar["body"]
-                    if body not in controller.scalar_bars:
+                    all_bars = controller._all_scalar_bars()
+                    if body not in all_bars:
                         self.dragging_bar = None
                         return True
                     if not self.dragging_bar["active"]:
@@ -1024,7 +1476,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                                 grab_offset=self.dragging_bar["grab"],
                             )
                             if new_orient != prev_orient:
-                                bar = controller.scalar_bars[body]
+                                bar = controller._all_scalar_bars()[body]
                                 bx, by = bar.GetPosition()
                                 bw, bh = bar.GetWidth(), bar.GetHeight()
                                 self.dragging_bar["grab"] = (
@@ -1051,45 +1503,71 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                             0, lambda: show_menu(body, global_pos, scene_key)
                         )
             elif event_type == QtCore.QEvent.Type.Resize:
-                if controller.scalar_bars and not self._resize_pending:
+                if controller._all_scalar_bars() and not self._resize_pending:
                     self._resize_pending = True
                     scene_key = controller.scene_key
 
                     def relayout_after_resize() -> None:
                         self._resize_pending = False
-                        if scene_key == controller.scene_key and controller.scalar_bars:
+                        if scene_key == controller.scene_key and controller._all_scalar_bars():
                             controller._layout_scalar_bars()
                             controller.plotter.render()
 
                     QtCore.QTimer.singleShot(0, relayout_after_resize)
             return False
 
-        def _show_palette_menu(self, body: str, position: Any, scene_key: Any) -> None:
-            if scene_key != controller.scene_key or body not in controller.scalar_bars:
+        def _show_palette_menu(self, bar_key: str, position: Any, scene_key: Any) -> None:
+            body, is_vector_bar = controller._split_bar_key(bar_key)
+            if scene_key != controller.scene_key or bar_key not in controller._all_scalar_bars():
                 return
-            field = controller.colouring.get(body)
+            field = (
+                controller.vector_fields.get(body)
+                if is_vector_bar
+                else controller.colouring.get(body)
+            )
+
+            def bar_still_active() -> bool:
+                current_field = (
+                    controller.vector_fields.get(body)
+                    if is_vector_bar
+                    else controller.colouring.get(body)
+                )
+                return (
+                    scene_key == controller.scene_key
+                    and bar_key in controller._all_scalar_bars()
+                    and current_field == field
+                )
+
             if self.menu is not None:
                 self.menu.close()
                 self.menu.deleteLater()
-            self.menu = QtWidgets.QMenu(widget)
+            self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-colour-bar-menu")
             presets = self.menu.addMenu("Color preset")
             presets.setObjectName("sphinxsim-particle-colour-presets")
             group = QtGui.QActionGroup(presets)
             group.setExclusive(True)
+            active_palette = (
+                controller.vector_palettes.get(
+                    body, controller.palettes.get(body, _DEFAULT_PALETTE)
+                )
+                if is_vector_bar
+                else controller.palettes.get(body, _DEFAULT_PALETTE)
+            )
             for name in _PARTICLE_PALETTES:
                 action = presets.addAction(name)
                 action.setCheckable(True)
-                action.setChecked(controller.palettes.get(body, _DEFAULT_PALETTE) == name)
+                action.setChecked(active_palette == name)
                 group.addAction(action)
 
                 def choose_palette(_checked: bool, selected: str = name) -> None:
-                    if (scene_key == controller.scene_key and body in controller.scalar_bars
-                            and controller.colouring.get(body) == field):
-                        controller.set_palette(body, selected)
+                    if bar_still_active():
+                        if is_vector_bar:
+                            controller.set_vector_palette(body, selected)
+                        else:
+                            controller.set_palette(body, selected)
 
                 action.triggered.connect(choose_palette)
-            field = controller.colouring.get(body)
             key = (body, field) if field is not None else None
             rescale = self.menu.addMenu("Rescale")
             rescale.setObjectName("sphinxsim-particle-rescale")
@@ -1103,9 +1581,11 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             range_group.addAction(current)
 
             def choose_current_range() -> None:
-                if (scene_key == controller.scene_key and body in controller.scalar_bars
-                        and controller.colouring.get(body) == field):
-                    controller.rescale_to_current_range(body)
+                if bar_still_active():
+                    if is_vector_bar:
+                        controller.rescale_vector_to_current_range(body)
+                    else:
+                        controller.rescale_to_current_range(body)
 
             current.triggered.connect(choose_current_range)
             prescribed = rescale.addAction("Prescribed range...")
@@ -1115,10 +1595,13 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             range_group.addAction(prescribed)
 
             def choose_prescribed_range() -> None:
-                if (scene_key != controller.scene_key or body not in controller.scalar_bars
-                        or controller.colouring.get(body) != field):
+                if not bar_still_active():
                     return
-                actor = controller.actors.get(body)
+                actor = (
+                    controller.vector_actors.get(body)
+                    if is_vector_bar
+                    else controller.actors.get(body)
+                )
                 if actor is None:
                     return
                 low, high = actor.GetMapper().GetScalarRange()
@@ -1150,7 +1633,14 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     prescribed.setChecked(controller.rescale_modes.get(key) == "prescribed")
                     return
                 try:
-                    controller.set_prescribed_range(body, minimum.value(), maximum.value())
+                    if is_vector_bar:
+                        controller.set_vector_prescribed_range(
+                            body, minimum.value(), maximum.value()
+                        )
+                    else:
+                        controller.set_prescribed_range(
+                            body, minimum.value(), maximum.value()
+                        )
                 except ValueError as exc:
                     QtWidgets.QMessageBox.warning(widget, "Prescribed color range", str(exc))
                     current.setChecked(controller.rescale_modes.get(key) == "current")
@@ -1163,7 +1653,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             font_group = QtGui.QActionGroup(font_menu)
             font_group.setExclusive(True)
             current_font_size = controller.scalar_bar_font_sizes.get(
-                body, _DEFAULT_SCALAR_BAR_FONT_SIZE
+                bar_key, _DEFAULT_SCALAR_BAR_FONT_SIZE
             )
             preset_sizes = {size for _, size in _SCALAR_BAR_FONT_PRESETS}
             for label, size in _SCALAR_BAR_FONT_PRESETS:
@@ -1174,9 +1664,8 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 font_group.addAction(font_action)
 
                 def choose_font_size(_checked: bool, selected_size: int = size) -> None:
-                    if (scene_key == controller.scene_key and body in controller.scalar_bars
-                            and controller.colouring.get(body) == field):
-                        controller.set_scalar_bar_font_size(body, selected_size)
+                    if bar_still_active():
+                        controller.set_scalar_bar_font_size(bar_key, selected_size)
 
                 font_action.triggered.connect(choose_font_size)
 
@@ -1192,8 +1681,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             font_group.addAction(custom_font)
 
             def choose_custom_font_size() -> None:
-                if (scene_key != controller.scene_key or body not in controller.scalar_bars
-                        or controller.colouring.get(body) != field):
+                if not bar_still_active():
                     return
                 dialog = QtWidgets.QDialog(widget)
                 dialog.setWindowTitle("Color legend font size")
@@ -1202,7 +1690,9 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 spin.setObjectName("sphinxsim-particle-font-size-spinbox")
                 spin.setRange(_MIN_SCALAR_BAR_FONT_SIZE, _MAX_SCALAR_BAR_FONT_SIZE)
                 spin.setValue(
-                    controller.scalar_bar_font_sizes.get(body, _DEFAULT_SCALAR_BAR_FONT_SIZE)
+                    controller.scalar_bar_font_sizes.get(
+                        bar_key, _DEFAULT_SCALAR_BAR_FONT_SIZE
+                    )
                 )
                 layout.addRow("Font size", spin)
                 buttons = QtWidgets.QDialogButtonBox(
@@ -1217,7 +1707,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
 
                 _set_windows_dark_title_bar(dialog)
                 if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-                    controller.set_scalar_bar_font_size(body, spin.value())
+                    controller.set_scalar_bar_font_size(bar_key, spin.value())
 
             custom_font.triggered.connect(choose_custom_font_size)
             self.menu.popup(position)
@@ -1228,7 +1718,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             if self.menu is not None:
                 self.menu.close()
                 self.menu.deleteLater()
-            self.menu = QtWidgets.QMenu(widget)
+            self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-context-menu")
             action = self.menu.addAction("Show particles")
             action.setObjectName("sphinxsim-particle-visibility")
@@ -1441,6 +1931,195 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     field_action.triggered.connect(
                         lambda _checked, field=name: choose(field)
                     )
+
+                vector_fields = [name for name, vector in fields.items() if vector]
+                selected_vector = controller.vector_fields.get(body)
+                if vector_fields or selected_vector is not None:
+                    vectors_menu = self.menu.addMenu("Vector arrows")
+                    vectors_menu.setObjectName("sphinxsim-particle-vectors")
+                    vec_group = QtGui.QActionGroup(vectors_menu)
+                    vec_group.setExclusive(True)
+                    off_action = vectors_menu.addAction("Off")
+                    off_action.setObjectName("sphinxsim-particle-vectors-off")
+                    off_action.setCheckable(True)
+                    off_action.setChecked(selected_vector is None)
+                    vec_group.addAction(off_action)
+
+                    def choose_vector_field(field: str | None) -> None:
+                        if scene_key == controller.scene_key and body in controller.bodies:
+                            if field is not None and field not in controller.vector_fields_for(body):
+                                logger.warning(
+                                    "Vector field %r is no longer available for %s",
+                                    field,
+                                    body,
+                                )
+                                return
+                            controller.set_vector_field(body, field)
+
+                    off_action.triggered.connect(lambda _checked: choose_vector_field(None))
+                    if selected_vector is not None and selected_vector not in vector_fields:
+                        missing_vec = vectors_menu.addAction(
+                            f"{selected_vector} (unavailable)"
+                        )
+                        missing_vec.setCheckable(True)
+                        missing_vec.setChecked(True)
+                        missing_vec.setEnabled(False)
+                        vec_group.addAction(missing_vec)
+                    for name in vector_fields:
+                        vec_action = vectors_menu.addAction(name)
+                        vec_action.setCheckable(True)
+                        vec_action.setChecked(selected_vector == name)
+                        vec_group.addAction(vec_action)
+                        vec_action.triggered.connect(
+                            lambda _checked, field=name: choose_vector_field(field)
+                        )
+
+                    vectors_menu.addSeparator()
+                    arrow_color_menu = vectors_menu.addMenu("Arrow color")
+                    arrow_color_menu.setObjectName("sphinxsim-particle-vector-color")
+                    color_group = QtGui.QActionGroup(arrow_color_menu)
+                    color_group.setExclusive(True)
+                    current_mode = controller.vector_colour_modes.get(
+                        body, _DEFAULT_VECTOR_COLOUR_MODE
+                    )
+                    mag_color_action = arrow_color_menu.addAction("By magnitude")
+                    mag_color_action.setObjectName("sphinxsim-particle-vector-color-magnitude")
+                    mag_color_action.setCheckable(True)
+                    mag_color_action.setChecked(current_mode == "magnitude")
+                    color_group.addAction(mag_color_action)
+                    mag_color_action.triggered.connect(
+                        lambda _checked: (
+                            controller.set_vector_options(body, colour_mode="magnitude")
+                            if scene_key == controller.scene_key and body in controller.bodies
+                            else None
+                        )
+                    )
+
+                    solid_color_action = arrow_color_menu.addAction("Solid color")
+                    solid_color_action.setObjectName("sphinxsim-particle-vector-color-solid")
+                    solid_color_action.setCheckable(True)
+                    solid_color_action.setChecked(current_mode == "solid")
+                    color_group.addAction(solid_color_action)
+                    solid_color_action.triggered.connect(
+                        lambda _checked: (
+                            controller.set_vector_options(body, colour_mode="solid")
+                            if scene_key == controller.scene_key and body in controller.bodies
+                            else None
+                        )
+                    )
+
+                    arrow_color_menu.addSeparator()
+                    solid_preset_group = QtGui.QActionGroup(arrow_color_menu)
+                    solid_preset_group.setExclusive(True)
+                    current_solid = controller.vector_solid_colours.get(
+                        body, _DEFAULT_VECTOR_SOLID_COLOUR
+                    )
+                    for label, rgb in _VECTOR_SOLID_COLOUR_PRESETS:
+                        preset_action = arrow_color_menu.addAction(label)
+                        preset_action.setObjectName(
+                            f"sphinxsim-particle-vector-solid-{label.lower()}"
+                        )
+                        preset_action.setCheckable(True)
+                        preset_action.setChecked(
+                            current_mode == "solid" and current_solid == rgb
+                        )
+                        solid_preset_group.addAction(preset_action)
+                        preset_action.triggered.connect(
+                            lambda _checked, colour=rgb: (
+                                controller.set_vector_options(
+                                    body, colour_mode="solid", solid_colour=colour
+                                )
+                                if scene_key == controller.scene_key
+                                and body in controller.bodies
+                                else None
+                            )
+                        )
+
+                    settings_action = vectors_menu.addAction("Arrow settings...")
+                    settings_action.setObjectName("sphinxsim-particle-vector-settings")
+
+                    def configure_vector_arrows() -> None:
+                        if scene_key != controller.scene_key or body not in controller.bodies:
+                            return
+                        dialog = QtWidgets.QDialog(widget)
+                        dialog.setObjectName("sphinxsim-particle-vector-settings-dialog")
+                        dialog.setWindowTitle(f"Vector arrows: {body}")
+                        layout = QtWidgets.QFormLayout(dialog)
+
+                        scale_spin = QtWidgets.QDoubleSpinBox(dialog)
+                        scale_spin.setObjectName("sphinxsim-vector-scale-factor")
+                        scale_spin.setDecimals(2)
+                        scale_spin.setRange(_MIN_VECTOR_SCALE_FACTOR, _MAX_VECTOR_SCALE_FACTOR)
+                        scale_spin.setSingleStep(0.5)
+                        scale_spin.setValue(
+                            controller.vector_max_scale_factors.get(
+                                body, _DEFAULT_VECTOR_SCALE_FACTOR
+                            )
+                        )
+                        layout.addRow("Max length (× particle spacing)", scale_spin)
+
+                        stride_spin = QtWidgets.QSpinBox(dialog)
+                        stride_spin.setObjectName("sphinxsim-vector-stride")
+                        stride_spin.setRange(_MIN_VECTOR_STRIDE, _MAX_VECTOR_STRIDE)
+                        stride_spin.setValue(
+                            controller.vector_strides.get(body, _DEFAULT_VECTOR_STRIDE)
+                        )
+                        layout.addRow("Particle stride (1 = all)", stride_spin)
+
+                        mode_combo = QtWidgets.QComboBox(dialog)
+                        mode_combo.setObjectName("sphinxsim-vector-colour-mode")
+                        mode_combo.addItem("By magnitude", "magnitude")
+                        mode_combo.addItem("Solid color", "solid")
+                        active_mode = controller.vector_colour_modes.get(
+                            body, _DEFAULT_VECTOR_COLOUR_MODE
+                        )
+                        mode_combo.setCurrentIndex(0 if active_mode == "magnitude" else 1)
+                        layout.addRow("Arrow color", mode_combo)
+
+                        solid_combo = QtWidgets.QComboBox(dialog)
+                        solid_combo.setObjectName("sphinxsim-vector-solid-colour")
+                        active_solid = controller.vector_solid_colours.get(
+                            body, _DEFAULT_VECTOR_SOLID_COLOUR
+                        )
+                        selected_idx = 0
+                        for idx, (label, rgb) in enumerate(_VECTOR_SOLID_COLOUR_PRESETS):
+                            solid_combo.addItem(label, rgb)
+                            if rgb == active_solid:
+                                selected_idx = idx
+                        solid_combo.setCurrentIndex(selected_idx)
+                        solid_combo.setEnabled(active_mode == "solid")
+                        mode_combo.currentIndexChanged.connect(
+                            lambda _idx: solid_combo.setEnabled(
+                                mode_combo.currentData() == "solid"
+                            )
+                        )
+                        layout.addRow("Solid color", solid_combo)
+
+                        buttons = QtWidgets.QDialogButtonBox(
+                            QtWidgets.QDialogButtonBox.StandardButton.Ok
+                            | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+                            parent=dialog,
+                        )
+                        buttons.accepted.connect(dialog.accept)
+                        buttons.rejected.connect(dialog.reject)
+                        layout.addRow(buttons)
+                        from sphinxsim.json_editor.editor import _set_windows_dark_title_bar
+
+                        _set_windows_dark_title_bar(dialog)
+                        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                            return
+                        try:
+                            controller.set_vector_options(
+                                body,
+                                max_scale_factor=scale_spin.value(),
+                                stride=stride_spin.value(),
+                                colour_mode=mode_combo.currentData(),
+                                solid_colour=solid_combo.currentData(),
+                            )
+                        except ValueError as exc:
+                            QtWidgets.QMessageBox.warning(widget, "Vector arrows", str(exc))
+
+                    settings_action.triggered.connect(configure_vector_arrows)
             self.menu.popup(position)
 
     event_filter = ParticleMenuFilter()

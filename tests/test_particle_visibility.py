@@ -44,6 +44,58 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
 
 
 @pytest.mark.parametrize("surface", ["workbench", "shell"])
+def test_particle_menus_use_top_level_window_as_parent(surface):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.ui.workbench.viewport import PreviewViewport
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    if surface == "workbench":
+        window = QtWidgets.QMainWindow()
+        plotter = PreviewViewport(window)
+        window.setCentralWidget(plotter)
+        window.show()
+    else:
+        plotter = BackgroundPlotter(show=True, auto_update=False, update_app_icon=False)
+        window = plotter.app_window
+
+    controller = ParticleVisibility(plotter)
+    event_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("run", config)
+    messages = []
+    previous_handler = QtCore.qInstallMessageHandler(
+        lambda _level, _context, message: messages.append(message)
+    )
+    try:
+        mesh = pv.Sphere()
+        mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        controller.set_colour("GranularBody", "Temperature")
+        app.processEvents()
+        position = plotter.mapToGlobal(QtCore.QPoint(100, 100))
+        for show_menu in (event_filter._show_menu, event_filter._show_palette_menu):
+            show_menu("GranularBody", position, controller.scene_key)
+            app.processEvents()
+            assert event_filter.menu.isVisible()
+            assert event_filter.menu.parentWidget() is window
+            event_filter.menu.close()
+            app.processEvents()
+        assert not any("must be a top level window" in message for message in messages)
+    finally:
+        QtCore.qInstallMessageHandler(previous_handler)
+        if event_filter.menu is not None:
+            event_filter.menu.close()
+        plotter.close()
+        window.close()
+
+
+@pytest.mark.parametrize("surface", ["workbench", "shell"])
 def test_particle_legend_menu_and_actor_replacement(surface):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
@@ -961,4 +1013,128 @@ def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_pa
         app.processEvents()
 
 
+def test_particle_vector_arrows_menu_scaling_clipping_and_color_bar():
+    pv = pytest.importorskip("pyvista")
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
 
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(800, 600), auto_update=False)
+    controller = ParticleVisibility(plotter)
+    event_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    spacing = float(config.geometries.global_resolution.particle_spacing or 0.002)
+    controller.set_scene("vector-scene", config)
+    try:
+        mesh = pv.PolyData(
+            np.array(
+                [
+                    [0.0, 0.0, 0.0],
+                    [spacing * 4.0, 0.0, 0.0],
+                    [spacing * 8.0, 0.0, 0.0],
+                ],
+                dtype=float,
+            )
+        )
+        mesh.point_data["Pressure"] = [-1.0, 0.0, 1.0]
+        mesh.point_data["Velocity"] = np.array(
+            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [8.0, 0.0, 0.0]], dtype=float
+        )
+        mesh.field_data["ScalingReference_Velocity"] = [4.0]
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody", color="white")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        plotter.render()
+        app.processEvents()
+
+        renderer = plotter.renderers[0]
+        left, bottom = controller.legend.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        width, height = plotter.render_window.GetSize()
+        x = (left + right) / 2
+        y = (bottom + top) / 2
+        pos = QtCore.QPoint(
+            round(x * plotter.width() / width),
+            round((height - y) * plotter.height() / height),
+        )
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
+        QtTest.QTest.qWait(50)
+        menu = event_filter.menu
+        vectors_menu = menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-vectors")
+        assert vectors_menu is not None
+        actions = {action.text(): action for action in vectors_menu.actions() if action.text()}
+        assert actions["Off"].isChecked()
+        assert "Pressure" not in actions
+        actions["Velocity"].trigger()
+        assert controller.vector_fields["GranularBody"] == "Velocity"
+        vec_actor = controller.vector_actors["GranularBody"]
+        assert vec_actor.GetVisibility()
+        assert "GranularBody" in controller.vector_scalar_bars
+        # Arrow X extent starts at particle x=0 and is bounded by 3 * spacing from last point
+        xmin, xmax, _, _, _, _ = vec_actor.GetMapper().GetInput().GetBounds()
+        assert xmin == pytest.approx(0.0, abs=1e-6)
+        assert xmax == pytest.approx(spacing * 8.0 + 3.0 * spacing, abs=1e-6)
+        menu.close()
+
+        # Right-click the vector scalar bar and switch palette to Viridis
+        vec_bar = controller.vector_scalar_bars["GranularBody"]
+        b_left, b_bottom = vec_bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        b_right, b_top = vec_bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        bar_pos = QtCore.QPoint(
+            round(((b_left + b_right) / 2) * plotter.width() / width),
+            round((height - (b_bottom + b_top) / 2) * plotter.height() / height),
+        )
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=bar_pos)
+        QtTest.QTest.qWait(50)
+        bar_menu = event_filter.menu
+        assert bar_menu.objectName() == "sphinxsim-particle-colour-bar-menu"
+        presets = bar_menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-colour-presets")
+        palette_actions = {a.text(): a for a in presets.actions()}
+        palette_actions["Viridis"].trigger()
+        assert controller.vector_palettes["GranularBody"] == "Viridis"
+        bar_menu.close()
+
+        # Configure arrow settings via dialog (2x spacing, solid Yellow)
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
+        QtTest.QTest.qWait(50)
+        vectors_menu = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-vectors")
+        settings_action = next(
+            a for a in vectors_menu.actions()
+            if a.objectName() == "sphinxsim-particle-vector-settings"
+        )
+
+        def accept_vector_settings():
+            dialog = app.activeModalWidget()
+            assert dialog is not None
+            dialog.findChild(QtWidgets.QDoubleSpinBox, "sphinxsim-vector-scale-factor").setValue(2.0)
+            mode_combo = dialog.findChild(QtWidgets.QComboBox, "sphinxsim-vector-colour-mode")
+            mode_combo.setCurrentIndex(1)
+            solid_combo = dialog.findChild(QtWidgets.QComboBox, "sphinxsim-vector-solid-colour")
+            solid_combo.setCurrentIndex(1)  # Yellow
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).click()
+
+        QtCore.QTimer.singleShot(0, accept_vector_settings)
+        settings_action.trigger()
+        assert controller.vector_max_scale_factors["GranularBody"] == pytest.approx(2.0)
+        assert controller.vector_colour_modes["GranularBody"] == "solid"
+        assert "GranularBody" not in controller.vector_scalar_bars
+        assert not vec_actor.GetMapper().GetScalarVisibility()
+        _, xmax_after, _, _, _, _ = vec_actor.GetMapper().GetInput().GetBounds()
+        assert xmax_after == pytest.approx(spacing * 8.0 + 2.0 * spacing, abs=1e-6)
+
+        # Clipping keeps only particles <= clip origin, updating arrows too; hiding particles leaves arrows visible
+        controller.set_clip_plane("GranularBody", (spacing * 5.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+        controller.set_clipping("GranularBody", True)
+        _, xmax_clipped, _, _, _, _ = vec_actor.GetMapper().GetInput().GetBounds()
+        assert xmax_clipped < spacing * 6.0
+        controller.set_visible("GranularBody", False)
+        assert not actor.GetVisibility()
+        assert vec_actor.GetVisibility()
+    finally:
+        if event_filter.menu is not None:
+            event_filter.menu.close()
+        plotter.close()
+        app.processEvents()

@@ -283,6 +283,24 @@ def test_particle_sphere_splat_spacing_estimate_and_invalid_cloud(fluid_config):
         _sphere_splat_radius(point, fluid_config)
 
 
+def test_particle_sphere_splat_radius_uses_solid_body_refinement(fluid_config):
+    from sphinxsim.visualization.particle_visibility import _sphere_splat_radius
+
+    fluid_config.geometries.global_resolution.particle_spacing = 0.025
+    wall = next(
+        body for body in fluid_config.particle_generation.bodies
+        if body.name == "WallBoundary"
+    )
+    wall.solid_body = {"refinement_to_global": 2.0}
+
+    assert _sphere_splat_radius(SimpleNamespace(), fluid_config, "WallBoundary") == pytest.approx(
+        0.00625
+    )
+    assert _sphere_splat_radius(SimpleNamespace(), fluid_config, "WaterBody") == pytest.approx(
+        0.0125
+    )
+
+
 def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_config):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
@@ -4350,6 +4368,5 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
-
 
 

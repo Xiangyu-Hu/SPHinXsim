@@ -96,8 +96,35 @@ def _particle_spacing(mesh: Any, config: Any) -> float:
     return float(np.prod(active) / count) ** (1.0 / len(active))
 
 
-def _sphere_splat_radius(mesh: Any, config: Any) -> float:
-    return _particle_spacing(mesh, config) * 0.5
+def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> float:
+    spacing = _particle_spacing(mesh, config)
+    geometries = getattr(config, "geometries", None) if config is not None else None
+    global_resolution = (
+        getattr(geometries, "global_resolution", None) if geometries is not None else None
+    )
+    configured_spacing = (
+        getattr(global_resolution, "particle_spacing", None)
+        if global_resolution is not None
+        else None
+    )
+    if configured_spacing is not None and body is not None:
+        generation = getattr(config, "particle_generation", None)
+        for body_config in getattr(generation, "bodies", ()):
+            if getattr(body_config, "name", None) != body:
+                continue
+            solid_body = getattr(body_config, "solid_body", None)
+            refinement_to_global = (
+                float(solid_body.get("refinement_to_global", 1.0))
+                if isinstance(solid_body, dict)
+                else 1.0
+            )
+            if not np.isfinite(refinement_to_global) or refinement_to_global <= 0.0:
+                raise ValueError(
+                    f"Invalid refinement_to_global for particle body {body!r}."
+                )
+            spacing /= refinement_to_global
+            break
+    return spacing * 0.5
 
 
 def _scaling_reference(mesh: Any, field: str, body: str) -> float | None:
@@ -336,7 +363,7 @@ class ParticleVisibility:
         mesh = self._particle_meshes.get(body)
         if mesh is None:
             raise ValueError("The particle mesh is unavailable.")
-        radius = _sphere_splat_radius(mesh, self.config)
+        radius = _sphere_splat_radius(mesh, self.config, body)
         from pyvista import PointGaussianMapper
 
         mapper = PointGaussianMapper(emissive=False, scale_factor=radius)

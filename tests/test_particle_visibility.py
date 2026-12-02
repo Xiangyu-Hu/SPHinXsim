@@ -1138,7 +1138,3 @@ def test_particle_vector_arrows_menu_scaling_clipping_and_color_bar():
             event_filter.menu.close()
         plotter.close()
         app.processEvents()
-
-
-
-

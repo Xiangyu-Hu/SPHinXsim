@@ -102,6 +102,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::AfterInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::PreSimulationSanityCheck);
+            time_stepper.setInitialGlobalTimeStepSize(fluid_acoustic_time_step.exec());
 
             initialization_pipeline.run_hooks(InitializationHookPoint::RestartFromFile);
             initialization_pipeline.run_hooks(InitializationHookPoint::UpdateConfigurationAfterRestart);
@@ -127,6 +128,14 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
         [&]()
         {
             Real dt = time_stepper.incrementPhysicalTime(fluid_acoustic_time_step);
+            if (time_stepper.isGlobalTimeStepSizeTooSmall(dt))
+            {
+                std::cerr << "\nError: Global time step size is too small. Simulation terminated.\n";
+                std::cerr << "\nPlease check the last body state after termination.\n";
+                body_state_recorder.writeToFile();
+                std::exit(EXIT_FAILURE);
+            }
+
             simulation_pipeline.run_hooks(SimulationHookPoint::BeforeMainPhysicalTimeStep);
             fluid_acoustic_step_1st_half.exec(dt);
             simulation_pipeline.run_hooks(SimulationHookPoint::BoundaryCondition);

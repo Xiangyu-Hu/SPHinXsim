@@ -89,6 +89,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::AfterInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::PreSimulationSanityCheck);
+            time_stepper.setInitialGlobalTimeStepSize(continuum_acoustic_time_step.exec());
 
             initialization_pipeline.run_hooks(InitializationHookPoint::RestartFromFile);
             initialization_pipeline.run_hooks(InitializationHookPoint::UpdateConfigurationAfterRestart);
@@ -115,6 +116,14 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
         [&]()
         {
             Real dt = time_stepper.incrementPhysicalTime(continuum_acoustic_time_step);
+            if (time_stepper.isGlobalTimeStepSizeTooSmall(dt))
+            {
+                std::cerr << "\nError: Global time step size is too small. Simulation terminated.\n";
+                std::cerr << "\nPlease check the last body state after termination.\n";
+                body_state_recorder.writeToFile();
+                std::exit(EXIT_FAILURE);
+            }
+                        
             simulation_pipeline.run_hooks(SimulationHookPoint::BeforeMainPhysicalTimeStep);
             continuum_acoustic_step_1st_half.exec(dt);
             simulation_pipeline.run_hooks(SimulationHookPoint::BoundaryCondition);

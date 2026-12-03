@@ -2,7 +2,7 @@
 
 SPHinXsim provides two complementary visualization layers:
 
-1. **Interactive Qt/PyVista Preview & Inspector**: Pre-run geometry, boundary-condition annotations, particle generation/relaxation, live solver VTP streaming (`--watch`, `continue-to-run`), docked JSON property editing, and per-body particle styling.
+1. **Interactive Qt/PyVista Preview & Inspector**: Pre-run geometry, boundary-condition annotations, particle generation/relaxation, live solver VTP streaming (`--watch`, `continue-to-run`), docked JSON property editing, and particle styling.
 2. **High-Quality Blender Cycles & Scene Bundles**: Isolated, path-traced scientific rendering (`--renderer cycles`) and portable `scene.json` + `.bin` bundle export (`--save-bundle`) that work across workstations and headless compute nodes.
 
 ---
@@ -133,19 +133,20 @@ Click **Setting ▾** in the column header for **Expand**, **Collapse**, **Rever
 
 In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's **Particles** legend entry:
 
-* **Show particles**: Toggle visibility of that body's particle cloud (and associated color bar) without altering simulation outputs.
+* **Show particles**: Toggle visibility of that body's particle cloud without altering simulation outputs. A shared color legend remains visible while any matching visible body uses that variable.
 * **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
 * **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
+  * Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. **Current range** uses finite values pooled across those bodies.
 * **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
-  * Choose **Arrow color → By magnitude** (with its own draggable/rescalable scalar bar unless already sharing the active `Color by` bar) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
+  * Choose **Arrow color → By magnitude** (sharing the variable's legend when available) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
   * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
 
 ### Particle Scaling Metadata
 
-Particle VTP files written by SPHinXsim store `Float64` field-data values named `ScalingReference_<variable>` (plus `ScalingReference_Position`). By default, scalar attributes use `[-reference, reference]` and vector magnitudes use `[0, reference]`, falling back to per-frame finite bounds when no reference is present. Particle values inside VTP files remain in physical units.
+Particle VTP files written by SPHinXsim store `Float64` field-data values named `ScalingReference_<variable>` (plus `ScalingReference_Position`). By default, scalar attributes use `[-reference, reference]` and vector magnitudes use `[0, reference]`, where the largest available reference for the same field and type is shared across bodies. Fields without a scaling reference default to `[0, 1]`. Particle values inside VTP files remain in physical units.
 
 ---
 

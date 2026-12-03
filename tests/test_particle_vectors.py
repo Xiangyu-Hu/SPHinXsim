@@ -134,6 +134,9 @@ def _install_fake_vtk(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
         def AddRGBPoint(self, pos: float, r: float, g: float, b: float) -> None:
             self.points.append((pos, r, g, b))
 
+        def DeepCopy(self, other: "_FakeColorTransferFunction") -> None:
+            self.points = list(other.points)
+
         def SetNanColor(self, _r: float, _g: float, _b: float) -> None:
             pass
 
@@ -454,7 +457,7 @@ def test_particle_visibility_vector_arrows_state_and_coloring(monkeypatch: pytes
     assert vec_actor.GetMapper().color_array == "_sphinxsim_vector_magnitude"
     assert vec_actor.GetMapper().scalar_range == pytest.approx((0.0, 2.0))
     assert "WaterBody" in controller.vector_scalar_bars
-    assert controller.vector_scalar_bars["WaterBody"].GetTitle() == "WaterBody: Velocity magnitude (arrows)"
+    assert controller.vector_scalar_bars["WaterBody"].GetTitle() == "Velocity magnitude"
 
     # Verify arrow lengths scaled with ref=2.0 and clamped at 3.0 * 0.1 = 0.3
     scaled_arr = created["glyphs"][-1].input_data.point_data.vectors.data
@@ -477,14 +480,17 @@ def test_particle_visibility_vector_arrows_state_and_coloring(monkeypatch: pytes
     # vector arrows share the particle scalar bar instead of creating a duplicate.
     controller.set_vector_options("WaterBody", colour_mode="magnitude")
     assert "WaterBody" in controller.vector_scalar_bars
+    vector_bar = controller.vector_scalar_bars["WaterBody"]
     controller.set_colour("WaterBody", "Velocity")
     assert "WaterBody" in controller.scalar_bars
+    assert controller.scalar_bars["WaterBody"] is vector_bar
     assert "WaterBody" not in controller.vector_scalar_bars
 
-    # Hiding particles keeps vector arrows visible and restores their own scalar bar.
+    # Hiding particles keeps vector arrows and their shared variable legend visible.
     controller.set_visible("WaterBody", False)
     assert vec_actor.GetVisibility() is True
-    assert "WaterBody" in controller.vector_scalar_bars
+    assert controller.scalar_bars["WaterBody"].GetVisibility() is True
+    assert "WaterBody" not in controller.vector_scalar_bars
 
     # New scene clears vector actors, bars, and settings.
     controller.set_scene("next-run", cfg)

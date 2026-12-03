@@ -94,10 +94,14 @@ Design rule:
   update particle inputs and labels in place, rendering once per frame batch.
   Remove scalar bars only when field coloring is disabled or unavailable.
 - `ParticleVisibility` keeps each body's visibility, representation, opacity,
-  field, palette, body/field color range, and per-body clipping across
-  replacement actors and frame updates in the same scene; a new scene resets
-  these choices. Current-range rescaling captures finite data extrema (vector
-  magnitudes for vectors), not the current mapper range or scaling reference.
+  field, and clipping across replacement actors and frame updates in the same
+  scene; a new scene resets these choices. Palette and rescale settings are
+  shared by variable name and scalar/vector type across bodies. One scalar bar
+  is shared per variable and its title omits the body name. Default ranges use
+  the largest available scaling reference for that variable, and
+  current-range rescaling pools finite data extrema across matching bodies
+  (vector magnitudes for vectors), not the current mapper range or scaling
+  reference.
   Clipping is display-only, applies to particle mappers only, and follows actor
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.

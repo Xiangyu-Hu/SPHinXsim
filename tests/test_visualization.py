@@ -460,7 +460,7 @@ def test_particle_splat_selection_survives_live_and_replay(fluid_config, tmp_pat
         assert controller.actors["WaterBody"].GetMapper().GetClassName() == "vtkOpenGLPointGaussianMapper"
         assert controller.actors["WaterBody"].GetMapper().GetScalarVisibility()
         assert controller.actors["WaterBody"].GetProperty().GetOpacity() == pytest.approx(1.0)
-        assert controller.palettes["WaterBody"] == "Viridis"
+        assert controller.palettes[("Pressure", False)] == "Viridis"
         controller.set_scene("new-run", fluid_config)
         replacement = plotter.add_mesh(mesh, name="particles", style="points", opacity=1.0)
         controller.add_actor("WaterBody", replacement, mesh, initialized=True)
@@ -516,7 +516,7 @@ def test_particle_rescale_ranges_persist_across_frames_and_reset_with_scene(flui
 
 
 @requires_desktop
-def test_particle_palette_updates_per_body_and_representation(fluid_config):
+def test_particle_palette_is_shared_by_variable_and_representation(fluid_config):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
     from sphinxsim.visualization.particle_visibility import ParticleVisibility
@@ -533,6 +533,8 @@ def test_particle_palette_updates_per_body_and_representation(fluid_config):
             actor = plotter.add_mesh(mesh.copy(), name=body, color="white", style="points", point_size=10)
             controller.add_actor(body, actor, actor.GetMapper().GetInput(), initialized=True)
             controller.set_colour(body, "Pressure")
+        assert controller.scalar_bars["WaterBody"] is controller.scalar_bars["WallBoundary"]
+        assert controller.scalar_bars["WaterBody"].GetTitle() == "Pressure"
         water = controller.actors["WaterBody"]
         wall = controller.actors["WallBoundary"]
         wall.SetPosition(0, 0.5, 0)
@@ -546,25 +548,86 @@ def test_particle_palette_updates_per_body_and_representation(fluid_config):
         after = plotter.screenshot(return_img=True)[180:220, 100:300]
         assert np.any(before != after)
         assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
-        assert wall.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.23, 0.30, 0.75))
+        assert wall.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         assert controller.scalar_bars["WaterBody"].GetLookupTable() == water.GetMapper().GetLookupTable()
         controller.set_sphere_splats("WaterBody", True)
         rgba = controller.meshes["WaterBody"].point_data["_sphinxsim_colour_Pressure_rgba"]
         assert rgba[0, :3] / 255.0 == pytest.approx((0.267, 0.005, 0.329), abs=0.005)
         controller.set_colour("WaterBody", "Velocity")
-        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.23, 0.30, 0.75))
         controller.set_palette("WaterBody", "Grayscale")
         assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0, 0, 0))
         assert water.GetMapper().GetLookupTable().GetColor(1) == pytest.approx((1, 1, 1))
         controller.set_colour("WaterBody", None)
         controller.set_colour("WaterBody", "Pressure")
-        assert controller.palettes["WaterBody"] == "Grayscale"
+        assert controller.palettes[("Pressure", False)] == "Viridis"
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         water_mesh = controller.meshes["WaterBody"]
         controller.set_scene("run", fluid_config)
         controller.add_actor("WaterBody", water, water_mesh, initialized=True)
-        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0, 0, 0))
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         with pytest.raises(ValueError, match="Unknown particle color palette"):
             controller.set_palette("WaterBody", "invalid")
+    finally:
+        plotter.close()
+
+
+@requires_desktop
+def test_particle_variable_palette_and_range_share_by_name_and_type(fluid_config):
+    pv = pytest.importorskip("pyvista")
+    np = pytest.importorskip("numpy")
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    plotter = pv.Plotter(off_screen=True)
+    controller = ParticleVisibility(plotter)
+    controller.set_scene("run", fluid_config)
+    try:
+        meshes = {
+            "WaterBody": ([-2.0, 1.0], 4.0),
+            "WallBoundary": ([-8.0, 6.0], 10.0),
+        }
+        for body, (values, reference) in meshes.items():
+            mesh = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
+            mesh.point_data["Pressure"] = values
+            mesh.field_data["ScalingReference_Pressure"] = [reference]
+            actor = plotter.add_mesh(mesh, name=body, color="white")
+            controller.add_actor(body, actor, mesh, initialized=True)
+            controller.set_colour(body, "Pressure")
+
+        vector = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
+        vector.point_data["Pressure"] = [[0.0, 0.0], [3.0, 4.0]]
+        vector.field_data["ScalingReference_Pressure"] = [20.0]
+        vector_actor = plotter.add_mesh(vector, name="VectorBody", color="white")
+        controller.add_actor("VectorBody", vector_actor, vector, initialized=True)
+        controller.set_colour("VectorBody", "Pressure")
+        assert set(controller._all_scalar_bars()) == {
+            ("Pressure", False),
+            ("Pressure", True),
+        }
+
+        water = controller.actors["WaterBody"]
+        wall = controller.actors["WallBoundary"]
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-10.0, 10.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-10.0, 10.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
+
+        controller.set_palette("WaterBody", "Viridis")
+        assert controller.palettes[("Pressure", False)] == "Viridis"
+        assert water.GetMapper().GetLookupTable().GetColor(-10) == pytest.approx((0.267, 0.005, 0.329))
+        assert wall.GetMapper().GetLookupTable().GetColor(-10) == pytest.approx((0.267, 0.005, 0.329))
+        controller.set_palette("VectorBody", "Grayscale")
+        assert controller.palettes[("Pressure", True)] == "Grayscale"
+        assert vector_actor.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.0, 0.0, 0.0))
+
+        controller.rescale_to_current_range("WaterBody")
+        assert controller.rescale_ranges[("Pressure", False)] == pytest.approx((-8.0, 6.0))
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-8.0, 6.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-8.0, 6.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
+        controller.set_prescribed_range("WallBoundary", -3.0, 7.0)
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-3.0, 7.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-3.0, 7.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
     finally:
         plotter.close()
 
@@ -4065,7 +4128,12 @@ def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_conf
 
     bar = MagicMock()
     controller.actors["WaterBody"] = MagicMock()
+    controller.colouring["WaterBody"] = "Pressure"
+    controller.meshes["WaterBody"] = SimpleNamespace(
+        point_data={"Pressure": [0.0, 1.0]}
+    )
     controller.scalar_bars["WaterBody"] = bar
+    controller.scalar_bar_keys["WaterBody"] = ("Pressure", False)
     controller._layout_scalar_bars()
 
     bar.SetOrientationToHorizontal.assert_called()

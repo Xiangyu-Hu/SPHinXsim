@@ -504,8 +504,8 @@ def test_scalar_vector_mapping_and_clip_filtering_parity(tmp_path: Path) -> None
         clipped_bodies={"WaterBody"},
         clip_origins={"WaterBody": (0.2, 0.0, 0.0)},
         clip_normals={"WaterBody": (1.0, 0.0, 0.0)},
-        palettes={"WaterBody": "Viridis"},
-        rescale_ranges={("WaterBody", "Velocity"): (0.5, 6.0)},
+        palettes={("Velocity", True): "Viridis"},
+        rescale_ranges={("Velocity", True): (0.5, 6.0)},
     )
     bundle_dir = tmp_path / "bundle"
     info = export_cycles_scene_bundle(

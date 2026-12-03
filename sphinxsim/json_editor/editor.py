@@ -786,6 +786,10 @@ class JsonEditorMixin:
         settings_menu = QtWidgets.QMenu(tree.header())
         settings_menu.setObjectName("sphinxsim-json-editor-settings-menu")
         settings_menu.setStyleSheet(context_menu.styleSheet())
+        settings_property_menu = settings_menu.addMenu("Add Property")
+        settings_property_menu.setObjectName(
+            "sphinxsim-json-editor-add-root-property-menu"
+        )
         settings_actions = {
             operation: settings_menu.addAction(label)
             for operation, label in (
@@ -1548,6 +1552,21 @@ class JsonEditorMixin:
                 bool(editor_state["dirty"] or editor_state["undo_stack"])
             )
             settings_actions["reload"].setEnabled(True)
+            settings_property_menu.clear()
+            missing_root_fields = [
+                name
+                for name in SimulationConfig.model_fields
+                if name not in editor_state["payload"]
+            ]
+            for name in missing_root_fields:
+                action = settings_property_menu.addAction(_display_label(name))
+                action.setData(name)
+                action.triggered.connect(
+                    lambda _checked=False, field_name=name: add_property(
+                        (), field_name
+                    )
+                )
+            settings_property_menu.menuAction().setEnabled(bool(missing_root_fields))
 
         def apply_changes() -> None:
             active_config_path = editor_state["config_path"]
@@ -1766,6 +1785,7 @@ class JsonEditorMixin:
             "variant_menu": variant_menu,
             "settings_actions": settings_actions,
             "settings_menu": settings_menu,
+            "settings_property_menu": settings_property_menu,
             "set_simulation_actions": dock.set_simulation_actions,
             "set_render_actions": dock.set_render_actions,
             "config_path": lambda: editor_state["config_path"],

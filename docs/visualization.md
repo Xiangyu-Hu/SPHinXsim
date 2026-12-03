@@ -89,7 +89,7 @@ sphinxsim> load case.json
 sphinxsim> preview --with-particles   # generates particles & replays _ite_ relaxation frames
 sphinxsim> initialize-simulation      # builds/initializes retained instance & shows t=0
 sphinxsim> continue-to-run            # runs solver & polls latest VTP per body every 75 ms
-sphinxsim> replay                     # replays completed simulation frames (up to 25 FPS)
+sphinxsim> replay                     # replays simulation frames, including output from failed runs
 ```
 
 * `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command.

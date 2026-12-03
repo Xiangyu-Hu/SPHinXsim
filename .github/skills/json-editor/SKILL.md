@@ -41,6 +41,9 @@ and round-tripping behavior, or code that integrates with the editor.
 - Preserve sparse source JSON when saving: only apply actual edits, avoid adding
   schema defaults or omitted `null` values, and retain existing float text and
   object layout when possible.
+- The tree-header "Setting" menu offers omitted top-level schema fields through
+  "Add Property". Populate those entries through the existing schema-aware
+  property-add path so sparse JSON and undo behavior remain intact.
 - Keep validation before writing, preserve the current error/status feedback,
   and use the runtime's configured writer for saved content.
 - Preserve editor state behavior, including undo/revert, dirty-state handling,

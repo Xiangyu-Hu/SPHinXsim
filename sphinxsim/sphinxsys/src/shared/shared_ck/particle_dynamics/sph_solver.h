@@ -71,11 +71,11 @@ class EventScheduler
     UnsignedInt nextOrder_ = 0;
 };
 
-class IteravtiveStepper
+class IterativeStepper
 {
   public:
-    IteravtiveStepper() {};
-    virtual ~IteravtiveStepper() {};
+    IterativeStepper() {};
+    virtual ~IterativeStepper() {};
     bool isFirstComputingStep() const { return iteration_step_ == first_computing_step_; };
     UnsignedInt getIterationStep() const { return iteration_step_; };
     UnsignedInt incrementIterationStep() { return ++iteration_step_; };
@@ -87,7 +87,7 @@ class IteravtiveStepper
     UnsignedInt screening_interval_{100};
 };
 
-class TimeStepper : public IteravtiveStepper
+class TimeStepper : public IterativeStepper
 {
   public:
     TimeStepper(SPHSystem &sph_system);
@@ -97,6 +97,8 @@ class TimeStepper : public IteravtiveStepper
     bool isEndTime(Real end_time);
     void setPhysicalTime(Real time);
     Real getPhysicalTime();
+    void setInitialGlobalTimeStepSize(Real initial) { initial_global_dt_ = initial; };
+    bool isGlobalTimeStepSizeTooSmall(Real dt, Real abnormal_factor = 0.2);
     Real getGlobalTimeStepSize();
     Real getPhysicalTimeWithScalingRef();
     Real getGlobalTimeStepSizeWithScalingRef();
@@ -171,7 +173,8 @@ class TimeStepper : public IteravtiveStepper
     class TriggerByInterval
     {
       public:
-        TriggerByInterval(TimeStepper &time_stepper, Real initial_interval);
+        TriggerByInterval(TimeStepper &time_stepper, Real initial_interval = 0.0);
+        void resetInitialInterval(Real initial_interval);
         bool operator()(BaseDynamics<Real> &interval_evaluator);
         bool operator()();
         Real getInterval() const;
@@ -180,10 +183,11 @@ class TimeStepper : public IteravtiveStepper
 
       private:
         SingleVariable<Real> *sv_physical_time_;
-        Real present_time_, interval_;
+        Real initial_interval_, interval_;
+        Real present_time_;
     };
 
-    TriggerByInterval &addTriggerByInterval(Real initial_interval);
+    TriggerByInterval &addTriggerByInterval(Real initial_interval = 0.0);
     TriggerByPhysicalTime &addTriggerByPhysicalTime(Real trigger_time);
 
   private:
@@ -194,7 +198,7 @@ class TimeStepper : public IteravtiveStepper
     EventScheduler event_scheduler_;
     StdVec<TriggerByInterval *> interval_executers_;
     StdVec<TriggerByPhysicalTime *> physical_time_executers_;
-    Real global_dt_;
+    Real initial_global_dt_, global_dt_;
     SingleVariable<Real> *sv_physical_time_;
     UnsignedInt observation_interval_{200};
 };
@@ -216,7 +220,7 @@ class SPHSolver
     HostMethods &getHostMethodContainer();
     SequenceMethods &getSequenceMethodContainer();
     TimeStepper &getTimeStepper() { return time_stepper_; };
-    IteravtiveStepper &getIterativeStepper() { return time_stepper_; };
+    IterativeStepper &getIterativeStepper() { return time_stepper_; };
 
   protected:
     SPHSystem &sph_system_;

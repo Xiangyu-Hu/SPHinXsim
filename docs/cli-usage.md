@@ -154,7 +154,7 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 | `run --with-animation` | Run particle generation (`preview --with-particles`), `initialize-simulation`, and `continue-to-run` with live 75 ms VTP polling. |
 | `initialize-simulation` | Build and initialize the retained particle-preview simulation and display initial body snapshots. |
 | `continue-to-run` | Run the initialized simulation while refreshing each body's latest complete VTP every 75 ms. |
-| `replay` / `replay --relaxation` | Replay saved simulation snapshots (or `_ite_` particle-relaxation snapshots) at up to 25 FPS in the persistent Qt window. |
+| `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. |
 | `agent preview` / `agent attach ID` | Open or attach the persistent Qt preview window to a durable AgentCAE workflow. |
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |
 | `help` / `exit` | List commands or exit the shell. |

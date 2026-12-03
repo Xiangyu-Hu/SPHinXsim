@@ -114,10 +114,11 @@ def test_ordered_disjoint_and_contained_operations_remove_redundant_surfaces(tmp
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
-def test_partial_intersection_diagnoses_failure_and_does_not_reuse_previous_surface(tmp_path, dimension):
+@pytest.mark.parametrize("upper", [2., 3.], ids=["touching", "intersecting"])
+def test_partial_intersection_diagnoses_failure_and_does_not_reuse_previous_surface(tmp_path, dimension, upper):
     config = configuration(dimension)
     build(config, tmp_path, dimension)
-    config["geometries"]["shapes"][1]["upper_bound"] = [3.] * dimension
+    config["geometries"]["shapes"][1]["upper_bound"] = [upper] * dimension
     output, representations, _ = build(config, tmp_path, dimension)
     assert representations["Wall"]["representation"] == "unsupported"
     assert "Intersecting" in representations["Wall"]["message"]
@@ -179,6 +180,23 @@ def test_invalid_thickness_is_rejected_at_configuration_admission(thickness):
     from sphinxsim.config.schemas import ShapeConfig
     with pytest.raises(ValueError, match="thickness"):
         ShapeConfig(name="Offset", type="extrude_shape", original="Outer", thickness=thickness)
+
+
+def test_compiled_offset_units_keep_reference_semantics_and_reject_time_units(tmp_path):
+    from sphinxsim.runtime.physics import compile_config
+    config = configuration()
+    config["geometries"]["shapes"].append({"name": "Offset", "type": "extrude_shape",
+        "original": "Outer", "thickness": {"value": 10, "unit": "cm"}})
+    spec = {"version": 1, "configuration": config}
+    compiled, _ = compile_config(spec)
+    assert compiled["geometries"]["shapes"][-1]["thickness"] == pytest.approx(.1)
+    _, representations, bounds = build(compiled, tmp_path, 3)
+    assert representations["Offset"]["representation"] == "reference"
+    assert representations["Offset"]["thickness"] == pytest.approx(.1)
+    assert bounds["Offset"][1][0] == pytest.approx(2.1)
+    config["geometries"]["shapes"][-1]["thickness"]["unit"] = "s"
+    with pytest.raises(ValueError, match="incompatible unit"):
+        compile_config(spec)
 
 
 @pytest.mark.parametrize("dimension", [2, 3])

@@ -237,6 +237,12 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
     region["transform"]["translation"] = region["transform"]["translation"][:2]
     region["transform"].pop("rotation_axis")
     payload["gravity"] = [0., -9.81]
+    payload["geometries"]["shapes"] += [
+        {"name": "Crossing", "type": "bounding_box", "lower_bound": [1., 1.], "upper_bound": [3., 3.]},
+        {"name": "Unavailable", "type": "complex_shape", "sub_shapes": ["Outer", "Crossing"], "operations": ["union", "subtraction"]},
+        {"name": "Empty", "type": "complex_shape", "sub_shapes": ["Inner", "Outer"], "operations": ["union", "subtraction"]},
+        {"name": "Offset", "type": "extrude_shape", "original": "Outer", "thickness": .1},
+    ]
     config = SimulationConfig(**payload)
     path = tmp_path / "config.json"
     saved = config.model_dump_json(exclude_none=True)
@@ -248,6 +254,15 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         visualizer = runtime._preview_visualizer
         app = QtWidgets.QApplication.instance()
         app.processEvents()
+        tree = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility").widget()
+        rows = {tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole): tree.topLevelItem(i)
+                for i in range(tree.topLevelItemCount())}
+        # A visible auxiliary shape must explain why no mesh is drawn, rather
+        # than making unsupported output indistinguishable from an empty result.
+        assert "surface unavailable" in rows["shape:Unavailable"].text(0)
+        assert "Intersecting or touching" in rows["shape:Unavailable"].toolTip(0)
+        assert "empty geometry" in rows["shape:Empty"].text(0)
+        assert "reference surface" in rows["shape:Offset"].text(0)
 
         def toggle(key):
             dock = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")

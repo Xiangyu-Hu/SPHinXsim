@@ -304,6 +304,9 @@ class ConfigVisualizer:
             for key, label in self._visibility_items.items():
                 item = QtWidgets.QTreeWidgetItem(tree, [label])
                 item.setData(0, QtCore.Qt.ItemDataRole.UserRole, key)
+                representation = self._surface_representations.get(key.removeprefix("shape:"), {}) if key.startswith("shape:") else {}
+                if representation.get("message"):
+                    item.setToolTip(0, representation["message"])
                 item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.visibility[key] else QtCore.Qt.CheckState.Unchecked)
             def changed(item, _column):
                 self.set_visibility(item.data(0, QtCore.Qt.ItemDataRole.UserRole), item.checkState(0) == QtCore.Qt.CheckState.Checked)
@@ -896,7 +899,15 @@ class ConfigVisualizer:
         self._visibility_items = {}
         for shape in config.geometries.shapes:
             key = f"shape:{shape.name}"
-            self._visibility_items[key] = ("Body: " if shape.name in body_names else "Shape: ") + shape.name
+            label = ("Body: " if shape.name in body_names else "Shape: ") + shape.name
+            representation = self._surface_representations.get(shape.name, {})
+            if representation.get("representation") == "unsupported":
+                label += " (surface unavailable)"
+            elif representation.get("empty"):
+                label += " (empty geometry)"
+            elif representation.get("representation") == "reference":
+                label += " (reference surface)"
+            self._visibility_items[key] = label
             self.visibility.setdefault(key, shape.name in body_names or shape.name not in referenced)
         for ob in config.geometries.oriented_boxes:
             key = f"box:{ob.name}"

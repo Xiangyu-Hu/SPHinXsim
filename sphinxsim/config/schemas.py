@@ -250,8 +250,8 @@ class ShapeConfig(BaseModel):
     transform: Optional[TransformConfig] = None
 
     original: Optional[str] = None
-    expansion: Optional[float] = Field(default=None, gt=0)
-    thickness: float | Literal["boundary"] | None = None
+    expansion: Optional[float] = Field(default=None, gt=0, description="expanded_box only: enlarge a box by this length on each side; not a general surface-normal offset")
+    thickness: float | Literal["boundary"] | None = Field(default=None, description="extrude_shape only: signed surface-normal offset (positive outward, negative inward), or boundary for four particle spacings; preview displays the original reference surface")
 
     sub_shapes: Optional[List[str]] = None
     operations: Optional[List[GeometricOperationType]] = None

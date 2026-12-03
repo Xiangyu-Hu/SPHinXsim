@@ -48,6 +48,11 @@ Each shape and oriented box is labelled with an annotation that includes:
 
 ## Composite surfaces and offset references
 
+The visibility list distinguishes reference surfaces, empty geometry and
+unavailable surfaces, including auxiliary shapes. Hover an unavailable item to
+read its native diagnostic; an enabled checkbox alone does not mean a surface
+could be drawn.
+
 `complex_shape` exports the final filled region in 2D and the final boundary
 mesh in 3D for ordered union/subtraction of disjoint or strictly contained
 components. Internal union faces are omitted; subtraction cavities have inward
@@ -67,6 +72,9 @@ thickness and direction. The original shape name remains stable. Positive
 thickness expands, negative thickness contracts, and `"boundary"` resolves to
 four particle spacings. Finite integer and floating-point thickness values are
 accepted; numeric strings, booleans and arbitrary strings are rejected.
+The configuration compiler also accepts explicit length quantities such as
+`{"value": 10, "unit": "cm"}` for thickness. `expanded_box` instead enlarges
+a box on each side and must not be substituted for a general normal offset.
 
 Actual offset geometry still comes from the existing level-set particle
 generation/relaxation algorithm. A composite depending on an offset also displays

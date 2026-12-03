@@ -22,6 +22,7 @@ import copy
 import glob
 import json
 import os
+import queue
 import shlex
 import subprocess
 import sys
@@ -57,18 +58,21 @@ from pydantic import ValidationError
 from sphinxsim.bindings.loader import load_sphinxsys_core_nd
 from sphinxsim.config.schemas import PhysicalCorrectionWarning, SimulationConfig
 from sphinxsim.config.update_patch import UpdatePatch, apply_update_patch
-from sphinxsim.json_format import (
-    find_prettier_options,
-    format_json,
-    load_json_preserving_floats,
-    object_layout,
+from sphinxsim.json_editor import (
+    _apply_payload_diff,
+    _config_spatial_dim,
+    _new_json_editor_list_item,
 )
 from sphinxsim.llm import get_llm
 from sphinxsim.llm.common import LLMRepairWarning, dump_simulation_config_json
+from sphinxsim.visualization.preview_runtime import (
+    _ShellPreviewRuntime,
+    _remove_temporary_file,
+    _write_validated_config,
+)
 
 # Convert PROJECT_ROOT to Path after imports
 PROJECT_ROOT = Path(PROJECT_ROOT)
-_LIVE_PREVIEW_MAX_FPS = 25
 
 __version__ = "0.1.0"  # Keep in sync with sphinxsim/__init__.py
 
@@ -83,85 +87,95 @@ def _load_config(path: Path) -> Tuple[SimulationConfig | None, int]:
     Returns ``(config, 0)`` on success or ``(None, 1)`` after printing an
     error message to stderr.
     """
+    try:
+        path = path.expanduser()
+    except (OSError, RuntimeError) as exc:
+        print(f"Invalid config file path {path}: {exc}", file=sys.stderr)
+        return None, 1
+
     # Prefer user-provided relative paths from the current working directory.
-    # Fall back to .build-temp for backward compatibility with existing workflows.
+    # Fall back to .build-temp only when the file exists there.
     if not path.is_absolute():
         cwd_path = Path.cwd() / path
         build_temp_path = PROJECT_ROOT / ".build-temp" / path
-        path = cwd_path if cwd_path.exists() else build_temp_path
-    
-    if not path.exists():
+        try:
+            use_build_temp = not cwd_path.exists() and build_temp_path.exists()
+        except OSError:
+            use_build_temp = False
+        path = build_temp_path if use_build_temp else cwd_path
+
+    try:
+        exists = path.exists()
+        is_dir = exists and path.is_dir()
+    except OSError as exc:
+        print(f"Invalid or inaccessible path {path}: {exc}", file=sys.stderr)
+        return None, 1
+
+    if not exists:
         print(f"File not found: {path}", file=sys.stderr)
         return None, 1
+    if is_dir:
+        print(f"Path is a directory, expected a JSON config file: {path}", file=sys.stderr)
+        try:
+            candidates = sorted(p.name for p in path.glob("*.json") if p.is_file())
+        except OSError:
+            candidates = []
+        if candidates:
+            shown = ", ".join(candidates[:5])
+            more = f" (+{len(candidates) - 5} more)" if len(candidates) > 5 else ""
+            print(f"Available JSON files in {path}: {shown}{more}", file=sys.stderr)
+        return None, 1
+
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         from sphinxsim.runtime.physics import check_config
         normalized, _ = check_config(data)
         return SimulationConfig(**normalized), 0
+    except UnicodeDecodeError as exc:
+        print(f"Cannot decode config file {path} as UTF-8: {exc}", file=sys.stderr)
+        return None, 1
+    except OSError as exc:
+        print(f"Cannot read config file {path}: {exc}", file=sys.stderr)
+        return None, 1
     except json.JSONDecodeError as exc:
         print(f"Invalid JSON: {exc}", file=sys.stderr)
         return None, 1
-    except (ValidationError, ValueError) as exc:
+    except (ValidationError, ValueError, KeyError, TypeError) as exc:
         print(f"Config validation failed:\n{exc}", file=sys.stderr)
+        return None, 1
+    except Exception as exc:
+        print(f"Unexpected error loading config {path}: {exc}", file=sys.stderr)
         return None, 1
 
 
-def _apply_payload_diff(raw: Any, base: Any, edited: Any) -> Any:
-    """Return *raw* with only the differences between *base* and *edited* applied."""
-    if base == edited:
-        return raw
-    if isinstance(raw, dict) and isinstance(base, dict) and isinstance(edited, dict):
-        result = dict(raw)
-        for key, value in edited.items():
-            if key not in base:
-                result[key] = value
-            elif key not in raw:
-                if value != base[key]:
-                    result[key] = value
-            else:
-                result[key] = _apply_payload_diff(raw[key], base[key], value)
-        for key in base:
-            if key not in edited:
-                result.pop(key, None)
-        return result
+def _read_shell_input(prompt: str, preview_runtime: _ShellPreviewRuntime) -> str:
+    """Read shell input while servicing Qt events for a persistent preview."""
     if (
-        isinstance(raw, list)
-        and isinstance(base, list)
-        and isinstance(edited, list)
-        and len(raw) == len(base) == len(edited)
+        preview_runtime.plotter is None
+        or not preview_runtime._using_background_plotter
     ):
-        return [_apply_payload_diff(r, b, e) for r, b, e in zip(raw, base, edited)]
-    return edited
+        return input(prompt)
 
+    result: queue.Queue[tuple[str | None, Exception | None]] = queue.Queue(maxsize=1)
 
-def _write_validated_config(
-    path: Path, config: SimulationConfig, content: str | None = None
-) -> str:
-    """Atomically replace *path* with *content* (default: canonical validated JSON)."""
-    if content is None:
-        content = dump_simulation_config_json(config, indent=2)
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="",
-            suffix=".json",
-            prefix=f".{path.stem}.",
-            dir=path.parent,
-            delete=False,
-        ) as temporary_file:
-            temporary_file.write(content)
-            temporary_path = Path(temporary_file.name)
-        os.replace(temporary_path, path)
-    except Exception:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        raise
-    return content
+    def read_input() -> None:
+        try:
+            result.put((input(prompt), None))
+        except Exception as exc:
+            result.put((None, exc))
+
+    Thread(target=read_input, daemon=True).start()
+    while True:
+        try:
+            line, error = result.get(timeout=0.01)
+        except queue.Empty:
+            preview_runtime.pump_ui_events()
+            continue
+        if error is not None:
+            raise error
+        if line is None:
+            raise RuntimeError("Shell input returned no command.")
+        return line
 
 
 def _short_repr(value: Any, max_len: int = 80) -> str:
@@ -211,139 +225,6 @@ def _print_update_summary(before_cfg: SimulationConfig, after_cfg: SimulationCon
         print(f"  - ... and {len(changes) - 12} more changes")
 
 
-def _config_spatial_dim(config: SimulationConfig) -> int:
-    """Infer whether a validated config should use the 2-D or 3-D native module."""
-    geo = config.geometries
-
-    if geo.system_domain is not None:
-        return len(geo.system_domain.lower_bound)
-
-    if config.gravity is not None:
-        return len(config.gravity)
-
-    for constraint in config.body_constraints:
-        if constraint.type.value == "simbody":
-            if (constraint.mobilized_body or "").lower() == "planar":
-                return 2
-            if constraint.velocity is not None:
-                return len(constraint.velocity)
-
-    for shape in geo.shapes:
-        for vec in (shape.lower_bound, shape.upper_bound, shape.half_size):
-            if vec is not None:
-                return len(vec)
-        if shape.transform is not None:
-            return len(shape.transform.translation)
-        if shape.translation is not None:
-            return len(shape.translation)
-
-    for oriented_box in geo.oriented_boxes:
-        for vec in (oriented_box.center, oriented_box.normal, oriented_box.half_size):
-            if vec is not None:
-                return len(vec)
-        if oriented_box.transform is not None:
-            return len(oriented_box.transform.translation)
-
-    return 3
-
-
-def _new_json_editor_list_item(path: tuple[Any, ...], spatial_dim: int) -> Any:
-    """Return an editable starter value for an empty JSON editor list."""
-    normalized_path = tuple(part for part in path if not isinstance(part, int))
-    vector = [0.0] * spatial_dim
-    unit_vector = [1.0] * spatial_dim
-    transform = {
-        "translation": vector,
-        "rotation_angle": 0.0,
-    }
-    if spatial_dim == 3:
-        transform["rotation_axis"] = [0.0, 0.0, 1.0]
-
-    templates: dict[tuple[Any, ...], Any] = {
-        ("characteristic_dimensions",): {
-            "name": "Length",
-            "value": 1.0,
-            "hint": "Characteristic length",
-        },
-        ("geometries", "primitives"): {
-            "name": "New primitive",
-            "type": "box",
-            "half_size": unit_vector,
-            "transform": transform,
-        },
-        ("geometries", "shapes"): {
-            "name": "New shape",
-            "type": "bounding_box",
-            "lower_bound": vector,
-            "upper_bound": unit_vector,
-        },
-        ("geometries", "shapes", "polygons"): {
-            "operation": "union",
-            "type": "bounding_box",
-            "lower_bound": vector,
-            "upper_bound": unit_vector,
-        },
-        ("geometries", "oriented_boxes"): {
-            "name": "New region",
-            "type": "region",
-            "half_size": unit_vector,
-            "transform": transform,
-        },
-        ("particle_generation", "settings", "bodies"): {"name": "New body"},
-        ("particle_generation", "settings", "relaxation_constraints"): {
-            "body_name": "",
-            "oriented_box": "",
-            "type": "",
-        },
-        ("fluid_bodies",): {
-            "name": "New fluid body",
-            "material": {"type": "weakly_compressible_fluid", "density": 1000.0},
-        },
-        ("continuum_bodies",): {
-            "name": "New continuum body",
-            "material": {
-                "type": "general_continuum",
-                "density": 1000.0,
-                "sound_speed": 100.0,
-                "youngs_modulus": 1000000.0,
-                "poisson_ratio": 0.3,
-            },
-        },
-        ("solid_bodies",): {
-            "name": "New solid body",
-            "material": {"type": "rigid_body"},
-        },
-        ("observers",): {
-            "name": "New observer",
-            "observed_body": "",
-            "variable": {"real_type": "Pressure"},
-            "positions": [vector],
-        },
-        ("fluid_boundary_conditions",): {
-            "body_name": "",
-            "oriented_box": "",
-            "type": "emitter",
-            "inflow_speed": 1.0,
-        },
-        ("body_constraints",): {"body_name": "", "type": "fixed"},
-        ("initial_conditions",): {
-            "body_name": "",
-            "assignments": [{"variable": {"real_type": "Pressure"}, "value": 0.0}],
-        },
-        ("initial_conditions", "assignments"): {
-            "variable": {"real_type": "Pressure"},
-            "value": 0.0,
-        },
-        ("extra_state_recording",): {
-            "name": "New recording",
-            "variables": [{"real_type": ["Pressure"]}],
-        },
-        ("extra_state_recording", "variables"): {"real_type": ["Pressure"]},
-        ("energy_recording",): {"name": "New energy recording", "body": ""},
-    }
-    return copy.deepcopy(templates.get(normalized_path, {}))
-
-
 # ---------------------------------------------------------------------------
 # Sub-command handlers
 # ---------------------------------------------------------------------------
@@ -373,11 +254,14 @@ def _generate_with_physical_correction_feedback(llm: Any, description: str) -> A
 
 def cmd_generate(args: argparse.Namespace) -> int:
     """Generate a SimulationConfig from a natural-language *description*."""
-    llm = get_llm()
     try:
+        llm = get_llm()
         config = _generate_with_physical_correction_feedback(llm, args.description)
     except (ValueError, ValidationError) as exc:
         print(f"Error generating config: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Unexpected error generating config: {exc}", file=sys.stderr)
         return 1
 
     output = dump_simulation_config_json(config, indent=2)
@@ -404,8 +288,8 @@ def cmd_update(args: argparse.Namespace) -> int:
         return rc
     assert config is not None
 
-    llm = get_llm()
     try:
+        llm = get_llm()
         if not hasattr(llm, "update"):
             print(
                 "The selected LLM provider does not support config updates. "
@@ -556,29 +440,41 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("   ninja -C ../../build-integrated", file=sys.stderr)
         return 1
 
-    if not config_path.is_absolute():
-        config_path = PROJECT_ROOT / ".build-temp" / config_path
+    config_path = _resolve_preview_config_path(str(config_path)).resolve()
 
     # Write the Pydantic-validated config to a temp file before passing to C++.
-    validated_config_path: str | None = None
-    tmp_cfg = tempfile.NamedTemporaryFile(
-        mode="w", suffix=".json", delete=False, prefix="sphinxsim_run_",
-        dir=str(config_path.parent),
-    )
+    validated_config_path: Path | None = None
+    config_written = False
     try:
-        tmp_cfg.write(config.model_dump_json(indent=2, exclude_none=True))
-        tmp_cfg.close()
-        validated_config_path = tmp_cfg.name
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".json",
+            delete=False,
+            prefix="sphinxsim_run_",
+            dir=str(config_path.parent),
+        ) as tmp_cfg:
+            validated_config_path = Path(tmp_cfg.name)
+            tmp_cfg.write(config.model_dump_json(indent=2, exclude_none=True))
+        config_written = True
     except OSError as exc:
         print(f"Error writing validated config: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if not config_written:
+            _remove_temporary_file(validated_config_path, "validated run config")
 
+    assert validated_config_path is not None
     try:
-        sim = sph.SPHSimulation(validated_config_path)
+        sim = sph.SPHSimulation(str(validated_config_path))
         print(f"Preview runtime config written to: {validated_config_path}")
 
-        # Create temp directory in project root, not relative to cwd
-        output_dir = PROJECT_ROOT / ".build-temp" / "test_simulation"
+        # Preserve the legacy shared root unless an isolated run directory is requested.
+        requested_output_dir = getattr(args, "output_dir", None)
+        output_dir = (
+            Path(requested_output_dir).resolve()
+            if requested_output_dir
+            else PROJECT_ROOT / ".build-temp" / "test_simulation"
+        )
         output_dir.mkdir(exist_ok=True, parents=True)
         sim.resetOutputRoot(str(output_dir))
         print(f"📁 Now, the output folder is changed to: {output_dir}")
@@ -612,8 +508,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"   Run config: {config_path}")
 
         # Show output location
-        safe_name = first_body_name.replace(' ', '_').replace('/', '_')[:50]
-        output_dir = PROJECT_ROOT / ".build-temp" / "simulations" / safe_name
+        # Keep output_dir unchanged: it is the actual root passed to SPHinXsys.
         print(f"\n📁 Simulation output saved to:")
         print(f"   {output_dir}")
 
@@ -644,15 +539,64 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     finally:
         # Always clean up the validated temp config.
-        if validated_config_path:
-            try:
-                os.unlink(validated_config_path)
-            except OSError:
-                pass
+        _remove_temporary_file(validated_config_path, "validated run config")
 
 
 def cmd_preview(args: argparse.Namespace) -> int:
-    """Render an interactive geometry/BC preview of a JSON config file."""
+    """Render an interactive geometry/BC preview (or Cycles render/bundle) of a JSON config file."""
+    renderer = str(getattr(args, "renderer", "vtk") or "vtk").strip().lower()
+    save_bundle = getattr(args, "save_bundle", None)
+    save_blend = getattr(args, "save_blend", None)
+    screenshot_path = getattr(args, "screenshot", None)
+    with_particles = getattr(args, "with_particles", False)
+    use_cycles = renderer == "cycles" or save_bundle is not None or save_blend is not None
+
+    config_path = Path(args.config_file)
+    config, rc = _load_config(config_path)
+    if rc != 0:
+        return rc
+    assert config is not None
+    resolved_config_path = _resolve_preview_config_path(args.config_file)
+
+    if use_cycles:
+        if screenshot_path is None and save_bundle is None and save_blend is None:
+            print(
+                "❌ Cycles preview requires at least one output target: "
+                "--screenshot FILE, --save-bundle DIR, or --save-blend FILE.",
+                file=sys.stderr,
+            )
+            return 1
+        from sphinxsim.visualization.cycles_runner import render_preview_with_cycles
+
+        print(f"🖼  Building Blender Cycles preview for: {resolved_config_path}")
+        try:
+            rendered = render_preview_with_cycles(
+                config,
+                resolved_config_path,
+                project_root=PROJECT_ROOT,
+                screenshot_path=screenshot_path,
+                save_bundle=save_bundle,
+                save_blend=save_blend,
+                with_particles=with_particles,
+                samples=int(getattr(args, "samples", 64)),
+                resolution=getattr(args, "resolution", None),
+                fluid_surface=bool(getattr(args, "fluid_surface", False)),
+                transparent_bg=bool(getattr(args, "transparent_bg", False)),
+                apply_overlay=not bool(getattr(args, "no_overlay", False)),
+                blender_executable=getattr(args, "blender", None),
+            )
+        except Exception as exc:
+            print(f"❌ Cycles preview failed: {exc}", file=sys.stderr)
+            return 1
+        if rendered.get("bundle_dir"):
+            print(f"📦 Cycles scene bundle saved to: {rendered['bundle_dir']}")
+            print(f"   Render command: {rendered['render_command']}")
+        if rendered.get("saved_blend"):
+            print(f"🧱 Blender project saved to: {rendered['saved_blend']}")
+        if rendered.get("file"):
+            print(f"📸 Cycles render saved to: {rendered['file']}")
+        return 0
+
     try:
         import pyvista  # noqa: F401
     except ImportError:
@@ -663,23 +607,43 @@ def cmd_preview(args: argparse.Namespace) -> int:
         )
         return 1
 
-    config_path = Path(args.config_file)
-    config, rc = _load_config(config_path)
-    if rc != 0:
-        return rc
-    assert config is not None
-
-    resolved_config_path = _resolve_preview_config_path(args.config_file)
-
     from sphinxsim.visualization.preview import ConfigVisualizer
 
     off_screen = getattr(args, "off_screen", False)
-    screenshot_path = getattr(args, "screenshot", None)
-    with_particles = getattr(args, "with_particles", False)
+    watch_mode = getattr(args, "watch", False)
+    watch_output_dir = getattr(args, "watch_output_dir", None)
 
     # Screenshot mode implies off-screen rendering.
     if screenshot_path:
         off_screen = True
+
+    if watch_mode and not off_screen:
+        runtime = _ShellPreviewRuntime()
+        rc = runtime.show_or_update(
+            config,
+            resolved_config_path=resolved_config_path,
+            with_particles=with_particles,
+        )
+        if rc != 0:
+            return rc
+        out_dir = Path(watch_output_dir).resolve() if watch_output_dir else None
+        runtime.start_file_watch(
+            resolved_config_path,
+            config=config,
+            output_dir=out_dir,
+            with_particles=with_particles,
+        )
+        print(f"👀 Watching {resolved_config_path} for changes...")
+        if runtime._using_background_plotter and runtime.plotter is not None:
+            try:
+                from qtpy import QtWidgets
+
+                app = QtWidgets.QApplication.instance()
+                if app is not None:
+                    return int(app.exec())
+            except ImportError:
+                pass
+        return 0
 
     print(f"🖼  Building configuration preview for: {resolved_config_path}")
     print("   Building C++ geometry; bounds cache fallback will be used if VTP meshes are unavailable.")
@@ -739,15 +703,14 @@ def cmd_explore(args: argparse.Namespace) -> int:
         print("question must not be empty", file=sys.stderr)
         return 1
 
-    llm = get_llm()
-    if not hasattr(llm, "explore"):
-        print(
-            "The selected LLM provider does not support schema exploration.",
-            file=sys.stderr,
-        )
-        return 1
-
     try:
+        llm = get_llm()
+        if not hasattr(llm, "explore"):
+            print(
+                "The selected LLM provider does not support schema exploration.",
+                file=sys.stderr,
+            )
+            return 1
         answer = llm.explore(question, context=_schema_explore_context())
     except Exception as exc:
         print(f"Error exploring schema: {exc}", file=sys.stderr)
@@ -758,16 +721,335 @@ def cmd_explore(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_templates(args: argparse.Namespace) -> int:
+    """List verified 2D and 3D reference templates."""
+    from sphinxsim.templates import list_templates
+
+    items = list_templates(PROJECT_ROOT)
+    if not items:
+        print("No reference templates found.", file=sys.stderr)
+        return 1
+    print(f"Available reference templates ({len(items)}):")
+    for item in items:
+        assets = f" [assets: {', '.join(item['assets'])}]" if item["assets"] else ""
+        bodies = ", ".join(item["bodies"])
+        print(
+            f"  {item['id']:<28} {item['dimension']}D  {item['simulation_type']:<20} "
+            f"bodies: {bodies}{assets}"
+        )
+    return 0
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Initialize a configuration file from a verified reference template."""
+    from sphinxsim.templates import init_template
+
+    try:
+        result = init_template(
+            args.template,
+            Path(args.config_file),
+            project_root=PROJECT_ROOT,
+            overwrite=bool(getattr(args, "overwrite", False)),
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Error initializing template: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"✅ Initialized {result['template']} ({result['dimension']}D {result['simulation_type']}) "
+        f"-> {result['config_file']}"
+    )
+    if result["assets"]:
+        print(f"   Staged assets: {', '.join(result['assets'])}")
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Restore a configuration file atomically from its .bak backup."""
+    from sphinxsim.operations import Operations
+
+    config_path = _resolve_preview_config_path(args.config_file).resolve()
+    if not config_path.is_file():
+        print(f"File not found: {config_path}", file=sys.stderr)
+        return 1
+    root = _workspace_root_for(config_path, getattr(args, "root", None))
+    try:
+        ops = Operations(root)
+        result = ops.call(
+            "config_restore",
+            {
+                "config_file": config_path.relative_to(root).as_posix(),
+                "dry_run": bool(getattr(args, "dry_run", False)),
+            },
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Error restoring config: {exc}", file=sys.stderr)
+        return 1
+
+    action = "Dry run restore for" if result["dry_run"] else "✅ Restored"
+    print(f"{action} {config_path} from {result['backup_file']}")
+    if result["diff"]:
+        print(result["diff"].rstrip())
+    return 0
+
+
+def cmd_results(args: argparse.Namespace) -> int:
+    """Summarize VTP frames, observer/energy .dat files, and optional screenshots."""
+    from sphinxsim.results import AnalysisError, render_run_results, summarize_run_results
+
+    config_path = _resolve_preview_config_path(args.config_file)
+    output_dir = (
+        Path(args.output_dir).resolve()
+        if getattr(args, "output_dir", None)
+        else PROJECT_ROOT / ".build-temp" / "test_simulation"
+    )
+    try:
+        summary = summarize_run_results(config_path, output_dir)
+        rendered = None
+        has_render_target = any(
+            getattr(args, attr, None) is not None
+            for attr in ("screenshot", "save_bundle", "save_blend")
+        )
+        if getattr(args, "renderer", "vtk") == "cycles" and not has_render_target:
+            raise ValueError(
+                "--renderer cycles requires --screenshot FILE, --save-bundle DIR, or --save-blend FILE"
+            )
+        if has_render_target:
+            rendered = render_run_results(
+                config_path,
+                output_dir,
+                Path(args.screenshot) if getattr(args, "screenshot", None) else None,
+                color_by=getattr(args, "color_by", None),
+                frame=getattr(args, "frame", None) or "latest",
+                project_root=PROJECT_ROOT,
+                renderer=getattr(args, "renderer", "vtk") or "vtk",
+                samples=int(getattr(args, "samples", 64)),
+                resolution=getattr(args, "resolution", None),
+                fluid_surface=bool(getattr(args, "fluid_surface", False)),
+                transparent_bg=bool(getattr(args, "transparent_bg", False)),
+                apply_overlay=not bool(getattr(args, "no_overlay", False)),
+                save_bundle=getattr(args, "save_bundle", None),
+                save_blend=getattr(args, "save_blend", None),
+                blender_executable=getattr(args, "blender", None),
+            )
+    except (AnalysisError, ImportError, OSError, ValueError, RuntimeError) as exc:
+        print(f"Error inspecting results: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"📊 Results summary for {summary['config_file']}")
+    print(f"   Output directory: {summary['output_dir']}")
+    print(f"   Quality state:    {summary['quality'].get('state', 'unknown')}")
+    for body_name, info in summary["bodies"].items():
+        line = (
+            f"   - {body_name} ({info['kind']}): "
+            f"{info['solver_frames']} solver frames, "
+            f"{info['relaxation_frames']} relaxation frames"
+        )
+        if info.get("solver_frames"):
+            line += f", t=[{info['first_time']:g}, {info['last_time']:g}]"
+            if "particle_count" in info:
+                line += f", N={info['particle_count']}"
+            if info.get("bounds_min") is not None:
+                line += f", bounds={info['bounds_min']}..{info['bounds_max']}"
+        print(line)
+        if info.get("fields"):
+            print(f"       fields: {', '.join(info['fields'])}")
+    if summary["time_series"]:
+        print("   Time-series (.dat):")
+        for ts in summary["time_series"]:
+            cols = ", ".join(
+                f"{col}=[min={vals['min']:g}, max={vals['max']:g}, final={vals['final']:g}]"
+                for col, vals in ts["series"].items()
+            )
+            print(
+                f"     - {ts['file']} ({ts['rows']} rows, "
+                f"t=[{ts['start_time']:g}, {ts['end_time']:g}]): {cols}"
+            )
+    for finding in summary["quality"].get("findings", []):
+        print(f"   ⚠️ [{finding.get('code')}] {finding.get('body', '')}: {finding.get('message')}")
+    if rendered is not None:
+        if rendered.get("bundle_dir"):
+            print(f"📦 Cycles scene bundle saved to: {rendered['bundle_dir']}")
+            if rendered.get("render_command"):
+                print(f"   Render command: {rendered['render_command']}")
+        if rendered.get("saved_blend"):
+            print(f"🧱 Blender project saved to: {rendered['saved_blend']}")
+        if rendered.get("file"):
+            label = "Cycles render" if rendered.get("renderer") == "cycles" else "Result screenshot"
+            print(f"📸 {label} saved to: {rendered['file']}")
+    return 0
+
+
+def _workspace_root_for(
+    config_path: Path | None,
+    explicit_root: str | Path | None = None,
+) -> Path:
+    if explicit_root is not None:
+        return Path(explicit_root).resolve()
+    cwd = Path.cwd().resolve()
+    if config_path is not None:
+        resolved = config_path.resolve()
+        if not resolved.is_relative_to(cwd):
+            return resolved.parent
+    return cwd
+
+
+def _run_agentic_turn(
+    prompt: str,
+    *,
+    root: Path,
+    config_path: Path | None = None,
+    output_dir: Path | None = None,
+    dry_run: bool = False,
+    messages: list[dict[str, Any]] | None = None,
+    prior_observations: list[dict[str, Any]] | None = None,
+    as_json: bool = False,
+    backend: Any | None = None,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    from sphinxsim.llm import normalize_llm_provider
+    from sphinxsim.llm.mcp_tools import InProcessOperationsClient, MCPToolConversation
+
+    provider = normalize_llm_provider()
+    llm = get_llm(provider)
+    client = InProcessOperationsClient(root, read_only=dry_run)
+
+    history = list(
+        messages
+        or [
+            {
+                "role": "system",
+                "content": (
+                    "You are the SPHinXsim CLI assistant. JSON configuration files on disk "
+                    "are the single source of truth. Use the discovered SPHinXsim operations "
+                    "to inspect templates/capabilities/docs, read or patch config.json, "
+                    "validate inputs, submit/wait/inspect jobs, and summarize VTP/.dat results. "
+                    "Report exact file paths and numerical evidence."
+                ),
+            }
+        ]
+    )
+    history.append({"role": "user", "content": prompt})
+
+    ctx_payload: dict[str, Any] = {
+        "workspace_root": str(root),
+        "dry_run": dry_run,
+    }
+    if config_path is not None and config_path.resolve().is_relative_to(root):
+        rel_cfg = config_path.resolve().relative_to(root).as_posix()
+        ctx_payload["active_config_file"] = rel_cfg
+        if config_path.is_file():
+            try:
+                from sphinxsim.config.migrations import migrate_legacy_configuration
+                from sphinxsim.runtime.physics import check_config
+
+                normalized, _ = check_config(
+                    migrate_legacy_configuration(json.loads(config_path.read_text(encoding="utf-8")))
+                )
+                SimulationConfig.model_validate(normalized)
+                ctx_payload["active_config_valid"] = True
+            except Exception as exc:
+                ctx_payload["active_config_valid"] = False
+                ctx_payload["active_config_error"] = f"{type(exc).__name__}: {exc}"
+    if output_dir is not None and output_dir.resolve().is_relative_to(root):
+        ctx_payload["active_output_dir"] = output_dir.resolve().relative_to(root).as_posix()
+    last_job = root / ".sphinxsim" / "last-job.json"
+    if last_job.is_file():
+        try:
+            ctx_payload["last_job_reference"] = json.loads(last_job.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    step_stream = sys.stderr if as_json else sys.stdout
+
+    def on_step(tool_name: str, tool_args: dict[str, Any], outcome: dict[str, Any]) -> None:
+        status = "ok" if outcome.get("ok") else f"error: {outcome.get('error')}"
+        compact_args = json.dumps(tool_args, ensure_ascii=False)
+        if len(compact_args) > 80:
+            compact_args = compact_args[:77] + "..."
+        print(f"  [tool] {tool_name}({compact_args}) -> {status}", file=step_stream)
+
+    conversation = MCPToolConversation(
+        client,
+        llm,
+        provider,
+        backend=backend,
+        on_step=on_step,
+    )
+    answer = conversation.respond(
+        history,
+        context="Session context:\n" + json.dumps(ctx_payload, ensure_ascii=False),
+        prior_observations=prior_observations,
+    )
+    history.append({"role": "assistant", "content": answer})
+    return answer, history, conversation.last_observations
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    """Run one agentic turn grounded on in-process SPHinXsim CLI operations."""
+    prompt = (args.prompt or "").strip()
+    if not prompt:
+        print("prompt must not be empty", file=sys.stderr)
+        return 1
+    cfg_path = _resolve_preview_config_path(args.config) if getattr(args, "config", None) else None
+    out_dir = Path(args.output_dir).resolve() if getattr(args, "output_dir", None) else None
+    root = _workspace_root_for(cfg_path, getattr(args, "root", None))
+    as_json = bool(getattr(args, "json", False))
+    try:
+        answer, _, observations = _run_agentic_turn(
+            prompt,
+            root=root,
+            config_path=cfg_path,
+            output_dir=out_dir,
+            dry_run=bool(getattr(args, "dry_run", False)),
+            as_json=as_json,
+            backend=getattr(args, "_backend", None),
+        )
+    except Exception as exc:
+        if as_json:
+            print(json.dumps({"ok": False, "error": {"message": str(exc)}}))
+        else:
+            print(f"Error in ask: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(
+            json.dumps(
+                {"ok": True, "data": {"answer": answer, "observations": observations}},
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(answer)
+    return 0
+
+
 def _shell_resolve_config_path(config_file: str) -> Path:
-    path = Path(config_file)
+    try:
+        path = Path(config_file).expanduser()
+    except (OSError, RuntimeError):
+        path = Path(config_file)
     if path.is_absolute():
         return path
 
     # In shell mode, prefer paths relative to the current working directory.
-    # Keep .build-temp fallback for existing workflows and tests.
+    # Keep .build-temp fallback when the file (or target directory for generate)
+    # exists there, while reporting cwd paths when a file is missing.
     cwd_path = Path.cwd() / path
     build_temp_path = PROJECT_ROOT / ".build-temp" / path
-    return cwd_path if cwd_path.exists() else build_temp_path
+    try:
+        if cwd_path.exists():
+            return cwd_path
+        if build_temp_path.exists():
+            return build_temp_path
+        if (
+            path.parent != Path(".")
+            and not cwd_path.parent.exists()
+            and build_temp_path.parent.exists()
+        ):
+            return build_temp_path
+    except OSError:
+        pass
+    return cwd_path
 
 
 def _shell_auto_validate(config_path: Path) -> bool:
@@ -781,11 +1063,25 @@ def _shell_auto_validate(config_path: Path) -> bool:
 
 _SHELL_COMMANDS = (
     "load",
+    "templates",
+    "init",
+    "restore",
+    "undo",
     "generate",
     "update",
     "validate",
     "run",
     "preview",
+    "results",
+    "capabilities",
+    "compile",
+    "geometry",
+    "project",
+    "job",
+    "agent",
+    "rl",
+    "ask",
+    "initialize-simulation",
     "continue-to-run",
     "replay",
     "explore",
@@ -795,9 +1091,19 @@ _SHELL_COMMANDS = (
 )
 
 
+def _split_shell_command(text: str) -> list[str]:
+    if sys.platform != "win32":
+        return shlex.split(text)
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    return list(lexer)
+
+
 def _shell_completion_matches(prefix: str, text: str) -> list[str]:
     try:
-        words = shlex.split(prefix)
+        words = _split_shell_command(prefix)
     except ValueError:
         words = prefix.split()
 
@@ -813,7 +1119,10 @@ def _shell_completion_matches(prefix: str, text: str) -> list[str]:
     if not (
         (command == "load" and len(words) == 1)
         or command == "generate"
-        or (command == "preview" and "--screenshot" in words)
+        or (
+            command in {"preview", "results"}
+            and any(flag in words for flag in ("--screenshot", "-s", "--save-bundle", "--save-blend", "--output-dir"))
+        )
     ):
         return []
 
@@ -823,1682 +1132,88 @@ def _shell_completion_matches(prefix: str, text: str) -> list[str]:
     for match in matches:
         candidate = match
         if text.startswith("~"):
-            candidate = "~" + os.path.relpath(match, os.path.expanduser("~"))
+            relative = os.path.relpath(match, os.path.expanduser("~"))
+            candidate = "~" if relative == "." else os.path.join("~", relative)
+        if sys.platform == "win32" and "/" in text and "\\" not in text:
+            candidate = candidate.replace("\\", "/")
         if os.path.isdir(match):
             candidate += "/"
         results.append(candidate)
     return sorted(results)
 
 
+def _windows_shell_completion_matches(line: str) -> list[str]:
+    start = 0
+    quote = None
+    token = []
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = None
+            else:
+                token.append(char)
+        elif char in "\"'":
+            quote = char
+        elif char.isspace():
+            start = index + 1
+            token = []
+        else:
+            token.append(char)
+
+    text = "".join(token)
+    prefix = line[:start]
+    matches = _shell_completion_matches(prefix, text)
+    if not prefix:
+        return matches
+
+    quoted = quote or line[start:start + 1] in ("'", '"') or any(
+        char.isspace() or char == "'" for match in matches for char in match
+    )
+    quote_char = line[start:start + 1]
+    if quote_char not in ("'", '"') or any(quote_char in match for match in matches):
+        quote_char = '"'
+    results = []
+    for match in matches:
+        if match.endswith("/") and "\\" in text and "/" not in text:
+            match = match[:-1] + "\\"
+        if quoted:
+            closing = "" if match.endswith(("/", "\\")) else quote_char
+            match = quote_char + match + closing
+        results.append(prefix + match)
+    return results
+
+
 def _shell_readline_completer(text: str, state: int) -> str | None:
     if readline is None:
         return None
-    matches = _shell_completion_matches(
-        readline.get_line_buffer()[: readline.get_begidx()], text
-    )
+    if sys.platform == "win32":
+        matches = _windows_shell_completion_matches(text)
+    else:
+        matches = _shell_completion_matches(
+            readline.get_line_buffer()[: readline.get_begidx()], text
+        )
     return matches[state] if state < len(matches) else None
 
 
 def _configure_shell_readline() -> None:
     if readline is None:
+        print("Shell completion and history are unavailable: readline is not installed.", file=sys.stderr)
         return
+    if sys.platform == "win32":
+        # pyreadline3 does not recognize quoted delimiters; complete the whole line.
+        readline.set_completer_delims("")
+    else:
+        delimiters = readline.get_completer_delims().replace("/", "")
+        readline.set_completer_delims(delimiters)
     readline.set_completer(_shell_readline_completer)
     readline.parse_and_bind("tab: complete")
 
 
 def _resolve_preview_config_path(config_file: str) -> Path:
     """Resolve preview config path using cwd-first then .build-temp fallback."""
-    config_path = Path(config_file)
-    if config_path.is_absolute():
-        return config_path
-    cwd_path = Path.cwd() / config_path
-    build_temp_path = PROJECT_ROOT / ".build-temp" / config_path
-    return cwd_path if cwd_path.exists() else build_temp_path
+    return _shell_resolve_config_path(config_file)
 
 
-def _set_windows_dark_title_bar(window: Any) -> None:
-    """Request Windows dark mode for a Qt top-level window's native title bar."""
-    if sys.platform != "win32":
-        return
-
-    try:
-        import ctypes
-
-        hwnd = int(window.winId())
-        enabled = ctypes.c_int(1)
-        dwmapi = ctypes.windll.dwmapi
-        for attribute in (20, 19):  # Windows 10 build-dependent dark-mode IDs.
-            result = dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                ctypes.byref(enabled),
-                ctypes.sizeof(enabled),
-            )
-            if result == 0:
-                break
-    except Exception:
-        pass
-
-
-class _ShellPreviewRuntime:
-    """Persistent shell preview runtime.
-
-    Keeps a non-blocking plotter window alive across `preview` commands and
-    updates its scene in place.
-    """
-
-    def __init__(self, *, config_type=None, write_config=None) -> None:
-        self.config_type = config_type or SimulationConfig
-        self.write_config = write_config or _write_validated_config
-        self.plotter: Any | None = None
-        self.last_signature: str | None = None
-        self._preview_visibility: dict[str, bool] = {}
-        self._preview_path: Path | None = None
-        self._preview_visualizer: Any | None = None
-        self._using_background_plotter = False
-        self._hover_interactor: Any | None = None
-        self._hover_observer_tag: Any | None = None
-        self._json_editor: Any | None = None
-        self._pending_simulation: Any | None = None
-        self._pending_runtime_config_path: Path | None = None
-        self._live_run_thread: Thread | None = None
-        self._live_refresh_timer: Any | None = None
-        self._live_output_dir: Path | None = None
-        self._live_particle_body_names: set[str] = set()
-        self._live_particle_colours: dict[str, Any] = {}
-        self._live_particle_versions: dict[str, float] = {}
-        self._live_particle_file_states: dict[Path, tuple[int, int]] = {}
-        self._live_playback_queue: list[tuple[float, dict[str, Path]]] = []
-        self._live_refresh_interval_ms = round(10.0 * 1000)
-        self._live_replay_mode = False
-        self._animation_output_dir: Path | None = None
-        self._animation_particle_body_names: set[str] = set()
-        self._animation_particle_colours: dict[str, Any] = {}
-        self._animation_config: SimulationConfig | None = None
-        self._animation_config_path: Path | None = None
-        self._animation_run_completed = False
-
-    def _reset_preview_state(self) -> None:
-        """Forget all state associated with a closed preview window."""
-        self._remove_hover_observer()
-        self._stop_live_refresh()
-        self.discard_pending_simulation()
-        self.plotter = None
-        self._preview_visualizer = None
-        self._json_editor = None
-        self.last_signature = None
-        self._using_background_plotter = False
-
-    def _on_preview_window_closed(self, *_args: Any) -> None:
-        """Handle a user closing the Qt window outside the shell command loop."""
-        self._reset_preview_state()
-
-    def _watch_preview_window_close(self) -> None:
-        """Synchronize pyvistaqt's native close signal with this runtime."""
-        if self.plotter is None:
-            return
-        app_window = getattr(self.plotter, "app_window", None)
-        signal_close = getattr(app_window, "signal_close", None)
-        if signal_close is None:
-            return
-        try:
-            signal_close.connect(self._on_preview_window_closed)
-        except Exception:
-            pass
-
-    def close(self) -> None:
-        plotter = self.plotter
-        if plotter is not None:
-            try:
-                plotter.close()
-            except Exception:
-                pass
-        self._reset_preview_state()
-
-    def discard_pending_simulation(self) -> None:
-        """Release a simulation retained by ``preview --with-particles``."""
-        self._pending_simulation = None
-        runtime_config_path = self._pending_runtime_config_path
-        self._pending_runtime_config_path = None
-        if runtime_config_path is not None:
-            try:
-                runtime_config_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    def _stop_live_refresh(self) -> None:
-        timer = self._live_refresh_timer
-        self._live_refresh_timer = None
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:
-                pass
-        self._live_output_dir = None
-        self._live_particle_body_names = set()
-        self._live_particle_colours = {}
-        self._live_particle_versions = {}
-        self._live_particle_file_states = {}
-        self._live_playback_queue = []
-        self._live_replay_mode = False
-
-    def _refresh_live_particles(self) -> None:
-        """Play a stable snapshot batch or an explicitly requested replay."""
-        if self.plotter is None or self._live_output_dir is None:
-            return
-
-        from sphinxsim.visualization.preview import _PARTICLE_POINT_SIZE, _particle_label
-
-        try:
-            import pyvista as pv
-        except ImportError:
-            return
-
-        if self._live_replay_mode and not self._live_playback_queue:
-            self._stop_live_refresh()
-            return
-
-        if not self._live_replay_mode and not self._live_playback_queue:
-            batch: dict[float, dict[str, Path]] = {}
-            has_unstable_snapshot = False
-            for vtp_path in self._live_output_dir.glob("*.vtp"):
-                for body_name in self._live_particle_body_names:
-                    prefix = f"{body_name}_"
-                    if not vtp_path.stem.startswith(prefix):
-                        continue
-                    suffix = vtp_path.stem[len(prefix):]
-                    if suffix.startswith("ite_"):
-                        suffix = suffix[len("ite_"):]
-                    try:
-                        sequence = float(suffix)
-                    except ValueError:
-                        break
-                    if sequence <= self._live_particle_versions.get(body_name, float("-inf")):
-                        break
-                    try:
-                        stat = vtp_path.stat()
-                    except OSError:
-                        break
-                    file_state = (stat.st_size, stat.st_mtime_ns)
-                    if self._live_particle_file_states.get(vtp_path) != file_state:
-                        self._live_particle_file_states[vtp_path] = file_state
-                        has_unstable_snapshot = True
-                        break
-                    batch.setdefault(sequence, {})[body_name] = vtp_path
-                    break
-
-            self._live_playback_queue = [
-                (sequence, body_snapshots)
-                for sequence, body_snapshots in sorted(batch.items())
-            ]
-            for sequence, body_snapshots in self._live_playback_queue:
-                for body_name in body_snapshots:
-                    self._live_particle_versions[body_name] = sequence
-
-            timer = self._live_refresh_timer
-            if self._live_playback_queue and timer is not None:
-                timer.setInterval(round(1000 / _LIVE_PREVIEW_MAX_FPS))
-            elif not self._live_playback_queue:
-                thread = self._live_run_thread
-                if thread is not None and not thread.is_alive() and not has_unstable_snapshot:
-                    self._stop_live_refresh()
-                    self._live_run_thread = None
-                return
-
-        _, body_snapshots = self._live_playback_queue.pop(0)
-        for body_name, vtp_path in body_snapshots.items():
-            try:
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", message=".*vtkXMLPolyDataReader.*")
-                    mesh = pv.read(str(vtp_path))
-            except Exception:
-                continue
-            if getattr(mesh, "n_points", None) == 0:
-                continue
-            particle_actor = self.plotter.add_mesh(
-                mesh,
-                name=f"particle-preview-{body_name}",
-                color=self._live_particle_colours.get(body_name),
-                opacity=0.95,
-                style="points",
-                point_size=_PARTICLE_POINT_SIZE,
-                label=_particle_label(body_name),
-            )
-            if self._preview_visualizer is not None:
-                self._preview_visualizer.register_particle_actor(body_name, particle_actor)
-            else:
-                particle_actor.SetVisibility(self._preview_visibility.get(f"shape:{body_name}", True))
-
-        if self._live_replay_mode and not self._live_playback_queue:
-            self._stop_live_refresh()
-            print("✅ Particle animation replay completed.")
-        elif not self._live_playback_queue:
-            timer = self._live_refresh_timer
-            if timer is not None:
-                timer.setInterval(self._live_refresh_interval_ms)
-
-            thread = self._live_run_thread
-            if thread is not None and not thread.is_alive():
-                self._stop_live_refresh()
-                self._live_run_thread = None
-
-    def _start_live_refresh(self, refresh_interval: float) -> None:
-        timer = self._live_refresh_timer
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:
-                pass
-        self._live_refresh_timer = None
-        self._live_particle_versions = {}
-        self._live_particle_file_states = {}
-        self._live_playback_queue = []
-        self._live_replay_mode = False
-        self._live_refresh_interval_ms = round(refresh_interval * 1000)
-        if not self._using_background_plotter or self.plotter is None:
-            return
-        try:
-            from qtpy import QtCore
-        except ImportError:
-            return
-        timer = QtCore.QTimer()
-        timer.setInterval(round(refresh_interval * 1000))
-        timer.timeout.connect(self._refresh_live_particles)
-        timer.start()
-        self._live_refresh_timer = timer
-        if self._live_output_dir is not None:
-            for vtp_path in self._live_output_dir.glob("*.vtp"):
-                try:
-                    stat = vtp_path.stat()
-                except OSError:
-                    continue
-                self._live_particle_file_states[vtp_path] = (stat.st_size, stat.st_mtime_ns)
-
-    def replay_animation(self) -> int:
-        """Replay all recorded particle snapshots at no more than 25 FPS."""
-        thread = self._live_run_thread
-        if thread is not None and thread.is_alive():
-            print("❌ Wait for the simulation to finish before replaying.", file=sys.stderr)
-            return 1
-        if not self._animation_run_completed:
-            print("❌ Complete a successful animated run before replaying.", file=sys.stderr)
-            return 1
-        if self._animation_output_dir is None or not self._animation_particle_body_names:
-            print(
-                "No particle animation is available. Run 'run --with-animation', "
-                "or run 'preview --with-particles' followed by 'continue-to-run'.",
-                file=sys.stderr,
-            )
-            return 1
-        if self.plotter is None:
-            if self._animation_config is None or self._animation_config_path is None:
-                print("❌ The configuration for this particle animation is unavailable.", file=sys.stderr)
-                return 1
-            rc = self.show_or_update(
-                self._animation_config,
-                resolved_config_path=self._animation_config_path,
-                with_particles=False,
-                force=True,
-            )
-            if rc != 0:
-                return rc
-        elif not self._using_background_plotter:
-            print("❌ Animation replay requires the Qt-backed persistent preview.", file=sys.stderr)
-            return 1
-
-        try:
-            from qtpy import QtCore
-        except ImportError as exc:
-            print(
-                f"❌ Animation replay requires Qt (`pyvistaqt` with `PySide6` or `PyQt5`): {exc}",
-                file=sys.stderr,
-            )
-            return 1
-
-        snapshots: dict[float, dict[str, Path]] = {}
-        for vtp_path in self._animation_output_dir.glob("*.vtp"):
-            for body_name in self._animation_particle_body_names:
-                prefix = f"{body_name}_"
-                if not vtp_path.stem.startswith(prefix):
-                    continue
-                suffix = vtp_path.stem[len(prefix):]
-                if suffix.startswith("ite_"):
-                    suffix = suffix[len("ite_"):]
-                try:
-                    sequence = float(suffix)
-                except ValueError:
-                    break
-                snapshots.setdefault(sequence, {})[body_name] = vtp_path
-                break
-
-        if not snapshots:
-            print(f"❌ No particle snapshots found in {self._animation_output_dir}.", file=sys.stderr)
-            return 1
-
-        self._stop_live_refresh()
-        self._live_output_dir = self._animation_output_dir
-        self._live_particle_body_names = set(self._animation_particle_body_names)
-        self._live_particle_colours = dict(self._animation_particle_colours)
-        self._live_particle_versions = {
-            body_name: float("-inf")
-            for body_name in self._live_particle_body_names
-        }
-        self._live_playback_queue = [
-            (sequence, body_snapshots)
-            for sequence, body_snapshots in sorted(snapshots.items())
-        ]
-        self._live_replay_mode = True
-        timer = QtCore.QTimer()
-        timer.setInterval(round(1000 / _LIVE_PREVIEW_MAX_FPS))
-        timer.timeout.connect(self._refresh_live_particles)
-        timer.start()
-        self._live_refresh_timer = timer
-        print(
-            f"▶️ Replaying {len(self._live_playback_queue)} particle frames "
-            f"at up to {_LIVE_PREVIEW_MAX_FPS} FPS."
-        )
-        return 0
-
-    def continue_to_run(self, refresh_interval: float = 10.0) -> int:
-        """Run the retained simulation and play its particle snapshots at a capped rate."""
-        simulation = self._pending_simulation
-        runtime_config_path = self._pending_runtime_config_path
-        self._pending_simulation = None
-        self._pending_runtime_config_path = None
-        if simulation is None:
-            if runtime_config_path is not None:
-                try:
-                    runtime_config_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            print(
-                "No particle-preview simulation is available. Run 'preview --with-particles' first.",
-                file=sys.stderr,
-            )
-            return 1
-
-        try:
-            self._animation_run_completed = False
-            simulation.buildSimulation()
-            print("✅ Simulation built")
-            simulation.initializeSimulation()
-            print("✅ Simulation initialized")
-            print("\n🚀 Running simulation...")
-            self._start_live_refresh(refresh_interval)
-
-            def run_simulation() -> None:
-                try:
-                    simulation.run()
-                    self._animation_run_completed = True
-                    print("✅ Simulation completed successfully!")
-                except Exception as exc:
-                    print(f"❌ Continued run failed: {exc}", file=sys.stderr)
-                finally:
-                    if runtime_config_path is not None:
-                        try:
-                            runtime_config_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-
-            self._live_run_thread = Thread(target=run_simulation, daemon=True)
-            self._live_run_thread.start()
-            print(
-                f"ℹ️ Preview checks for new snapshots every {refresh_interval:g} seconds "
-                f"and plays each batch at up to {_LIVE_PREVIEW_MAX_FPS} FPS."
-            )
-            return 0
-        except Exception as exc:
-            print(f"❌ Continued run failed: {exc}", file=sys.stderr)
-            return 1
-        finally:
-            if self._live_run_thread is None:
-                del simulation
-                if runtime_config_path is not None:
-                    try:
-                        runtime_config_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-
-    def _install_json_editor(
-        self,
-        config: SimulationConfig,
-        *,
-        config_path: Path,
-        with_particles: bool,
-    ) -> bool:
-        """Create or rebind the save-only property editor for a preview config.
-
-        Returns ``False`` when the user cancels a refresh that would discard
-        unapplied editor changes.
-        """
-        if self.plotter is None:
-            return True
-
-        if self._json_editor is not None:
-            refresh = self._json_editor.get("refresh")
-            if callable(refresh):
-                return refresh(config, config_path, with_particles) is not False
-            return True
-
-        try:
-            from qtpy import QtCore, QtGui, QtWidgets
-        except Exception:
-            return True
-
-        app_window = getattr(self.plotter, "app_window", None)
-        if app_window is None:
-            return True
-        _set_windows_dark_title_bar(app_window)
-        app_window.setStyleSheet(
-            "QMainWindow { background: #181a1f; }"
-            "QMenuBar { background: #202329; color: #e6e8ec; border-bottom: 1px solid #3b4049; }"
-            "QMenuBar::item { padding: 5px 9px; background: transparent; }"
-            "QMenuBar::item:selected { background: #30343c; color: #ffffff; }"
-            "QMenu { background: #24272d; color: #e6e8ec; border: 1px solid #454b55; }"
-            "QMenu::item { padding: 5px 24px 5px 10px; }"
-            "QMenu::item:selected { background: #315f8c; color: #ffffff; }"
-            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #3b4049; spacing: 3px; }"
-            "QToolBar QToolButton { min-width: 26px; min-height: 26px; padding: 2px; "
-            "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
-            "QToolBar QToolButton:hover { background: #30343c; color: #ffffff; border-color: #75a9d0; }"
-            "QToolBar QToolButton:pressed { background: #315f8c; color: #ffffff; border-color: #80bde8; }"
-            "QToolBar QToolButton:disabled { background: #202329; color: #6f7680; border-color: #343a43; }"
-            "QStatusBar { background: #202329; color: #c8ccd4; border-top: 1px solid #3b4049; }"
-            "QSplitter::handle { background: #3b4049; }"
-            "QSplitter::handle:hover { background: #5794cf; }"
-        )
-
-        dock = QtWidgets.QDockWidget("Simulation Properties", app_window)
-        dock.setObjectName("sphinxsim-json-editor")
-        dock.setStyleSheet(
-            "QDockWidget { color: #e6e8ec; background: #181a1f; }"
-            "QDockWidget::title { padding: 7px 8px; background: #202329; color: #f0f2f5; "
-            "border-bottom: 1px solid #3b4049; text-align: left; }"
-        )
-        dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
-        content = QtWidgets.QWidget(dock)
-        content.setObjectName("sphinxsim-json-editor-content")
-        content.setStyleSheet(
-            "QWidget#sphinxsim-json-editor-content {"
-            "    background: #181a1f;"
-            "    color: #e6e8ec;"
-            "}"
-            "QLabel {"
-            "    color: #d7dae0;"
-            "}"
-            "QToolButton {"
-            "    min-height: 24px;"
-            "    padding: 2px 5px;"
-            "    border: 1px solid #4a505b;"
-            "    border-radius: 3px;"
-            "    background: #24272d;"
-            "    color: #d7dae0;"
-            "}"
-            "QToolButton:hover {"
-            "    background: #30343c;"
-            "    border: 1px solid #61707e;"
-            "    color: #ffffff;"
-            "}"
-            "QToolButton:pressed {"
-            "    background: #3a404a;"
-            "    border: 1px solid #7b8997;"
-            "    color: #ffffff;"
-            "}"
-            "QToolButton:disabled {"
-            "    background: #202329;"
-            "    border: 1px solid #343a43;"
-            "    color: #686e79;"
-            "}"
-            "QToolButton#sphinxsim-json-editor-list-action {"
-            "    min-height: 28px;"
-            "    font-weight: 600;"
-            "    background: #2f6f9f;"
-            "    border: 1px solid #235a84;"
-            "    color: #ffffff;"
-            "}"
-            "QToolButton#sphinxsim-json-editor-list-action:hover {"
-            "    background: #245d88;"
-            "    border-color: #164969;"
-            "}"
-            "QToolButton#sphinxsim-json-editor-list-action:pressed {"
-            "    background: #1c4c70;"
-            "    border-color: #123b59;"
-            "}"
-            "QToolButton#sphinxsim-json-editor-list-action:disabled {"
-            "    background: #25313b;"
-            "    border: 1px solid #374956;"
-            "    color: #788895;"
-            "}"
-        )
-        layout = QtWidgets.QVBoxLayout(content)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-        filter_box = QtWidgets.QLineEdit(content)
-        filter_box.setObjectName("sphinxsim-json-editor-filter")
-        filter_box.setPlaceholderText("Filter settings…")
-        filter_box.setStyleSheet(
-            "min-height: 27px; padding: 1px 7px; border: 1px solid #454b55; border-radius: 3px; "
-            "background: #24272d; color: #e6e8ec; selection-background-color: #315f8c;"
-        )
-        tools_grid = QtWidgets.QGridLayout()
-        tools_grid.setHorizontalSpacing(4)
-        tools_grid.setVerticalSpacing(4)
-        tools_grid.setContentsMargins(0, 0, 0, 0)
-        expand_button = QtWidgets.QToolButton(content)
-        expand_button.setText("Expand")
-        collapse_button = QtWidgets.QToolButton(content)
-        collapse_button.setText("Collapse")
-        revert_button = QtWidgets.QToolButton(content)
-        revert_button.setText("Revert")
-        reload_button = QtWidgets.QToolButton(content)
-        reload_button.setText("Reload")
-        add_item_button = QtWidgets.QToolButton(content)
-        add_item_button.setText("Add")
-        duplicate_item_button = QtWidgets.QToolButton(content)
-        duplicate_item_button.setText("Duplicate")
-        remove_item_button = QtWidgets.QToolButton(content)
-        remove_item_button.setText("Remove")
-        move_up_button = QtWidgets.QToolButton(content)
-        move_up_button.setText("Move up")
-        move_down_button = QtWidgets.QToolButton(content)
-        move_down_button.setText("Move down")
-        list_action_buttons = (
-            add_item_button,
-            duplicate_item_button,
-            remove_item_button,
-            move_up_button,
-            move_down_button,
-        )
-        for button in list_action_buttons:
-            button.setObjectName("sphinxsim-json-editor-list-action")
-        tool_buttons = (
-            expand_button,
-            collapse_button,
-            revert_button,
-            reload_button,
-            add_item_button,
-            duplicate_item_button,
-            remove_item_button,
-            move_up_button,
-            move_down_button,
-        )
-        for index, button in enumerate(tool_buttons):
-            button.setToolButtonStyle(
-                QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly
-            )
-            button.setMinimumWidth(0)
-            button.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Expanding,
-                QtWidgets.QSizePolicy.Policy.Fixed,
-            )
-            row = 0 if index < 5 else 1
-            column = index if index < 5 else index - 5
-            tools_grid.addWidget(button, row, column)
-            button.setVisible(True)
-
-        for column in range(5):
-            tools_grid.setColumnStretch(column, 1)
-        tree = QtWidgets.QTreeWidget(content)
-        tree.setObjectName("sphinxsim-json-editor-tree")
-        tree.setColumnCount(2)
-        tree.setHeaderLabels(["Setting", "Value"])
-        tree.setRootIsDecorated(True)
-        tree.setAlternatingRowColors(True)
-        tree.setUniformRowHeights(True)
-        tree.setIndentation(16)
-        tree.setColumnWidth(0, 145)
-        tree.header().setStretchLastSection(True)
-        tree.setStyleSheet(
-            "QTreeWidget { border: 1px solid #454b55; border-radius: 3px; background: #202329; color: #e1e4e8; }"
-            "QHeaderView::section { padding: 5px 7px; border: 0; border-bottom: 1px solid #454b55; "
-            "background: #292d34; color: #f0f2f5; font-weight: 600; }"
-            "QTreeWidget::item { min-height: 30px; color: #e1e4e8; }"
-            "QTreeWidget::item:alternate { background: #252930; }"
-            "QTreeWidget::item:selected { background: #315f8c; color: #ffffff; }"
-            "QLineEdit, QComboBox { min-height: 25px; padding: 1px 6px; "
-            "border: 1px solid #4b515c; border-radius: 3px; background: #181a1f; color: #e6e8ec; }"
-            "QLineEdit:focus, QComboBox:focus { border: 1px solid #5794cf; }"
-            "QLineEdit::selection { background: #315f8c; color: #ffffff; }"
-            "QComboBox QAbstractItemView { background: #24272d; color: #e6e8ec; border: 1px solid #4b515c; "
-            "selection-background-color: #315f8c; selection-color: #ffffff; outline: 0; }"
-        )
-        status = QtWidgets.QLabel("Loaded configuration. Press Ctrl+S to save changes.")
-        status.setWordWrap(True)
-        status.setAlignment(
-            QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
-        )
-        status.setStyleSheet(
-            "padding: 7px 9px; border: 1px solid #3d6f9e; border-radius: 4px; "
-            "background: #1f3042; color: #d9e8f5;"
-        )
-        layout.addWidget(filter_box)
-        layout.addLayout(tools_grid)
-        layout.addWidget(tree, 1)
-        layout.addWidget(status)
-        dock.setWidget(content)
-        # Give the right dock both right-hand corners so it spans the same full
-        # top-to-bottom extent as the preview area instead of appearing offset.
-        app_window.setCorner(
-            QtCore.Qt.Corner.TopRightCorner,
-            QtCore.Qt.DockWidgetArea.RightDockWidgetArea,
-        )
-        app_window.setCorner(
-            QtCore.Qt.Corner.BottomRightCorner,
-            QtCore.Qt.DockWidgetArea.RightDockWidgetArea,
-        )
-        app_window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
-
-        json_editor_initial_width = 360
-        json_editor_minimum_width = 260
-
-        dock.setMinimumWidth(json_editor_minimum_width)
-        dock.setMaximumWidth(16777215)
-        content.setMinimumWidth(0)
-        content.setMaximumWidth(16777215)
-        tree.setMinimumWidth(0)
-        tree.setMaximumWidth(16777215)
-
-        dock.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Preferred,
-            QtWidgets.QSizePolicy.Policy.Expanding,
-        )
-        content.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Expanding,
-            QtWidgets.QSizePolicy.Policy.Expanding,
-        )
-        tree.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Expanding,
-            QtWidgets.QSizePolicy.Policy.Expanding,
-        )
-
-        def _set_initial_json_editor_width() -> None:
-            try:
-                app_window.resizeDocks(
-                    [dock],
-                    [json_editor_initial_width],
-                    QtCore.Qt.Orientation.Horizontal,
-                )
-            except Exception:
-                pass
-
-        QtCore.QTimer.singleShot(0, _set_initial_json_editor_width)
-        QtCore.QTimer.singleShot(100, _set_initial_json_editor_width)
-
-        editor_state: dict[str, Any] = {
-            "payload": {},
-            "config_path": config_path,
-            "with_particles": with_particles,
-            "fields": [],
-            "original_json": "",
-            "baseline_payload": {},
-            "undo_stack": [],
-            "dirty": False,
-            "expanded_paths": set(),
-            "item_paths": {},
-            "list_paths": set(),
-        }
-
-        def _new_tree_item(
-            parent: Any | None,
-            label: str,
-            summary: str = "",
-        ) -> Any:
-            item = QtWidgets.QTreeWidgetItem([label, summary])
-            if parent is None:
-                tree.addTopLevelItem(item)
-            else:
-                parent.addChild(item)
-            return item
-
-        field_labels = {
-            "simulation_type": "Simulation type",
-            "particle_spacing": "Particle spacing [m]",
-            "characteristic_length_particles": "Characteristic particles",
-            "lower_bound": "Lower bound [m]",
-            "upper_bound": "Upper bound [m]",
-            "half_size": "Half size [m]",
-            "translation": "Translation [m]",
-            "center": "Center [m]",
-            "radius": "Radius [m]",
-            "density": "Density [kg/m³]",
-            "sound_speed": "Sound speed [m/s]",
-            "viscosity": "Viscosity [Pa·s]",
-            "youngs_modulus": "Young's modulus [Pa]",
-            "yield_stress": "Yield stress [Pa]",
-            "cohesion": "Cohesion [Pa]",
-            "friction_angle": "Friction angle [rad]",
-            "dilatancy_angle": "Dilatancy angle [rad]",
-            "end_time": "End time [s]",
-            "output_interval": "Output interval [s]",
-            "screen_interval": "Screen interval",
-            "inflow_speed": "Inflow speed [m/s]",
-            "gravity": "Gravity [m/s²]",
-        }
-        enum_choices = {
-            "simulation_type": ["fluid_dynamics", "continuum_dynamics"],
-            "surface_type": ["free_surface", "confined", "open_boundary", "free_stream"],
-            "kernel_correction": ["linear", "none"],
-        }
-
-        def _display_label(key: str) -> str:
-            if key.startswith("["):
-                return key
-            return field_labels.get(key, key.replace("_", " ").capitalize())
-
-        def _entry_label(value: Any, index: int) -> str:
-            if isinstance(value, dict):
-                for identity_key in ("name", "body_name", "observed_body", "oriented_box"):
-                    identity = value.get(identity_key)
-                    if isinstance(identity, str) and identity:
-                        return identity
-            return f"Item {index + 1}"
-
-        def _mark_dirty(item: Any | None = None) -> None:
-            editor_state["dirty"] = True
-            revert_button.setEnabled(True)
-            if item is not None:
-                item.setBackground(0, QtGui.QColor("#594a24"))
-            status.setText("Unsaved changes. Press Ctrl+S to validate, save, and refresh.")
-
-        def _clear_field_errors() -> None:
-            for _, _, widget, item in editor_state["fields"]:
-                widget.setStyleSheet("")
-                widget.setToolTip("")
-                item.setToolTip(0, "")
-
-        def _value_widget(value: Any, key: str) -> Any:
-            if isinstance(value, bool):
-                widget = QtWidgets.QCheckBox(tree)
-                widget.setChecked(value)
-                return widget
-
-            if key in enum_choices and isinstance(value, str):
-                widget = QtWidgets.QComboBox(tree)
-                widget.addItems(enum_choices[key])
-                if value not in enum_choices[key]:
-                    widget.addItem(value)
-                widget.setCurrentText(value)
-                widget.view().setStyleSheet(
-                    "QAbstractItemView { background: #24272d; color: #e6e8ec; "
-                    "selection-background-color: #315f8c; selection-color: #ffffff; }"
-                )
-                return widget
-
-            if isinstance(value, int):
-                widget = QtWidgets.QLineEdit(tree)
-                widget.setText(str(value))
-                return widget
-
-            if isinstance(value, float):
-                widget = QtWidgets.QLineEdit(tree)
-                widget.setText(str(value))
-                return widget
-
-            widget = QtWidgets.QLineEdit(tree)
-            if isinstance(value, str):
-                widget.setText(value)
-            else:
-                widget.setText(json.dumps(value, ensure_ascii=False))
-            return widget
-
-        def populate_editor(
-            text: str,
-            *,
-            reset_history: bool = False,
-            expand_defaults: bool = True,
-            additional_expanded_paths: set[str] | None = None,
-        ) -> None:
-            expanded_paths: set[str] = set()
-            iterator = QtWidgets.QTreeWidgetItemIterator(tree)
-            while iterator.value() is not None:
-                previous_item = iterator.value()
-                path_key = previous_item.data(0, QtCore.Qt.ItemDataRole.UserRole)
-                if path_key is not None and previous_item.isExpanded():
-                    expanded_paths.add(path_key)
-                iterator += 1
-            expanded_paths.update(additional_expanded_paths or set())
-            editor_state["expanded_paths"] = expanded_paths
-
-            payload = json.loads(text)
-            editor_state["payload"] = payload
-            editor_state["fields"] = []
-            editor_state["item_paths"] = {}
-            editor_state["list_paths"] = set()
-            if reset_history:
-                editor_state["original_json"] = text
-                editor_state["baseline_payload"] = copy.deepcopy(payload)
-                editor_state["undo_stack"] = []
-            editor_state["dirty"] = False
-            revert_button.setEnabled(bool(editor_state["undo_stack"]))
-            tree.clear()
-
-            def add_value(parent: Any | None, label: str, value: Any, path: tuple[Any, ...], depth: int) -> None:
-                if value is None:
-                    return
-
-                path_key = ".".join(str(part) for part in path)
-                if isinstance(value, dict) and value:
-                    item = _new_tree_item(parent, _display_label(label), f"Object · {len(value)}")
-                    item.setData(0, QtCore.Qt.ItemDataRole.UserRole, path_key)
-                    editor_state["item_paths"][id(item)] = path
-                    item.setExpanded(
-                        path_key in editor_state["expanded_paths"]
-                        or (expand_defaults and depth < 1)
-                    )
-                    font = item.font(0)
-                    font.setBold(True)
-                    item.setFont(0, font)
-                    for child_key, child_value in value.items():
-                        add_value(item, str(child_key), child_value, (*path, child_key), depth + 1)
-                    return
-                if isinstance(value, list) and value:
-                    item = _new_tree_item(parent, _display_label(label), f"List · {len(value)}")
-                    item.setData(0, QtCore.Qt.ItemDataRole.UserRole, path_key)
-                    editor_state["item_paths"][id(item)] = path
-                    editor_state["list_paths"].add(path)
-                    item.setExpanded(
-                        path_key in editor_state["expanded_paths"]
-                        or (expand_defaults and depth < 1)
-                    )
-                    font = item.font(0)
-                    font.setBold(True)
-                    item.setFont(0, font)
-                    for index, child_value in enumerate(value):
-                        add_value(
-                            item,
-                            _entry_label(child_value, index),
-                            child_value,
-                            (*path, index),
-                            depth + 1,
-                        )
-                    return
-
-                if isinstance(value, list):
-                    item = _new_tree_item(parent, _display_label(label), "List · 0")
-                    item.setData(0, QtCore.Qt.ItemDataRole.UserRole, path_key)
-                    editor_state["item_paths"][id(item)] = path
-                    editor_state["list_paths"].add(path)
-                    return
-
-                item = _new_tree_item(parent, _display_label(label))
-                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, path_key)
-                editor_state["item_paths"][id(item)] = path
-                if isinstance(value, list):
-                    editor_state["list_paths"].add(path)
-                widget = _value_widget(value, label)
-                tree.setItemWidget(item, 1, widget)
-                tooltip = path_key
-                item.setToolTip(0, tooltip)
-                widget.setToolTip(tooltip)
-                if hasattr(widget, "textChanged"):
-                    widget.textChanged.connect(lambda *_args, entry=item: _mark_dirty(entry))
-                elif hasattr(widget, "valueChanged"):
-                    widget.valueChanged.connect(lambda *_args, entry=item: _mark_dirty(entry))
-                elif hasattr(widget, "toggled"):
-                    widget.toggled.connect(lambda *_args, entry=item: _mark_dirty(entry))
-                editor_state["fields"].append((path, value, widget, item))
-
-            if isinstance(payload, dict):
-                for key, value in payload.items():
-                    add_value(None, str(key), value, (key,), 0)
-            else:
-                add_value(None, "Configuration", payload, (), 0)
-
-        def filter_items(query: str) -> None:
-            query = query.strip().lower()
-
-            def visit(item: Any) -> bool:
-                own_match = not query or query in item.text(0).lower() or query in item.text(1).lower()
-                child_match = False
-                for index in range(item.childCount()):
-                    child_match = visit(item.child(index)) or child_match
-                item.setHidden(not (own_match or child_match))
-                if child_match and query:
-                    item.setExpanded(True)
-                return own_match or child_match
-
-            for index in range(tree.topLevelItemCount()):
-                visit(tree.topLevelItem(index))
-
-        def collect_payload() -> dict[str, Any]:
-            payload = editor_state["payload"]
-            for path, original_value, widget, _ in editor_state["fields"]:
-                if (len(path) == 4 and path[:2] == ("geometries", "shapes") and path[-1] == "thickness"
-                        and payload["geometries"]["shapes"][path[2]]["type"] == "extrude_shape"):
-                    text = widget.text().strip()
-                    value = "boundary" if text == "boundary" else json.loads(text)
-                elif isinstance(original_value, bool):
-                    value = widget.isChecked()
-                else:
-                    if isinstance(original_value, str):
-                        value = widget.currentText() if isinstance(widget, QtWidgets.QComboBox) else widget.text()
-                    elif isinstance(original_value, int):
-                        value = int(widget.text())
-                    elif isinstance(original_value, float):
-                        value = float(widget.text())
-                    else:
-                        value = json.loads(widget.text())
-
-                target = payload
-                for part in path[:-1]:
-                    target = target[part]
-                if path:
-                    target[path[-1]] = value
-            return payload
-
-        def reset_to_json(text: str, message: str) -> None:
-            editor_state["expanded_paths"] = set()
-            populate_editor(text)
-            status.setText(message)
-
-        def undo_changes() -> None:
-            if not editor_state["undo_stack"]:
-                reset_to_json(editor_state["original_json"], "Restored the last saved configuration.")
-                return
-            reset_to_json(editor_state["undo_stack"].pop(), "Reverted the latest local edit.")
-            revert_button.setEnabled(bool(editor_state["undo_stack"]))
-
-        def confirm_discard_changes(message: str) -> bool:
-            if not editor_state["dirty"]:
-                return True
-            buttons = (
-                QtWidgets.QMessageBox.StandardButton.Yes
-                | QtWidgets.QMessageBox.StandardButton.No
-            )
-            answer = QtWidgets.QMessageBox.warning(
-                content,
-                "Discard unapplied changes?",
-                message,
-                buttons,
-                QtWidgets.QMessageBox.StandardButton.No,
-            )
-            return answer == QtWidgets.QMessageBox.StandardButton.Yes
-
-        def reload_from_disk() -> None:
-            if not confirm_discard_changes(
-                "The editor contains unapplied changes. Reloading from disk will discard them. Continue?"
-            ):
-                status.setText("Reload canceled. Your unapplied changes are preserved.")
-                return
-            active_config_path = editor_state["config_path"]
-            try:
-                source = active_config_path.read_text(encoding="utf-8")
-                SimulationConfig(**json.loads(source))
-            except (OSError, ValidationError, json.JSONDecodeError) as exc:
-                status.setText(f"Could not reload configuration: {exc}")
-                return
-            editor_state["expanded_paths"] = set()
-            populate_editor(source, reset_history=True)
-            status.setText("Reloaded the saved configuration from disk.")
-
-        def _payload_at(path: tuple[Any, ...]) -> Any:
-            target = editor_state["payload"]
-            for part in path:
-                target = target[part]
-            return target
-
-        def update_array_actions() -> None:
-            item = tree.currentItem()
-            path = editor_state["item_paths"].get(id(item)) if item is not None else None
-            is_list = path in editor_state["list_paths"] if path is not None else False
-            is_list_entry = bool(path) and path[:-1] in editor_state["list_paths"] and isinstance(path[-1], int)
-            add_item_button.setEnabled(is_list)
-            duplicate_item_button.setEnabled(is_list_entry)
-            remove_item_button.setEnabled(is_list_entry)
-            move_up_button.setEnabled(is_list_entry and path[-1] > 0)
-            if is_list_entry:
-                try:
-                    move_down_button.setEnabled(path[-1] < len(_payload_at(path[:-1])) - 1)
-                except (KeyError, IndexError, TypeError):
-                    move_down_button.setEnabled(False)
-            else:
-                move_down_button.setEnabled(False)
-
-        def edit_array(operation: str) -> None:
-            item = tree.currentItem()
-            path = editor_state["item_paths"].get(id(item)) if item is not None else None
-            if path is None:
-                return
-            try:
-                collect_payload()
-                before_edit = json.dumps(editor_state["payload"], ensure_ascii=False)
-                if operation == "add" and path in editor_state["list_paths"]:
-                    target_list = _payload_at(path)
-                    if not target_list:
-                        target_list.append(
-                            _new_json_editor_list_item(path, _config_spatial_dim(config))
-                        )
-                    else:
-                        target_list.append(copy.deepcopy(target_list[-1]))
-                elif path[:-1] in editor_state["list_paths"] and isinstance(path[-1], int):
-                    target_list = _payload_at(path[:-1])
-                    index = path[-1]
-                    if operation == "duplicate":
-                        target_list.insert(index + 1, copy.deepcopy(target_list[index]))
-                    elif operation == "remove":
-                        target_list.pop(index)
-                    elif operation == "up" and index > 0:
-                        target_list[index - 1], target_list[index] = target_list[index], target_list[index - 1]
-                    elif operation == "down" and index < len(target_list) - 1:
-                        target_list[index + 1], target_list[index] = target_list[index], target_list[index + 1]
-                    else:
-                        return
-                else:
-                    return
-            except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
-                status.setText(f"Could not update list: {exc}")
-                return
-
-            editor_state["undo_stack"].append(before_edit)
-            populate_editor(
-                json.dumps(editor_state["payload"], indent=2, ensure_ascii=False),
-                expand_defaults=False,
-                additional_expanded_paths={".".join(str(part) for part in path)},
-            )
-            _mark_dirty()
-            update_array_actions()
-
-        def apply_changes() -> None:
-            active_config_path = editor_state["config_path"]
-            active_with_particles = editor_state["with_particles"]
-            _clear_field_errors()
-            try:
-                before_edit = json.dumps(editor_state["payload"], ensure_ascii=False)
-                payload = collect_payload()
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                status.setText(f"Invalid value: {exc}")
-                return
-
-            try:
-                updated_config = self.config_type(**payload)
-            except ValidationError as exc:
-                first_error = exc.errors(include_url=False)[0]
-                location = ".".join(str(part) for part in first_error.get("loc", ("config",)))
-                error_path = tuple(first_error.get("loc", ()))
-                for path, _, widget, item in editor_state["fields"]:
-                    if path == error_path:
-                        message = str(first_error.get("msg"))
-                        widget.setStyleSheet(
-                            "border: 2px solid #ff6b5f; background: #472522; color: #ffffff;"
-                        )
-                        widget.setToolTip(message)
-                        item.setToolTip(0, message)
-                        tree.scrollToItem(item)
-                        break
-                status.setText(f"Configuration validation failed at {location}: {first_error.get('msg')}")
-                return
-
-            # Patch only the edited entries into the on-disk JSON so defaults
-            # (empty lists, null-like entries) are not added to the file.
-            canonical_json = dump_simulation_config_json(updated_config, indent=2)
-            file_content: str | None = None
-            try:
-                raw_text = active_config_path.read_bytes().decode("utf-8")
-                line_ending = "\r\n" if "\r\n" in raw_text else "\n"
-                raw_text = raw_text.replace("\r\n", "\n")
-                raw_payload = load_json_preserving_floats(raw_text)
-                patched_payload = _apply_payload_diff(
-                    raw_payload, editor_state["baseline_payload"], payload
-                )
-                patched_config = self.config_type(**patched_payload)
-                if patched_config.model_dump(exclude_none=True) == updated_config.model_dump(
-                    exclude_none=True
-                ):
-                    prettier = find_prettier_options(active_config_path)
-                    if prettier is None:
-                        file_content = json.dumps(patched_payload, indent=2, ensure_ascii=False)
-                    else:
-                        file_content = format_json(
-                            patched_payload,
-                            layout=object_layout(raw_text),
-                            print_width=int(prettier.get("printWidth", 80)),
-                            tab_width=int(prettier.get("tabWidth", 2)),
-                        ) + ("\n" if raw_text.endswith("\n") else "")
-                    file_content = file_content.replace("\n", line_ending)
-            except (OSError, ValidationError, json.JSONDecodeError, TypeError, KeyError):
-                file_content = None
-
-            try:
-                self.write_config(active_config_path, updated_config, file_content)
-            except OSError as exc:
-                status.setText(f"Could not save {active_config_path.name}: {exc}")
-                return
-
-            editor_state["undo_stack"].append(before_edit)
-            editor_json = file_content if file_content is not None else canonical_json
-            populate_editor(editor_json, expand_defaults=False)
-            editor_state["original_json"] = editor_json
-            editor_state["baseline_payload"] = copy.deepcopy(editor_state["payload"])
-            status.setText("Saved and rebuilding preview geometry…")
-            result = self.show_or_update(
-                updated_config,
-                resolved_config_path=active_config_path,
-                with_particles=active_with_particles,
-                force=True,
-            )
-            status.setText(
-                "Saved successfully." if result == 0 else "Saved, but preview refresh failed; see terminal output."
-            )
-
-        shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Save, tree)
-        shortcut.activated.connect(apply_changes)
-        undo_shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Undo, content)
-        undo_shortcut.activated.connect(undo_changes)
-        expand_button.clicked.connect(tree.expandAll)
-        collapse_button.clicked.connect(tree.collapseAll)
-        revert_button.clicked.connect(undo_changes)
-        reload_button.clicked.connect(reload_from_disk)
-        add_item_button.clicked.connect(lambda: edit_array("add"))
-        duplicate_item_button.clicked.connect(lambda: edit_array("duplicate"))
-        remove_item_button.clicked.connect(lambda: edit_array("remove"))
-        move_up_button.clicked.connect(lambda: edit_array("up"))
-        move_down_button.clicked.connect(lambda: edit_array("down"))
-        tree.currentItemChanged.connect(lambda *_args: update_array_actions())
-        filter_box.textChanged.connect(filter_items)
-        def refresh_editor(
-            current_config: SimulationConfig,
-            current_config_path: Path,
-            current_with_particles: bool,
-        ) -> bool:
-            """Replace the editor session when shell ``preview`` changes files."""
-            try:
-                editor_config = SimulationConfig(**editor_state["payload"])
-            except ValidationError:
-                same_config = False
-            else:
-                same_config = (
-                    current_config_path.resolve() == editor_state["config_path"].resolve()
-                    and editor_config.model_dump(exclude_none=True)
-                    == current_config.model_dump(exclude_none=True)
-                    and not editor_state["dirty"]
-                )
-            if same_config:
-                editor_state["with_particles"] = current_with_particles
-                return True
-
-            if not confirm_discard_changes(
-                "The editor contains unapplied changes. Continuing Preview will discard them. Continue?"
-            ):
-                status.setText("Preview canceled. Your unapplied changes are preserved.")
-                return False
-
-            try:
-                current_json = current_config_path.read_text(encoding="utf-8")
-                json.loads(current_json)
-            except (OSError, json.JSONDecodeError) as exc:
-                status.setText(f"Could not load editor config {current_config_path.name}: {exc}")
-                return False
-
-            editor_state["config_path"] = current_config_path
-            editor_state["with_particles"] = current_with_particles
-            editor_state["expanded_paths"] = set()
-            filter_box.clear()
-            populate_editor(current_json, reset_history=True)
-            update_array_actions()
-            return True
-
-        refresh_editor(config, config_path, with_particles)
-        self._json_editor = {
-            "dock": dock,
-            "tree": tree,
-            "filter": filter_box,
-            "status": status,
-            "shortcut": shortcut,
-            "undo_shortcut": undo_shortcut,
-            "refresh": refresh_editor,
-            # Optional embedding hooks; default CLI behavior is unchanged.
-            "is_dirty": lambda: bool(editor_state["dirty"]),
-            "payload": lambda: copy.deepcopy(collect_payload()),
-            "discard": lambda: populate_editor(editor_state["original_json"], reset_history=True),
-        }
-        return True
-
-    def pump_ui_events(self) -> None:
-        """Keep the persistent preview responsive while shell work blocks."""
-        if self.plotter is None:
-            return
-
-        try:
-            if self._using_background_plotter:
-                app = getattr(self.plotter, "app", None)
-                if app is not None and hasattr(app, "processEvents"):
-                    app.processEvents()
-                    return
-
-                try:
-                    from PySide6.QtWidgets import QApplication  # type: ignore[import]
-                except Exception:
-                    try:
-                        from PyQt5.QtWidgets import QApplication  # type: ignore[import]
-                    except Exception:
-                        QApplication = None  # type: ignore[misc,assignment]
-
-                if QApplication is not None:
-                    app = QApplication.instance()
-                    if app is not None:
-                        app.processEvents()
-                        return
-
-            if hasattr(self.plotter, "render"):
-                self.plotter.render()
-        except Exception:
-            pass
-
-    @staticmethod
-    def _set_label_font_size(actor: Any, size: int) -> bool:
-        try:
-            mapper = actor.GetMapper()
-            text_prop = mapper.GetLabelTextProperty()
-            text_prop.SetFontSize(int(size))
-            if hasattr(mapper, "Modified"):
-                mapper.Modified()
-            if hasattr(actor, "Modified"):
-                actor.Modified()
-            return True
-        except Exception:
-            return False
-
-    def _rebuild_label_actor(self, entry: dict[str, Any], font_size: int) -> Any | None:
-        if self.plotter is None:
-            return entry.get("actor")
-
-        actor = entry.get("actor")
-        if actor is not None:
-            try:
-                self.plotter.remove_actor(actor, render=False)
-            except TypeError:
-                try:
-                    self.plotter.remove_actor(actor)
-                except Exception:
-                    pass
-            except Exception:
-                pass
-
-        points = entry.get("points")
-        labels = entry.get("labels")
-        text_color = entry.get("text_color", "white")
-        if not points or not labels:
-            return actor
-
-        try:
-            new_actor = self.plotter.add_point_labels(
-                points,
-                labels,
-                point_size=0,
-                show_points=False,
-                font_size=int(font_size),
-                text_color=text_color,
-                always_visible=True,
-            )
-        except Exception:
-            return actor
-
-        if self._preview_visualizer is not None:
-            self._preview_visualizer.replace_visibility_actor(actor, new_actor, *entry.get("visibility_keys", ()))
-        entry["actor"] = new_actor
-        return new_actor
-
-    def _remove_hover_observer(self) -> None:
-        if self._hover_interactor is not None and self._hover_observer_tag is not None:
-            try:
-                self._hover_interactor.RemoveObserver(self._hover_observer_tag)
-            except Exception:
-                pass
-        self._hover_interactor = None
-        self._hover_observer_tag = None
-
-    def _install_annotation_hover(self, visualizer: Any) -> None:
-        self._remove_hover_observer()
-
-        if self.plotter is None:
-            return
-
-        # Hover effects are intended for the persistent Qt-backed preview.
-        # The plain Plotter fallback can become less responsive under extra
-        # interactor callbacks while the shell waits for input.
-        if not self._using_background_plotter:
-            return
-
-        entries = getattr(visualizer, "annotation_label_actors", None) or []
-        if not entries:
-            return
-
-        iren_wrapper = getattr(self.plotter, "iren", None)
-        interactor = getattr(iren_wrapper, "interactor", None)
-        renderer = getattr(self.plotter, "renderer", None)
-        if interactor is None or renderer is None:
-            return
-
-        try:
-            import vtk  # type: ignore[import]
-        except Exception:
-            return
-
-        spec_entries: list[dict[str, Any]] = []
-        hover_coordinate = vtk.vtkCoordinate()
-        hover_coordinate.SetCoordinateSystemToWorld()
-
-        def _apply_size(spec_index: int, font_size: int) -> None:
-            entry = spec_entries[spec_index]
-            actor = entry.get("actor")
-            if actor is not None and self._set_label_font_size(actor, font_size):
-                return
-
-            rebuilt_actor = self._rebuild_label_actor(entry, font_size)
-            if rebuilt_actor is not None:
-                entry["actor"] = rebuilt_actor
-
-        for entry in entries:
-            actor = entry.get("actor") if isinstance(entry, dict) else None
-            if actor is None:
-                continue
-            base_size = int(entry.get("font_size", 8))
-            hover_size = max(base_size + 4, 12)
-            spec_index = len(spec_entries)
-            entry["base_size"] = base_size
-            entry["hover_size"] = hover_size
-            spec_entries.append(entry)
-            _apply_size(spec_index, base_size)
-
-        if not spec_entries:
-            return
-
-        active_spec_index: int | None = None
-
-        def _estimate_label_bounds(entry: dict[str, Any], dx: float, dy: float) -> tuple[float, float, float, float]:
-            labels = entry.get("labels") or []
-            text = str(labels[0]) if labels else ""
-            lines = text.splitlines() or [text]
-            max_chars = max((len(line) for line in lines), default=1)
-
-            # Approximate VTK text bounds; labels are anchored near lower-left.
-            font_size = int(entry.get("base_size", 8))
-            if active_spec_index is not None and spec_entries[active_spec_index] is entry:
-                font_size = int(entry.get("hover_size", font_size))
-            width = max(12.0, float(max_chars) * float(font_size) * 0.62 + 8.0)
-            height = max(12.0, float(len(lines)) * float(font_size) * 1.35 + 4.0)
-            pad = 6.0
-            return (dx - pad, dy - pad, dx + width + pad, dy + height + pad)
-
-        def _on_mouse_move(caller: Any, event: Any) -> None:
-            nonlocal active_spec_index
-            try:
-                x, y = interactor.GetEventPosition()
-            except Exception:
-                return
-
-            new_spec_index: int | None = None
-            best_inside_score = float("inf")
-            best_anchor_distance_sq = float(16 * 16)
-            for idx, entry in enumerate(spec_entries):
-                actor = entry.get("actor")
-                if actor is not None and hasattr(actor, "GetVisibility") and not actor.GetVisibility():
-                    continue
-                points = entry.get("points") or []
-                if not points:
-                    continue
-
-                anchor = points[0]
-                try:
-                    if len(anchor) >= 3:
-                        hover_coordinate.SetValue(float(anchor[0]), float(anchor[1]), float(anchor[2]))
-                    else:
-                        hover_coordinate.SetValue(float(anchor[0]), float(anchor[1]), 0.0)
-                    dx, dy = hover_coordinate.GetComputedDisplayValue(renderer)
-                except Exception:
-                    continue
-
-                left, bottom, right, top = _estimate_label_bounds(entry, float(dx), float(dy))
-                if left <= float(x) <= right and bottom <= float(y) <= top:
-                    center_x = 0.5 * (left + right)
-                    center_y = 0.5 * (bottom + top)
-                    inside_score = (center_x - float(x)) ** 2 + (center_y - float(y)) ** 2
-                    if inside_score < best_inside_score:
-                        best_inside_score = inside_score
-                        new_spec_index = idx
-                    continue
-
-                if new_spec_index is not None:
-                    continue
-
-                # Fallback around anchor when cursor is close but outside text box.
-                distance_sq = (float(dx) - float(x)) ** 2 + (float(dy) - float(y)) ** 2
-                if distance_sq <= best_anchor_distance_sq:
-                    best_anchor_distance_sq = distance_sq
-                    new_spec_index = idx
-
-            if new_spec_index == active_spec_index:
-                return
-
-            if active_spec_index is not None:
-                prev_entry = spec_entries[active_spec_index]
-                _apply_size(active_spec_index, int(prev_entry.get("base_size", 8)))
-
-            if new_spec_index is not None:
-                next_entry = spec_entries[new_spec_index]
-                _apply_size(new_spec_index, int(next_entry.get("hover_size", 12)))
-
-            active_spec_index = new_spec_index
-
-        try:
-            tag = interactor.AddObserver("MouseMoveEvent", _on_mouse_move)
-        except Exception:
-            return
-
-        self._hover_interactor = interactor
-        self._hover_observer_tag = tag
-
-    def _is_unchanged(
-        self,
-        config: SimulationConfig,
-        *,
-        resolved_config_path: Path,
-        with_particles: bool,
-    ) -> bool:
-        if with_particles:
-            return False
-
-        payload = {
-            "config": config.model_dump(exclude_none=True),
-            "config_path": str(resolved_config_path.resolve()),
-            "with_particles": with_particles,
-        }
-        signature = json.dumps(payload, sort_keys=True)
-        unchanged = signature == self.last_signature
-        self.last_signature = signature
-        return unchanged
-
-    def show_or_update(
-        self,
-        config: SimulationConfig,
-        *,
-        resolved_config_path: Path,
-        with_particles: bool,
-        force: bool = False,
-    ) -> int:
-        try:
-            import pyvista as pv  # noqa: F401
-        except ImportError:
-            print(
-                "❌ PyVista is not installed.\n"
-                "   Install it with:  pip install sphinxsim[visualization]",
-                file=sys.stderr,
-            )
-            return 1
-
-        if self.plotter is not None and self._using_background_plotter:
-            editor_refreshed = self._install_json_editor(
-                config,
-                config_path=resolved_config_path,
-                with_particles=with_particles,
-            )
-            if not editor_refreshed:
-                print("Preview canceled; unapplied editor changes were preserved.")
-                return 0
-        unchanged = self._is_unchanged(
-            config,
-            resolved_config_path=resolved_config_path,
-            with_particles=with_particles,
-        )
-        if not force and unchanged:
-            print("ℹ️ Preview unchanged; keeping existing window.")
-            return 0
-
-        from sphinxsim.visualization.preview import ConfigVisualizer
-
-        same_project = self._preview_path == resolved_config_path
-        camera = self.plotter.camera_position if same_project and self.plotter is not None else None
-        if not same_project:
-            self._preview_visibility = {}
-        self._preview_path = resolved_config_path
-        visualizer = ConfigVisualizer(
-            config,
-            PROJECT_ROOT,
-            config_path=resolved_config_path,
-            off_screen=False,
-            visibility=self._preview_visibility,
-        )
-
-        ndim = visualizer._spatial_dim()
-        vtp_dir: Path | None = None
-        latest_particle_vtps: dict[str, Path] = {}
-
-        # Always rebuild geometry; if VTPs are unavailable the preview falls back
-        # to cached bounds and still renders the scene.
-        vtp_dir = visualizer._try_build_geometries(ndim, with_particles=with_particles)
-        if with_particles:
-            latest_particle_vtps = visualizer._discover_latest_particle_vtps(vtp_dir)
-
-        try:
-            if sys.platform.startswith("linux"):
-                os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
-            import pyvista as pv
-            pyvistaqt_error: Exception | None = None
-            created_plotter = False
-            try:
-                from pyvistaqt import BackgroundPlotter  # type: ignore[import]
-            except Exception as exc:
-                BackgroundPlotter = None
-                pyvistaqt_error = exc
-
-            if self.plotter is None:
-                created_plotter = True
-                if BackgroundPlotter is not None:
-                    self.plotter = BackgroundPlotter(
-                        title="SPHinXsim - Configuration Preview",
-                        show=True,
-                        shape=(1, 1),
-                        border=False,
-                        window_size=(1400, 800),
-                        # Avoid loading pyvistaqt's bundled PNG icon, whose
-                        # invalid ICC metadata causes noisy libpng warnings on
-                        # some Windows builds.
-                        update_app_icon=False,
-                    )
-                    self._using_background_plotter = True
-                else:
-                    self.plotter = pv.Plotter(
-                        title="SPHinXsim - Configuration Preview",
-                        off_screen=False,
-                        shape=(1, 2),
-                        border=False,
-                        window_size=(1400, 800),
-                    )
-                    self._using_background_plotter = False
-                    detail = f" ({pyvistaqt_error})" if pyvistaqt_error is not None else ""
-                    print(
-                        "ℹ️ pyvistaqt background mode is unavailable"
-                        f"{detail}; persistent preview may become unresponsive while shell waits for input.\n"
-                        "   Install dependencies with: pip install pyvistaqt PySide6\n"
-                        "   (or use PyQt5 instead of PySide6)",
-                        file=sys.stderr,
-                    )
-
-            if created_plotter and self._using_background_plotter:
-                self._watch_preview_window_close()
-                self._install_json_editor(
-                    config,
-                    config_path=resolved_config_path,
-                    with_particles=with_particles,
-                )
-
-            self.plotter.clear()
-            configure_layout = getattr(visualizer, "_configure_layout", None)
-            if configure_layout is not None:
-                configure_layout(self.plotter)
-            draw_sidebar = getattr(visualizer, "_draw_preview_sidebar", None)
-            if draw_sidebar is not None:
-                draw_sidebar(self.plotter)
-            visualizer._populate_plotter(self.plotter, vtp_dir, latest_particle_vtps)
-            self._preview_visualizer = visualizer
-            if with_particles:
-                self._animation_run_completed = False
-                pending_simulation = visualizer.take_particle_simulation()
-                if pending_simulation is not None:
-                    from sphinxsim.visualization.preview import _body_colour
-
-                    (
-                        self._pending_simulation,
-                        self._pending_runtime_config_path,
-                    ) = pending_simulation
-                    self._live_output_dir = vtp_dir or (
-                        PROJECT_ROOT / ".build-temp" / "test_simulation" / "output"
-                    )
-                    self._live_particle_body_names = visualizer._particle_generation_body_names()
-                    self._live_particle_colours = {
-                        body_name: _body_colour(body_name, config)
-                        for body_name in self._live_particle_body_names
-                    }
-                    self._animation_output_dir = self._live_output_dir
-                    self._animation_particle_body_names = set(self._live_particle_body_names)
-                    self._animation_particle_colours = dict(self._live_particle_colours)
-                    self._animation_config = config
-                    self._animation_config_path = resolved_config_path
-                else:
-                    self._animation_output_dir = None
-                    self._animation_particle_body_names = set()
-                    self._animation_particle_colours = {}
-                    self._animation_run_completed = False
-            if configure_layout is not None:
-                configure_layout(self.plotter)
-            if camera is None:
-                visualizer._configure_default_view(self.plotter, ndim)
-            else:
-                self.plotter.camera_position = camera
-            visualizer.install_visibility_controls(self.plotter)
-            self.plotter.add_axes()
-            self.plotter.show_grid(font_size=10, color=(0.25, 0.25, 0.25), bold=False)
-
-            if vtp_dir:
-                mode_label = "VTP geometry"
-            elif visualizer.used_cpp_bounds:
-                mode_label = "C++ bounds fallback"
-            else:
-                mode_label = "No C++ geometry"
-            dim_label = "2-D" if ndim == 2 else "3-D"
-            sim_type_label = config.simulation_type.value.replace("_", " ").title()
-            config_info = f"{dim_label}  •  {sim_type_label}  •  {mode_label}"
-            visualizer._add_config_info_text(self.plotter, config_info, ndim)
-            self._install_annotation_hover(visualizer)
-
-            if not self._using_background_plotter:
-                try:
-                    # Non-blocking window path: returns immediately to shell.
-                    self.plotter.show(auto_close=False, interactive_update=True)
-                except TypeError:
-                    # Some mocked plotters do not accept these kwargs.
-                    self.plotter.show()
-            try:
-                self.plotter.render()
-            except Exception:
-                pass
-            return 0
-        except ImportError as exc:
-            print(f"❌ {exc}", file=sys.stderr)
-            return 1
-        except Exception as exc:
-            print(f"❌ Preview failed: {exc}", file=sys.stderr)
-            return 1
 
 
 def cmd_shell(args: argparse.Namespace) -> int:
@@ -2512,19 +1227,61 @@ def cmd_shell(args: argparse.Namespace) -> int:
             "Commands: load FILE, generate DESCRIPTION FILE, "
             "update [--patch-mode] [--dry-run] [--strict true|false] INSTRUCTION, "
             "validate, run [--with-animation], preview [--with-particles] [--screenshot FILE], "
-                "continue-to-run [--refresh-interval SECONDS], replay, explore QUESTION, exit"
+                "initialize-simulation, continue-to-run, replay [--relaxation], explore QUESTION, exit"
     )
     print("Note: relative paths are resolved from the current directory first, then .build-temp/.")
 
     config_path: Path | None = None
+    if getattr(args, "config_file", None):
+        initial_cfg = _shell_resolve_config_path(str(args.config_file))
+        cfg_obj, rc_init = _load_config(initial_cfg)
+        if rc_init == 0 and cfg_obj is not None:
+            config_path = initial_cfg
+            print(f"✅ Loaded config: {config_path}")
+        else:
+            print(
+                f"⚠️ Starting shell without an active config (failed to load {initial_cfg}). "
+                "Use 'load FILE' to load a configuration.",
+                file=sys.stderr,
+            )
+
+    explicit_root = getattr(args, "root", None)
+    active_output_dir: Path | None = None
+    last_job_ref_file: Path | None = None
+    agent_messages: list[dict[str, Any]] | None = None
+    agent_observations: list[dict[str, Any]] = []
     shell_sim = None
+    shell_rl_env: Any = None
+    shell_rl_episode = 0
     preview_runtime = _ShellPreviewRuntime()
+
+    def _close_shell_resources() -> None:
+        nonlocal shell_rl_env
+        if shell_rl_env is not None:
+            try:
+                shell_rl_env.close()
+            except Exception:
+                pass
+            shell_rl_env = None
+        preview_runtime.close()
+
+    def _safe_cli_call(sub_argv: list[str]) -> int:
+        try:
+            return main(sub_argv)
+        except SystemExit as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 1
+        except KeyboardInterrupt:
+            print("\n⚠️ Command interrupted.", file=sys.stderr)
+            return 130
+        except Exception as exc:
+            print(f"❌ Command failed: {exc}", file=sys.stderr)
+            return 1
 
     while True:
         try:
-            line = input("sphinxsim> ").strip()
+            line = _read_shell_input("sphinxsim> ", preview_runtime).strip()
         except (EOFError, KeyboardInterrupt):
-            preview_runtime.close()
+            _close_shell_resources()
             print()
             return 0
 
@@ -2532,12 +1289,15 @@ def cmd_shell(args: argparse.Namespace) -> int:
             continue
 
         if line in {"exit", "quit"}:
-            preview_runtime.close()
+            _close_shell_resources()
             return 0
 
         if line == "help":
             preview_runtime.discard_pending_simulation()
             print("Commands:")
+            print("  templates [--json]              - List verified 2D/3D reference templates")
+            print("  init TEMPLATE FILE [--overwrite]- Initialize config + assets from a template and load it")
+            print("  restore [FILE] [--dry-run]      - Restore config from .bak backup (alias: undo)")
             print("  load FILE                       - Load an existing config file")
             print("  generate DESCRIPTION FILE       - Generate new config via LLM and save to FILE")
             print("  update INSTRUCTION              - Modify loaded config via LLM")
@@ -2546,16 +1306,77 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("                                 - Preview patch update without writing")
             print("  update --patch-mode --strict false INSTRUCTION")
             print("                                 - Patch update with non-strict behavior")
+            print("  ask [--dry-run] PROMPT          - Multi-step agentic assistant over SPHinXsim CLI tools")
             print("  explore QUESTION                - Ask about schema")
             print("  validate                        - Reload and validate config from disk")
-            print("  preview                         - Render geometry/BC preview (requires pyvista)")
+            print("  preview [--watch]               - Render geometry/BC preview (optional live disk watch)")
             print("  preview --with-particles        - Run particle generation and overlay particles")
-            print("  preview --screenshot FILE        - Save a screenshot to FILE instead of interactive window")
-            print("  continue-to-run [--refresh-interval SECONDS]")
-            print("                                 - Finish and run the retained particle preview simulation")
-            print("  replay                          - Replay recorded particle snapshots at up to 25 FPS")
-            print("  run [--with-animation]          - Run config; optionally preview particles and animate")
+            print("  preview --screenshot FILE [--renderer vtk|cycles] [--fluid-surface] [--save-bundle DIR]")
+            print("                                 - Save screenshot or export/render Cycles scene")
+            print("  initialize-simulation           - Build and initialize the retained particle preview")
+            print("  continue-to-run")
+            print("                                 - Run the initialized particle preview simulation")
+            print("  replay [--relaxation]           - Open replay control bar and play simulation or relaxation snapshots")
+            print("  run [--with-animation] [--output-dir DIR] [--detach]")
+            print("                                 - Run config synchronously, with animation, or detached")
+            print("  job <status|logs|wait|continue|cancel|results> [REF_JSON]")
+            print("                                 - Inspect, wait on, or control a detached job (defaults to latest)")
+            print("  results [--output-dir DIR] [--screenshot FILE] [--renderer vtk|cycles] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]")
+            print("                                 - Summarize VTP frames, .dat series, and quality checks")
+            print("  capabilities / compile / geometry / project / agent ...")
+            print("                                 - Direct access to native SPHinXsim CLI subcommands")
+            print("  rl <init|info|check-env|reset|step|rollout|close> [--json]")
+            print("                                 - Interactive Gymnasium RL environment & policy rollout")
             print("  exit                            - Exit shell")
+            continue
+
+        # Preserve raw prompt text (including quotes/JSON) for ask / /ask / ? commands.
+        if (
+            line == "ask"
+            or line == "/ask"
+            or line == "?"
+            or line.startswith(("ask ", "/ask ", "? "))
+        ):
+            preview_runtime.discard_pending_simulation()
+            raw_body = line.split(None, 1)[1].strip() if len(line.split(None, 1)) > 1 else ""
+            ask_dry_run = False
+            if raw_body.startswith("--dry-run "):
+                ask_dry_run = True
+                raw_body = raw_body[len("--dry-run "):].strip()
+            if not raw_body:
+                print("Usage: ask [--dry-run] PROMPT", file=sys.stderr)
+                continue
+            root = _workspace_root_for(config_path, explicit_root)
+            try:
+                answer, agent_messages, agent_observations = _run_agentic_turn(
+                    raw_body,
+                    root=root,
+                    config_path=config_path,
+                    output_dir=active_output_dir,
+                    dry_run=ask_dry_run,
+                    messages=agent_messages,
+                    prior_observations=agent_observations,
+                    backend=getattr(args, "_backend", None),
+                )
+                print(answer)
+                # Auto-load newly created config if none was loaded yet.
+                if config_path is None:
+                    for obs in reversed(agent_observations):
+                        try:
+                            parsed_obs = json.loads(obs.get("result", "{}"))
+                            rel_cfg = (parsed_obs.get("data") or {}).get("config_file")
+                            if rel_cfg:
+                                candidate = (root / rel_cfg).resolve()
+                                if candidate.is_file():
+                                    config_path = candidate
+                                    print(f"✅ Loaded config: {config_path}")
+                                    break
+                        except Exception:
+                            continue
+                if preview_runtime._watch_config_path is not None:
+                    preview_runtime.check_watched_files()
+            except Exception as exc:
+                print(f"Error in ask: {exc}", file=sys.stderr)
             continue
 
         try:
@@ -2563,7 +1384,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             if translated_parts is not None:
                 parts = translated_parts
             else:
-                parts = shlex.split(line)
+                parts = _split_shell_command(line)
         except ValueError as exc:
             print(f"Invalid command syntax: {exc}", file=sys.stderr)
             continue
@@ -2573,27 +1394,70 @@ def cmd_shell(args: argparse.Namespace) -> int:
 
         cmd = parts[0]
 
-        # A retained simulation has exactly one follow-up command. Any other
-        # command abandons it and lets the native wrapper release its state.
-        if cmd != "continue-to-run":
+        # Relaxation replay also retains the simulation for later initialization.
+        if cmd not in {"initialize-simulation", "continue-to-run"} and parts != ["replay", "--relaxation"]:
             preview_runtime.discard_pending_simulation()
 
+        if cmd == "templates":
+            _ = _safe_cli_call(["templates", *parts[1:]])
+            continue
+
+        if cmd == "init":
+            overwrite = "--overwrite" in parts
+            as_json = "--json" in parts
+            positional = [tok for tok in parts[1:] if tok not in {"--overwrite", "--json"}]
+            if len(positional) != 2:
+                print("Usage: init TEMPLATE FILE [--overwrite] [--json]", file=sys.stderr)
+                continue
+            template_id, file_arg = positional
+            raw_target = Path(file_arg)
+            if raw_target.is_absolute():
+                target_path = raw_target
+            elif "pytest-temp" in file_arg and (PROJECT_ROOT / ".build-temp" / raw_target).parent.exists():
+                target_path = PROJECT_ROOT / ".build-temp" / raw_target
+            else:
+                target_path = (Path.cwd() / raw_target).resolve()
+            sub_args = ["init", template_id, str(target_path)]
+            if overwrite:
+                sub_args.append("--overwrite")
+            if as_json:
+                sub_args.extend(["--root", str(_workspace_root_for(target_path, explicit_root)), "--json"])
+            if _safe_cli_call(sub_args) == 0 and target_path.is_file():
+                config_path = target_path
+                shell_sim = None
+                if not as_json:
+                    print(f"✅ Loaded config: {config_path}")
+            continue
+
+        if cmd in {"restore", "undo"}:
+            pos = [tok for tok in parts[1:] if not tok.startswith("-")]
+            flags = [tok for tok in parts[1:] if tok.startswith("-")]
+            target_cfg = _shell_resolve_config_path(pos[0]) if pos else config_path
+            if target_cfg is None:
+                print("No config loaded. Run 'load FILE' or pass a config file.", file=sys.stderr)
+                continue
+            sub_args = ["restore", str(target_cfg.resolve()), *flags]
+            if "--json" in flags and "--root" not in flags:
+                sub_args.extend(["--root", str(_workspace_root_for(target_cfg, explicit_root))])
+            if _safe_cli_call(sub_args) == 0 and preview_runtime._watch_config_path is not None:
+                preview_runtime.check_watched_files()
+            continue
+
         if cmd == "load":
-            if len(parts) < 2:
+            file_arg = " ".join(parts[1:]).strip() if len(parts) >= 2 else ""
+            if not file_arg:
                 print("Usage: load FILE", file=sys.stderr)
+                if config_path is not None:
+                    print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
                 continue
-            file_arg = " ".join(parts[1:]).strip()
-            config_path = _shell_resolve_config_path(file_arg)
-            if not config_path.exists():
-                print(f"File not found: {config_path}", file=sys.stderr)
-                config_path = None
-                continue
-            # Validate the file
-            cfg, rc = _load_config(config_path)
+            candidate_path = _shell_resolve_config_path(file_arg)
+            cfg, rc = _load_config(candidate_path)
             if rc != 0 or cfg is None:
-                print(f"Failed to load config from {config_path}", file=sys.stderr)
-                config_path = None
+                print(f"Failed to load config from {candidate_path}", file=sys.stderr)
+                if config_path is not None:
+                    print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
                 continue
+            config_path = candidate_path
             print(f"✅ Loaded config: {config_path}")
             shell_sim = None
             continue
@@ -2608,21 +1472,25 @@ def cmd_shell(args: argparse.Namespace) -> int:
             if not description or not file_arg:
                 print("Usage: generate DESCRIPTION FILE", file=sys.stderr)
                 continue
-            config_path = _shell_resolve_config_path(file_arg)
-            llm = get_llm()
+            target_config_path = _shell_resolve_config_path(file_arg)
             try:
+                llm = get_llm()
                 config = _generate_with_physical_correction_feedback(llm, description)
-                config_path.parent.mkdir(parents=True, exist_ok=True)
-                config_path.write_text(dump_simulation_config_json(config, indent=2))
+                target_config_path.parent.mkdir(parents=True, exist_ok=True)
+                target_config_path.write_text(
+                    dump_simulation_config_json(config, indent=2),
+                    encoding="utf-8",
+                )
+                config_path = target_config_path
                 print(f"✅ Config generated and written to {config_path}")
                 shell_sim = None
                 _shell_auto_validate(config_path)
             except (ValueError, ValidationError) as exc:
                 print(f"Error generating config: {exc}", file=sys.stderr)
-                config_path = None
             except OSError as exc:
                 print(f"Error writing config: {exc}", file=sys.stderr)
-                config_path = None
+            except Exception as exc:
+                print(f"Unexpected error generating config: {exc}", file=sys.stderr)
             continue
 
         if cmd == "update":
@@ -2674,6 +1542,8 @@ def cmd_shell(args: argparse.Namespace) -> int:
             )
             if rc == 0 and not dry_run:
                 _shell_auto_validate(config_path)
+                if preview_runtime._watch_config_path is not None:
+                    preview_runtime.check_watched_files()
             continue
 
         if cmd == "explore":
@@ -2703,23 +1573,85 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 print("No config loaded. Run 'load FILE' or 'generate' first.", file=sys.stderr)
                 continue
             with_particles = "--with-particles" in parts
-            # Extract --screenshot / -s value from shell input
-            screenshot_path = None
-            if "--screenshot" in parts:
-                idx = parts.index("--screenshot")
-                if idx + 1 < len(parts):
-                    screenshot_path = parts[idx + 1]
-            elif "-s" in parts:
-                idx = parts.index("-s")
-                if idx + 1 < len(parts):
-                    screenshot_path = parts[idx + 1]
-            if screenshot_path is not None:
+            watch_mode = "--watch" in parts
+
+            def _opt_val(flag: str, short: str | None = None) -> str | None:
+                for key in (flag, short) if short else (flag,):
+                    if key in parts:
+                        idx = parts.index(key)
+                        if idx + 1 < len(parts):
+                            return parts[idx + 1]
+                return None
+
+            watch_out = _opt_val("--watch-output-dir")
+            screenshot_path = _opt_val("--screenshot", "-s")
+            renderer_opt = (_opt_val("--renderer") or "vtk").strip().lower()
+            save_bundle_opt = _opt_val("--save-bundle")
+            save_blend_opt = _opt_val("--save-blend")
+            try:
+                samples_opt = int(_opt_val("--samples") or "64")
+            except ValueError:
+                print("Invalid --samples value: expected an integer.", file=sys.stderr)
+                continue
+            resolution_opt = _opt_val("--resolution")
+            blender_opt = _opt_val("--blender")
+            color_by_opt = _opt_val("--color-by")
+            fluid_surface_opt = "--fluid-surface" in parts
+            transparent_bg_opt = "--transparent-bg" in parts
+            no_overlay_opt = "--no-overlay" in parts
+
+            is_cycles_req = (
+                renderer_opt == "cycles"
+                or save_bundle_opt is not None
+                or save_blend_opt is not None
+            )
+            if is_cycles_req and preview_runtime.plotter is not None and preview_runtime._last_config is not None:
+                if screenshot_path is None and save_bundle_opt is None and save_blend_opt is None:
+                    print(
+                        "❌ Cycles preview requires --screenshot FILE, --save-bundle DIR, or --save-blend FILE.",
+                        file=sys.stderr,
+                    )
+                    continue
+                try:
+                    rendered = preview_runtime.export_or_render_cycles(
+                        screenshot_path=screenshot_path,
+                        save_bundle=save_bundle_opt,
+                        save_blend=save_blend_opt,
+                        color_by=color_by_opt,
+                        samples=samples_opt,
+                        resolution=resolution_opt,
+                        fluid_surface=fluid_surface_opt,
+                        transparent_bg=transparent_bg_opt,
+                        apply_overlay=not no_overlay_opt,
+                        blender_executable=blender_opt,
+                    )
+                    if rendered.get("bundle_dir"):
+                        print(f"📦 Cycles scene bundle saved to: {rendered['bundle_dir']}")
+                        print(f"   Render command: {rendered['render_command']}")
+                    if rendered.get("saved_blend"):
+                        print(f"🧱 Blender project saved to: {rendered['saved_blend']}")
+                    if rendered.get("file"):
+                        print(f"📸 Cycles render saved to: {rendered['file']}")
+                except Exception as exc:
+                    print(f"❌ Cycles preview failed: {exc}", file=sys.stderr)
+                continue
+
+            if screenshot_path is not None or is_cycles_req:
                 _ = cmd_preview(
                     argparse.Namespace(
                         config_file=str(config_path),
                         with_particles=with_particles,
                         off_screen=False,
                         screenshot=screenshot_path,
+                        renderer=renderer_opt,
+                        samples=samples_opt,
+                        resolution=resolution_opt,
+                        fluid_surface=fluid_surface_opt,
+                        transparent_bg=transparent_bg_opt,
+                        no_overlay=no_overlay_opt,
+                        save_bundle=save_bundle_opt,
+                        save_blend=save_blend_opt,
+                        blender=blender_opt,
                     )
                 )
                 continue
@@ -2740,39 +1672,72 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 with_particles=with_particles,
             )
             if rc == 0:
-                print("ℹ️ Preview window is persistent in shell mode; run `preview` again after edits.")
+                if watch_mode:
+                    out_dir = (
+                        Path(watch_out).resolve()
+                        if watch_out
+                        else active_output_dir
+                    )
+                    preview_runtime.start_file_watch(
+                        resolved_config_path,
+                        config=cfg,
+                        output_dir=out_dir,
+                        with_particles=with_particles,
+                    )
+                    print(f"👀 Watching {resolved_config_path} for disk updates.")
+                else:
+                    print("ℹ️ Preview window is persistent in shell mode; run `preview` again after edits.")
+            continue
+
+        if cmd == "initialize-simulation":
+            if len(parts) != 1:
+                print("Usage: initialize-simulation", file=sys.stderr)
+                continue
+            _ = preview_runtime.initialize_simulation()
             continue
 
         if cmd == "continue-to-run":
-            refresh_interval = 10.0
-            if len(parts) == 3 and parts[1] == "--refresh-interval":
-                try:
-                    refresh_interval = float(parts[2])
-                except ValueError:
-                    refresh_interval = 0.0
-            elif len(parts) != 1:
+            if len(parts) != 1:
                 print(
-                    "Usage: continue-to-run [--refresh-interval SECONDS]",
+                    "Usage: continue-to-run",
                     file=sys.stderr,
                 )
                 continue
-            if refresh_interval <= 0.0:
-                print("Refresh interval must be greater than zero.", file=sys.stderr)
-                continue
-            _ = preview_runtime.continue_to_run(refresh_interval)
+            _ = preview_runtime.continue_to_run()
             continue
 
         if cmd == "replay":
-            if len(parts) != 1:
-                print("Usage: replay", file=sys.stderr)
+            if len(parts) == 1:
+                _ = preview_runtime.replay_animation()
+            elif parts == ["replay", "--relaxation"]:
+                _ = preview_runtime.replay_animation(relaxation=True)
+            else:
+                print("Usage: replay [--relaxation]", file=sys.stderr)
                 continue
-            _ = preview_runtime.replay_animation()
             continue
 
         if cmd == "run":
-            with_animation = len(parts) == 2 and parts[1] == "--with-animation"
-            if len(parts) > 1 and not with_animation:
-                print("Usage: run [--with-animation]", file=sys.stderr)
+            with_animation = "--with-animation" in parts
+            detach_run = "--detach" in parts
+            as_json = "--json" in parts
+            custom_out_dir: str | None = None
+            parse_ok = True
+            idx = 1
+            while idx < len(parts):
+                tok = parts[idx]
+                if tok in {"--with-animation", "--detach", "--json"}:
+                    idx += 1
+                elif tok == "--output-dir":
+                    if idx + 1 >= len(parts):
+                        parse_ok = False
+                        break
+                    custom_out_dir = parts[idx + 1]
+                    idx += 2
+                else:
+                    parse_ok = False
+                    break
+            if not parse_ok or (with_animation and (detach_run or custom_out_dir is not None)):
+                print("Usage: run [--with-animation] [--output-dir DIR] [--detach] [--json]", file=sys.stderr)
                 continue
             if config_path is None:
                 print("No config loaded. Run 'load FILE' or 'generate' first.", file=sys.stderr)
@@ -2782,6 +1747,33 @@ def cmd_shell(args: argparse.Namespace) -> int:
             if rc != 0 or cfg is None:
                 print(f"❌ Validation failed for {config_path}", file=sys.stderr)
                 continue
+
+            if detach_run:
+                from sphinxsim.operations import Operations
+                from sphinxsim.runtime.export_vtp import atomic_json
+
+                resolved_cfg = _resolve_preview_config_path(str(config_path)).resolve()
+                root = _workspace_root_for(resolved_cfg, explicit_root)
+                try:
+                    ops = Operations(root)
+                    rel_cfg = resolved_cfg.relative_to(root).as_posix()
+                    project = ops.call("project_inspect", {"config_file": rel_cfg})
+                    submitted = ops.call("submit", {"config_file": rel_cfg, "project": project, "kind": "run"})
+                    ref_file = root / ".sphinxsim" / "last-job.json"
+                    atomic_json(ref_file, submitted["reference"])
+                    last_job_ref_file = ref_file
+                    active_output_dir = ops.jobs.job_path(submitted["reference"]["job_id"])
+                    if preview_runtime._watch_config_path is not None:
+                        preview_runtime._watch_output_dir = active_output_dir
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": submitted}))
+                    else:
+                        print(f"🚀 Detached job submitted: {submitted['reference']['job_id']} (state={submitted['state']})")
+                        print(f"   Reference saved to: {ref_file}")
+                except Exception as exc:
+                    print(f"❌ Detached run failed: {exc}", file=sys.stderr)
+                continue
+
             if with_animation:
                 resolved_config_path = _resolve_preview_config_path(str(config_path))
                 print(f"🖼  Building particle-animation preview for: {resolved_config_path}")
@@ -2792,7 +1784,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
                     with_particles=True,
                     force=True,
                 )
-                if preview_rc == 0:
+                if preview_rc == 0 and preview_runtime.initialize_simulation() == 0:
                     _ = preview_runtime.continue_to_run()
                 continue
 
@@ -2802,74 +1794,569 @@ def cmd_shell(args: argparse.Namespace) -> int:
             preview_runtime._animation_config = None
             preview_runtime._animation_config_path = None
             preview_runtime._animation_run_completed = False
-            output_dir = PROJECT_ROOT / ".build-temp" / "test_simulation"
+            output_dir = (
+                Path(custom_out_dir).resolve()
+                if custom_out_dir is not None
+                else PROJECT_ROOT / ".build-temp" / "test_simulation"
+            )
+            active_output_dir = output_dir
+            if preview_runtime._watch_config_path is not None:
+                preview_runtime._watch_output_dir = active_output_dir
 
-            # Persistent preview keeps native UI/runtime state alive in-process.
-            # Run simulation in an isolated subprocess to avoid state leakage.
+            from sphinxsim.visualization.native_worker import is_native_binding_module
+
+            ndim = _config_spatial_dim(cfg)
+            mock_sph: Any | None = None
+            if preview_runtime.plotter is None:
+                try:
+                    loaded_sph = load_sphinxsys_core_nd(ndim)
+                except ImportError:
+                    _ = cmd_run(
+                        argparse.Namespace(
+                            config_file=str(config_path),
+                            output_dir=str(output_dir) if custom_out_dir else None,
+                        )
+                    )
+                    continue
+                if not is_native_binding_module(loaded_sph):
+                    mock_sph = loaded_sph
+
+            if mock_sph is not None:
+                try:
+                    shell_sim = mock_sph.SPHSimulation(str(config_path))
+                    output_dir.mkdir(exist_ok=True, parents=True)
+                    shell_sim.resetOutputRoot(str(output_dir))
+                    print(f"📁 Now, the output folder is changed to: {output_dir}")
+
+                    shell_sim.buildGeometries()
+                    print("✅ Geometries built")
+                    shell_sim.generateParticles()
+                    print("✅ Particles generated")
+                    shell_sim.buildSimulation()
+                    print("✅ Simulation built")
+                    shell_sim.initializeSimulation()
+                    print("✅ Simulation initialized")
+                    print("\n🚀 Running simulation...")
+                    shell_sim.run()
+                    print("✅ Simulation completed successfully!")
+                except Exception as exc:
+                    print(f"❌ Run failed: {exc}", file=sys.stderr)
+                continue
+
+            # Run C++ simulation in an isolated subprocess so native exit(1)
+            # or crashes cannot terminate sphinxsim shell (and to avoid C++
+            # IOEnvironment state leakage across runs).
+            resolved_config_path = _resolve_preview_config_path(str(config_path)).resolve()
             if preview_runtime.plotter is not None:
                 print(
                     "ℹ️ Running simulation in isolated subprocess (persistent preview is active).",
                     flush=True,
                 )
-                try:
-                    env = os.environ.copy()
-                    env.setdefault("PYTHONUNBUFFERED", "1")
-
-                    process = subprocess.Popen(
-                        [sys.executable, "-m", "sphinxsim", "run", str(resolved_config_path)],
-                        cwd=str(resolved_config_path.parent),
-                        env=env,
-                    )
-                    while True:
-                        preview_runtime.pump_ui_events()
-                        return_code = process.poll()
-                        if return_code is not None:
-                            break
-                        time.sleep(0.05)
-                    if return_code != 0:
-                        print(f"❌ Run failed with exit code {return_code}", file=sys.stderr)
-                except Exception as exc:
-                    print(f"❌ Run failed: {exc}", file=sys.stderr)
-                continue
-
+            process: subprocess.Popen[bytes] | None = None
             try:
-                ndim = _config_spatial_dim(cfg)
-                sph = load_sphinxsys_core_nd(ndim)
-
-                shell_sim = sph.SPHSimulation(str(config_path))
-                output_dir.mkdir(exist_ok=True, parents=True)
-                shell_sim.resetOutputRoot(str(output_dir))
-                print(f"📁 Now, the output folder is changed to: {output_dir}")
-
-                shell_sim.buildGeometries()
-                print("✅ Geometries built")
-                shell_sim.generateParticles()
-                print("✅ Particles generated")
-                shell_sim.buildSimulation()
-                print("✅ Simulation built")
-                shell_sim.initializeSimulation()
-                print("✅ Simulation initialized")
-                print("\n🚀 Running simulation...")
-                shell_sim.run()
-                print("✅ Simulation completed successfully!")
-            except ImportError:
-                rc = cmd_run(argparse.Namespace(config_file=str(config_path)))
+                env = os.environ.copy()
+                env.setdefault("PYTHONUNBUFFERED", "1")
+                root_str = str(PROJECT_ROOT.resolve())
+                existing_pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = (
+                    f"{root_str}{os.pathsep}{existing_pp}" if existing_pp else root_str
+                )
+                run_cmd = [sys.executable, "-m", "sphinxsim", "run", str(resolved_config_path)]
+                if custom_out_dir is not None:
+                    run_cmd.extend(["--output-dir", str(output_dir)])
+                process = subprocess.Popen(
+                    run_cmd,
+                    cwd=str(resolved_config_path.parent),
+                    env=env,
+                )
+                while True:
+                    preview_runtime.pump_ui_events()
+                    return_code = process.poll()
+                    if return_code is not None:
+                        break
+                    time.sleep(0.05)
+                if return_code != 0:
+                    print(f"❌ Run failed with exit code {return_code}", file=sys.stderr)
+            except KeyboardInterrupt:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                print("\n⚠️ Simulation interrupted.", file=sys.stderr)
             except Exception as exc:
                 print(f"❌ Run failed: {exc}", file=sys.stderr)
+            continue
+
+        if cmd == "results":
+            if config_path is None and not any(not tok.startswith("-") and tok.endswith(".json") for tok in parts[1:]):
+                print("No config loaded. Run 'load FILE' or pass a config file.", file=sys.stderr)
+                continue
+            sub_args = ["results"]
+            has_cfg = any(
+                idx == 1 and not tok.startswith("-")
+                for idx, tok in enumerate(parts[1:], start=1)
+            )
+            if not has_cfg and config_path is not None:
+                sub_args.append(str(_resolve_preview_config_path(str(config_path)).resolve()))
+            sub_args.extend(parts[1:])
+            if "--output-dir" not in parts:
+                default_out = active_output_dir or (PROJECT_ROOT / ".build-temp" / "test_simulation")
+                sub_args.extend(["--output-dir", str(default_out)])
+            if "--json" in parts and "--root" not in parts:
+                try:
+                    cfg_for_root = config_path or Path(sub_args[1])
+                    out_idx = sub_args.index("--output-dir") + 1
+                    if out_idx < len(sub_args):
+                        out_path = Path(sub_args[out_idx]).resolve()
+                        common = Path(os.path.commonpath([str(cfg_for_root.resolve().parent), str(out_path)]))
+                        sub_args.extend(["--root", str(explicit_root or common)])
+                except (IndexError, ValueError, OSError):
+                    if explicit_root:
+                        sub_args.extend(["--root", str(explicit_root)])
+            _ = _safe_cli_call(sub_args)
+            continue
+
+        if cmd == "job":
+            if len(parts) < 2:
+                print("Usage: job <status|logs|wait|continue|cancel|results> [REF_JSON] [--timeout S] [--json]", file=sys.stderr)
+                continue
+            action = parts[1]
+            rest = list(parts[2:])
+            root = _workspace_root_for(config_path, explicit_root)
+            # Identify positional ref file (ignoring flag values like --timeout 30)
+            has_ref = False
+            skip_next = False
+            for tok in rest:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if tok in {"--timeout", "--root"}:
+                    skip_next = True
+                    continue
+                if not tok.startswith("-"):
+                    has_ref = True
+                    break
+            if not has_ref:
+                candidate_ref = last_job_ref_file or (root / ".sphinxsim" / "last-job.json")
+                if not candidate_ref.is_file():
+                    print("No job reference specified and no recent detached job found.", file=sys.stderr)
+                    continue
+                rest.insert(0, str(candidate_ref))
+            if "--root" not in rest:
+                rest.extend(["--root", str(root)])
+            _ = _safe_cli_call(["job", action, *rest])
+            continue
+
+        if cmd in {"capabilities", "compile", "geometry", "project"}:
+            sub_args = [cmd, *parts[1:]]
+            if cmd == "project" and len(parts) == 1 and config_path is not None:
+                root = _workspace_root_for(config_path, explicit_root)
+                try:
+                    rel = _resolve_preview_config_path(str(config_path)).resolve().relative_to(root).as_posix()
+                    sub_args = ["project", rel, "--root", str(root)]
+                except ValueError:
+                    pass
+            _ = _safe_cli_call(sub_args)
+            continue
+
+        if cmd == "agent":
+            if len(parts) < 2:
+                print(
+                    "Usage: agent <start|status|approve|resume|cancel|report|promote|preview|extractor> ...",
+                    file=sys.stderr,
+                )
+                continue
+            if parts[1] == "preview":
+                wf_args = [tok for tok in parts[2:] if not tok.startswith("-")]
+                ws_dir = Path(PROJECT_ROOT / ".build-temp" / "agent")
+                if "--workspace" in parts:
+                    w_idx = parts.index("--workspace")
+                    if w_idx + 1 < len(parts):
+                        ws_dir = Path(parts[w_idx + 1]).resolve()
+                if not wf_args:
+                    print("Usage: agent [--workspace DIR] preview WORKFLOW_ID", file=sys.stderr)
+                    continue
+                try:
+                    _ = preview_runtime.observe_agent_workflow(ws_dir, wf_args[0])
+                    print(f"🖼  Preview window is following Agent workflow {wf_args[0]}.")
+                except Exception as exc:
+                    print(f"Error opening agent preview: {exc}", file=sys.stderr)
+                continue
+            sub_args = ["agent", *parts[1:]]
+            # Allow `agent promote <workflow_id>` to default target to active config_path
+            if "promote" in parts[1:]:
+                p_idx = parts.index("promote")
+                pos_after = [tok for tok in parts[p_idx + 1:] if not tok.startswith("-")]
+                if len(pos_after) == 1 and config_path is not None:
+                    sub_args.append(str(_resolve_preview_config_path(str(config_path)).resolve()))
+            rc_agent = _safe_cli_call(sub_args)
+            if rc_agent == 0 and "promote" in parts[1:] and preview_runtime._watch_config_path is not None:
+                preview_runtime.check_watched_files()
+            continue
+
+        if cmd == "rl":
+            if len(parts) < 2:
+                print(
+                    "Usage: rl <init|info|check-env|reset|step|rollout|close> [--json] ...",
+                    file=sys.stderr,
+                )
+                continue
+            rl_sub = parts[1].lower()
+            as_json = "--json" in parts[2:]
+
+            if rl_sub == "check-env":
+                sub_args = ["rl", "check-env", *parts[2:]]
+                if "--config" not in parts[2:] and config_path is not None:
+                    sub_args.extend(["--config", str(_resolve_preview_config_path(str(config_path)).resolve())])
+                _ = _safe_cli_call(sub_args)
+                continue
+
+            if rl_sub == "close":
+                if shell_rl_env is not None:
+                    shell_rl_env.close()
+                    shell_rl_env = None
+                shell_rl_episode = 0
+                if as_json:
+                    print(json.dumps({"ok": True, "data": {"closed": True}}))
+                else:
+                    print("🛑 RL environment closed.")
+                continue
+
+            if rl_sub == "init":
+                backend_opt = "auto"
+                ws_opt: str | None = None
+                spec_pos: list[str] = []
+                idx_r = 2
+                parse_err = False
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--json":
+                        idx_r += 1
+                    elif tok == "--backend" and idx_r + 1 < len(parts):
+                        backend_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    elif tok == "--workspace" and idx_r + 1 < len(parts):
+                        ws_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    elif tok.startswith("-"):
+                        parse_err = True
+                        break
+                    else:
+                        spec_pos.append(tok)
+                        idx_r += 1
+                if parse_err or len(spec_pos) > 1 or backend_opt not in {"mock", "native", "auto"}:
+                    print(
+                        "Usage: rl init [SPEC_JSON] [--backend mock|native|auto] [--workspace DIR] [--json]",
+                        file=sys.stderr,
+                    )
+                    continue
+                try:
+                    from sphinxsim.rl import (
+                        GymEnvSpec,
+                        SPHinXsimGymEnv,
+                        default_sloshing_suppression_env_spec,
+                    )
+
+                    if shell_rl_env is not None:
+                        shell_rl_env.close()
+                        shell_rl_env = None
+                    root = _workspace_root_for(config_path, explicit_root)
+                    rl_ws = Path(ws_opt).resolve() if ws_opt else (root / ".build-temp" / "shell_rl")
+                    if spec_pos:
+                        raw_spec = json.loads(_shell_resolve_config_path(spec_pos[0]).read_text(encoding="utf-8"))
+                        if isinstance(raw_spec, dict) and "env" in raw_spec and raw_spec.get("workflow_kind") == "rl":
+                            raw_spec = raw_spec["env"]
+                        env_spec = GymEnvSpec.model_validate(raw_spec)
+                    else:
+                        env_spec = default_sloshing_suppression_env_spec()
+
+                    cfg_for_env = (
+                        _resolve_preview_config_path(str(config_path)).resolve()
+                        if config_path is not None
+                        else None
+                    )
+                    shell_rl_env = SPHinXsimGymEnv(
+                        env_spec,
+                        config_path=cfg_for_env,
+                        backend=backend_opt,
+                        work_root=rl_ws,
+                    )
+                    shell_rl_episode = 0
+                    info_payload = {
+                        "env_id": env_spec.env_id,
+                        "fingerprint": env_spec.fingerprint,
+                        "backend": backend_opt,
+                        "workspace": str(rl_ws),
+                        "action_dim": int(shell_rl_env.action_space.shape[0]),
+                        "observation_dim": int(shell_rl_env.observation_space.shape[0]),
+                        "actuators": [a.actuator_id for a in env_spec.actuators],
+                        "observations": [o.channel_id for o in env_spec.observations],
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": info_payload}))
+                    else:
+                        print(
+                            f"🎮 Initialized Gymnasium Env '{env_spec.env_id}' "
+                            f"(backend={backend_opt}, actuators={info_payload['actuators']}, "
+                            f"observations={info_payload['observations']})"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl init failed: {exc}", file=sys.stderr)
+                continue
+
+            if rl_sub == "rollout":
+                pos_rollout = [
+                    tok
+                    for i, tok in enumerate(parts[2:], start=2)
+                    if not tok.startswith("-")
+                    and parts[i - 1] not in {"--backend", "--output-dir", "--seed", "--episodes"}
+                ]
+                if pos_rollout:
+                    _ = _safe_cli_call(["rl", "rollout", *parts[2:]])
+                    continue
+                if shell_rl_env is None:
+                    print("Usage: rl rollout POLICY_DIR [...] or initialize an active env with 'rl init' for --zero rollout.", file=sys.stderr)
+                    continue
+                episodes_n = 1
+                seed_n = 42
+                out_dir_opt: str | None = None
+                idx_r = 2
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--episodes" and idx_r + 1 < len(parts):
+                        episodes_n = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--seed" and idx_r + 1 < len(parts):
+                        seed_n = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--output-dir" and idx_r + 1 < len(parts):
+                        out_dir_opt = parts[idx_r + 1]
+                        idx_r += 2
+                    else:
+                        idx_r += 1
+                try:
+                    from sphinxsim.rl.trainers import evaluate_passive_zero_policy
+
+                    rec_dir = Path(out_dir_opt).resolve() if out_dir_opt else None
+                    metrics = evaluate_passive_zero_policy(
+                        shell_rl_env,
+                        episodes=episodes_n,
+                        seed=seed_n,
+                        record_output_dir=rec_dir,
+                    )
+                    if rec_dir is not None:
+                        active_output_dir = rec_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    payload = {
+                        "policy": "zero",
+                        "episodes_run": metrics.episodes_run,
+                        "mean_return": metrics.mean_return,
+                        "episode_returns": list(metrics.episode_returns),
+                        "output_dir": str(rec_dir) if rec_dir is not None else None,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": payload}))
+                    else:
+                        print(
+                            f"🏆 Zero-policy rollout ({metrics.episodes_run} ep): "
+                            f"mean_return={metrics.mean_return:.6g}"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl rollout failed: {exc}", file=sys.stderr)
+                continue
+
+            if shell_rl_env is None:
+                print("No active RL environment. Run 'rl init' first.", file=sys.stderr)
+                continue
+
+            if rl_sub == "info":
+                env_spec = shell_rl_env.spec_model
+                payload = {
+                    "env_id": env_spec.env_id,
+                    "description": env_spec.description,
+                    "fingerprint": env_spec.fingerprint,
+                    "episode": env_spec.episode.model_dump(mode="json"),
+                    "action_space": {
+                        "shape": list(shell_rl_env.action_space.shape),
+                        "channels": [a.model_dump(mode="json") for a in env_spec.actuators],
+                    },
+                    "observation_space": {
+                        "shape": list(shell_rl_env.observation_space.shape),
+                        "channels": [o.model_dump(mode="json") for o in env_spec.observations],
+                    },
+                    "reward": env_spec.reward.model_dump(mode="json"),
+                }
+                if as_json:
+                    print(json.dumps({"ok": True, "data": payload}))
+                else:
+                    print(f"Environment: {env_spec.env_id} (fingerprint={env_spec.fingerprint[:12]})")
+                    print(
+                        f"  Horizon: max_steps={env_spec.episode.max_steps}, "
+                        f"action_dt={env_spec.episode.action_dt:g}s"
+                    )
+                    print(
+                        "  Actuators: "
+                        + ", ".join(
+                            f"{a.actuator_id} [{a.lower_bound:g}, {a.upper_bound:g}] {a.unit}"
+                            for a in env_spec.actuators
+                        )
+                    )
+                    print(
+                        "  Observations: "
+                        + ", ".join(f"{o.channel_id} ({o.kind.value})" for o in env_spec.observations)
+                    )
+                continue
+
+            if rl_sub == "reset":
+                seed_val: int | None = None
+                out_dir_reset: str | None = None
+                idx_r = 2
+                while idx_r < len(parts):
+                    tok = parts[idx_r]
+                    if tok == "--seed" and idx_r + 1 < len(parts):
+                        seed_val = int(parts[idx_r + 1])
+                        idx_r += 2
+                    elif tok == "--output-dir" and idx_r + 1 < len(parts):
+                        out_dir_reset = parts[idx_r + 1]
+                        idx_r += 2
+                    else:
+                        idx_r += 1
+                try:
+                    opts = (
+                        {"record_output_dir": str(Path(out_dir_reset).resolve())}
+                        if out_dir_reset
+                        else None
+                    )
+                    obs, r_info = shell_rl_env.reset(seed=seed_val, options=opts)
+                    shell_rl_episode += 1
+                    if shell_rl_env._last_record_dir is not None:
+                        active_output_dir = shell_rl_env._last_record_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    data = {
+                        "episode": shell_rl_episode,
+                        "observation": [float(x) for x in obs],
+                        "info": r_info,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": data}))
+                    else:
+                        print(
+                            f"🔄 Episode {shell_rl_episode} reset -> "
+                            f"obs={[round(float(x), 6) for x in obs]}"
+                        )
+                except Exception as exc:
+                    print(f"❌ rl reset failed: {exc}", file=sys.stderr)
+                continue
+
+            if rl_sub == "step":
+                use_random = "--random" in parts[2:]
+                use_zero = "--zero" in parts[2:]
+                num_tokens = [tok for tok in parts[2:] if tok not in {"--json", "--random", "--zero"}]
+                try:
+                    act_dim = int(shell_rl_env.action_space.shape[0])
+                    if use_random:
+                        act_vec = shell_rl_env.action_space.sample()
+                    elif use_zero:
+                        act_vec = [0.0] * act_dim
+                    else:
+                        if len(num_tokens) != act_dim:
+                            print(
+                                f"Usage: rl step <{act_dim} normalized values in [-1, 1]> | --random | --zero [--json]",
+                                file=sys.stderr,
+                            )
+                            continue
+                        act_vec = [float(tok) for tok in num_tokens]
+                    obs, reward, terminated, truncated, s_info = shell_rl_env.step(act_vec)
+                    if shell_rl_env._last_record_dir is not None:
+                        active_output_dir = shell_rl_env._last_record_dir
+                        if preview_runtime._watch_config_path is not None:
+                            preview_runtime._watch_output_dir = active_output_dir
+                            preview_runtime.check_watched_files()
+                    data = {
+                        "observation": [float(x) for x in obs],
+                        "reward": reward,
+                        "terminated": terminated,
+                        "truncated": truncated,
+                        "info": s_info,
+                    }
+                    if as_json:
+                        print(json.dumps({"ok": True, "data": data}))
+                    else:
+                        print(
+                            f"⏭  Step {s_info['step_count']} (t={s_info['physical_time']:g}s): "
+                            f"reward={reward:.6g}, obs={[round(float(x), 6) for x in obs]}, "
+                            f"terminated={terminated}, truncated={truncated}"
+                        )
+                        print(f"   physical_action={s_info['physical_action']}")
+                except Exception as exc:
+                    print(f"❌ rl step failed: {exc}", file=sys.stderr)
+                continue
+
+            print(
+                f"Unknown rl subcommand: {rl_sub}. Expected init, info, check-env, reset, step, rollout, or close.",
+                file=sys.stderr,
+            )
             continue
 
         print(f"Unknown command: {cmd}. Type 'help' for commands.", file=sys.stderr)
 
 # ---------------------------------------------------------------------------
+# Standalone chatbot launcher
+# ---------------------------------------------------------------------------
+
+
+def cmd_chatbot(args: argparse.Namespace) -> int:
+    """Launch the independent standalone Chainlit chatbot."""
+    try:
+        from sphinxsim.ui.chatbot.application import (
+            ChatbotDependencyError,
+            launch_chatbot,
+        )
+        return launch_chatbot(
+            host=args.host,
+            port=args.port,
+            headless=args.headless,
+            watch=args.watch,
+        )
+    except (ImportError, ChatbotDependencyError) as exc:
+        print(
+            "The chatbot requires Chainlit. Install the chatbot extra and try "
+            "again: pip install -e .[chatbot]",
+            file=sys.stderr,
+        )
+        print(f"Import detail: {exc}", file=sys.stderr)
+        return 1
+
+
+# ---------------------------------------------------------------------------
 # Argument parser
 # ---------------------------------------------------------------------------
+
+
+def cmd_workbench(args: argparse.Namespace) -> int:
+    """Open the unified Qt/PyVista/Chainlit workbench."""
+    try:
+        import importlib.util
+        if importlib.util.find_spec("chainlit") is None:
+            raise ImportError("Install sphinxsim[chatbot,visualization] to use the workbench.")
+        from sphinxsim.ui.workbench.window import launch_workbench
+        return launch_workbench(PROJECT_ROOT, args.workspace, args.config_file)
+    except (ImportError, ValueError, OSError) as exc:
+        print(f"Workbench could not start: {exc}", file=sys.stderr)
+        return 1
 
 COMPLETION_SCRIPTS = {
     "bash": """_sphinxsim_completion() {
     local cur opts
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    opts="generate validate update run preview explore shell capabilities compile geometry project job desktop mcp --help --version --generate-completion"
+    opts="templates init restore generate validate update ask run results preview explore shell agent rl capabilities compile geometry project job desktop mcp --help --version --generate-completion"
     COMPREPLY=( $(compgen -W "${opts}" -- ${cur}) )
     return 0
 }
@@ -2879,13 +2366,19 @@ complete -F _sphinxsim_completion sphinxsim""",
 _sphinxsim() {
     local -a subcmds
     subcmds=(
+        'templates:List verified 2D and 3D reference templates'
+        'init:Initialize a JSON config and assets from a template'
+        'restore:Atomically restore a JSON config from its .bak backup'
         'generate:Generate a simulation config from a natural-language description'
         'validate:Validate a JSON simulation config against the schema'
         'update:Update an existing simulation config from an instruction'
+        'ask:Run an agentic turn over SPHinXsim CLI operations'
         'run:Run a simulation from a JSON config file'
+        'results:Summarize VTP frames, .dat time series, and quality checks'
         'preview:Render an interactive geometry/BC preview of a JSON config file'
         'explore:Ask schema/functionality questions using LLM'
         'shell:Interactive shell for config workflow'
+        'agent:Manage durable AgentCAE calibration workflows'
         'capabilities:Inspect schema and native routing evidence'
         'compile:Compile quantities into native configuration'
         'geometry:Generate verified CAD geometry'
@@ -2898,14 +2391,19 @@ _sphinxsim() {
 }
 _sphinxsim "$@" """,
 
-    "fish": """complete -c sphinxsim -f -a "generate" -d "Generate simulation config"
+    "fish": """complete -c sphinxsim -f -a "templates" -d "List reference templates"
+complete -c sphinxsim -f -a "init" -d "Initialize config from template"
+complete -c sphinxsim -f -a "restore" -d "Restore config from .bak backup"
+complete -c sphinxsim -f -a "generate" -d "Generate simulation config"
 complete -c sphinxsim -f -a "validate" -d "Validate JSON simulation config"
 complete -c sphinxsim -f -a "update" -d "Update existing simulation config"
+complete -c sphinxsim -f -a "ask" -d "Run agentic CLI turn"
 complete -c sphinxsim -f -a "run" -d "Run simulation from JSON config"
+complete -c sphinxsim -f -a "results" -d "Summarize simulation results"
 complete -c sphinxsim -f -a "preview" -d "Render interactive geometry/BC preview"
 complete -c sphinxsim -f -a "explore" -d "Ask schema/functionality questions"
 complete -c sphinxsim -f -a "shell" -d "Interactive shell workflow"
-complete -c sphinxsim -f -a "capabilities compile geometry project job desktop mcp" -d "Native application operations" """
+complete -c sphinxsim -f -a "agent capabilities compile geometry project job desktop mcp" -d "Native application operations" """
 }
 
 
@@ -2932,6 +2430,134 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    workbench = subparsers.add_parser("workbench", help="Open JSON editor, Preview and Chainlit in one desktop window.")
+    workbench.add_argument("config_file", nargs="?", type=Path, help="JSON to edit; defaults to a workspace copy of the column-collapse demo.")
+    workbench.add_argument("--workspace", type=Path, default=PROJECT_ROOT / ".build-temp" / "workbench")
+    workbench.set_defaults(func=cmd_workbench)
+
+    # templates
+    tmpl = subparsers.add_parser(
+        "templates",
+        help="List verified 2D and 3D reference simulation templates.",
+    )
+    tmpl.set_defaults(func=cmd_templates)
+
+    # init
+    init_p = subparsers.add_parser(
+        "init",
+        help="Initialize a new JSON config (and referenced assets) from a verified template.",
+    )
+    init_p.add_argument("template", help="Template identifier (e.g. 2d/column_collapse or 3d/fuel_tank).")
+    init_p.add_argument("config_file", help="Destination JSON configuration file path.")
+    init_p.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
+    init_p.set_defaults(func=cmd_init)
+
+    # restore
+    rest_p = subparsers.add_parser(
+        "restore",
+        help="Restore a JSON config file atomically from its .bak backup.",
+    )
+    rest_p.add_argument("config_file", nargs="?", default="config.json", help="Path to JSON config file.")
+    rest_p.add_argument("--dry-run", action="store_true", help="Preview restoration diff without writing.")
+    rest_p.set_defaults(func=cmd_restore)
+
+    def _add_cycles_render_options(target_parser: argparse.ArgumentParser) -> None:
+        target_parser.add_argument(
+            "--renderer",
+            choices=["vtk", "cycles"],
+            default="vtk",
+            help="Off-screen rendering backend: 'vtk' (PyVista, default) or 'cycles' (Blender Cycles ray tracer).",
+        )
+        target_parser.add_argument(
+            "--samples",
+            type=int,
+            default=64,
+            help="Ray-tracing sample count per pixel for --renderer cycles (default: 64).",
+        )
+        target_parser.add_argument(
+            "--resolution",
+            default=None,
+            metavar="WxH",
+            help="Output image resolution for Cycles renders, e.g. 1920x1080 (default: 1600x900).",
+        )
+        target_parser.add_argument(
+            "--fluid-surface",
+            action="store_true",
+            help="Reconstruct smooth refractive fluid meshes via Blender Geometry Nodes for fluid_bodies.",
+        )
+        target_parser.add_argument(
+            "--transparent-bg",
+            action="store_true",
+            help="Render Cycles output with a transparent alpha background and ground shadow catcher.",
+        )
+        target_parser.add_argument(
+            "--no-overlay",
+            action="store_true",
+            help="Omit the 2D scientific HUD (colorbar, timestamp, and legend) on Cycles PNG outputs.",
+        )
+        target_parser.add_argument(
+            "--save-bundle",
+            default=None,
+            metavar="DIR",
+            help="Export a portable Cycles Scene Bundle (scene.json + .bin buffers) to DIR without requiring Blender.",
+        )
+        target_parser.add_argument(
+            "--save-blend",
+            default=None,
+            metavar="FILE",
+            help="Save the constructed Blender project to FILE (.blend) via the Cycles worker.",
+        )
+        target_parser.add_argument(
+            "--blender",
+            default=None,
+            metavar="PATH",
+            help="Explicit Blender executable path (overrides SPHINXSIM_BLENDER_EXECUTABLE and PATH).",
+        )
+
+    # results
+    res_p = subparsers.add_parser(
+        "results",
+        help="Summarize VTP frames, observer/energy .dat series, and quality checks for a run.",
+    )
+    res_p.add_argument("config_file", nargs="?", default="config.json", help="Path to JSON config file.")
+    res_p.add_argument(
+        "--output-dir",
+        default=None,
+        metavar="DIR",
+        help="Simulation output directory (defaults to .build-temp/test_simulation).",
+    )
+    res_p.add_argument(
+        "--screenshot",
+        "-s",
+        default=None,
+        help="Render an off-screen PNG screenshot of the selected solver frames.",
+    )
+    res_p.add_argument(
+        "--color-by",
+        default=None,
+        help="Point-data scalar or vector field name to color particles by when rendering.",
+    )
+    res_p.add_argument(
+        "--frame",
+        default="latest",
+        help="Select 'latest' (default), 'first', 'all' (Cycles sequence), or a 0-based/negative frame index.",
+    )
+    _add_cycles_render_options(res_p)
+    res_p.set_defaults(func=cmd_results)
+
+    # ask
+    ask_p = subparsers.add_parser(
+        "ask",
+        help="Run an agentic turn grounded on SPHinXsim CLI operations and JSON configs.",
+    )
+    ask_p.add_argument("prompt", help="Natural-language simulation or analysis request.")
+    ask_p.add_argument("-c", "--config", default=None, help="Active JSON configuration file.")
+    ask_p.add_argument("--output-dir", default=None, help="Active simulation output directory.")
+    ask_p.add_argument("--root", default=None, help="Explicit workspace root.")
+    ask_p.add_argument("--dry-run", action="store_true", help="Request dry-run previews without modifying files.")
+    ask_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    ask_p.set_defaults(func=cmd_ask)
 
     # generate
     gen = subparsers.add_parser(
@@ -2986,6 +2612,12 @@ def _build_parser() -> argparse.ArgumentParser:
     # run
     run = subparsers.add_parser("run", help="Run a simulation from a JSON config file.")
     run.add_argument("config_file", nargs='?', default="config.json", help="Path to JSON config file.")
+    run.add_argument(
+        "--output-dir",
+        default=None,
+        metavar="DIR",
+        help="Write simulation artifacts under DIR instead of the legacy shared output root.",
+    )
     run.set_defaults(func=cmd_run)
 
     # preview
@@ -3015,6 +2647,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Save a screenshot to this file path instead of opening an interactive window.",
     )
+    prev.add_argument(
+        "--watch",
+        action="store_true",
+        help="Watch config.json (and --watch-output-dir) on disk and refresh automatically.",
+    )
+    prev.add_argument(
+        "--watch-output-dir",
+        default=None,
+        metavar="DIR",
+        help="Optional VTP output directory to stream into a --watch preview window.",
+    )
+    _add_cycles_render_options(prev)
     prev.set_defaults(func=cmd_preview)
 
     # explore
@@ -3030,7 +2674,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "shell",
         help="Interactive shell for config load/modify/validate workflow.",
     )
+    shell.add_argument("config_file", nargs="?", default=None, help="Optional JSON config file to load on startup.")
+    shell.add_argument("--root", default=None, help="Optional workspace root for structured operations.")
     shell.set_defaults(func=cmd_shell)
+
+    from sphinxsim.agent_cli import configure_agent_parser
+    configure_agent_parser(subparsers, PROJECT_ROOT)
+
+    from sphinxsim.rl.cli import configure_rl_parser
+    configure_rl_parser(subparsers, PROJECT_ROOT)
 
     from sphinxsim.commands import register
     register(subparsers)
@@ -3056,13 +2708,16 @@ def _parse_shell_ai_cli_style(text: str) -> list[str] | None:
     if not stripped.startswith("/"):
         return None
 
-    parts = shlex.split(stripped)
+    parts = _split_shell_command(stripped)
     if not parts:
         return None
 
     command = parts[0][1:]
     valid_commands = {
-        "generate", "validate", "update", "run", "preview", "continue-to-run", "explore", "shell"
+        "load", "templates", "init", "restore", "undo", "generate", "validate", "update", "run",
+        "preview", "results", "capabilities", "compile", "geometry", "project",
+        "job", "agent", "rl", "ask", "initialize-simulation", "continue-to-run",
+        "replay", "explore", "shell",
     }
     if command not in valid_commands:
         return None
@@ -3094,7 +2749,9 @@ def main(argv: list[str] | None = None, *, publish_json=None) -> int:
     structured = any(getattr(args, key, None) for key in ("json", "detach", "request", "root", "output", "submission_id"))
     policy_changed = any(getattr(args, key, default) != default for key, default in
                          (("lease_seconds", 600), ("refresh_seconds", 10), ("wall_seconds", 3600)))
-    if args.command in ("validate", "run", "preview") and (structured or policy_changed):
+    if args.command in ("validate", "run", "preview", "templates", "init", "restore", "results") and (structured or policy_changed):
+        if args.command == "results" and getattr(args, "output_dir", None) is None:
+            args.output_dir = str(PROJECT_ROOT / ".build-temp" / "test_simulation")
         from sphinxsim.commands import execute
         return execute(args)
     return args.func(args)

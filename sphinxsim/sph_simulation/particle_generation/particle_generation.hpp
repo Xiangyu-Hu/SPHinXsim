@@ -3,6 +3,10 @@
 
 #include "particle_generation.h"
 
+#include "base_body_part.h"
+#include "base_local_dynamics.h"
+#include "common_functors.h"
+#include "complex_geometry.h"
 #include "sph_simulation.h"
 
 namespace SPH

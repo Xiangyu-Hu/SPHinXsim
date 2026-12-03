@@ -1,0 +1,189 @@
+{
+  "characteristic_dimensions": [
+    {
+      "value": 1.0,
+      "name": "Length",
+      "hint": "geometries.primitives[name=TankInner].upper_bound"
+    },
+    {
+      "value": 9.81,
+      "name": "Gravity",
+      "hint": "gravity"
+    },
+    {
+      "value": 1000.0,
+      "name": "Density",
+      "hint": "fluid_bodies[name=WaterBody].material.density"
+    }
+  ],
+  "simulation_type": "fluid_dynamics",
+  "log_level": "warning",
+  "geometries": {
+    "global_resolution": {
+      "particle_spacing": 0.03
+    },
+    "primitives": [
+      {
+        "name": "TankInner",
+        "type": "bounding_box",
+        "lower_bound": [0.0, 0.0],
+        "upper_bound": [1.0, 0.6]
+      },
+      {
+        "name": "WaterColumn",
+        "type": "bounding_box",
+        "lower_bound": [0.0, 0.0],
+        "upper_bound": [0.42, 0.36]
+      },
+      {
+        "name": "BaffleBox",
+        "type": "box",
+        "half_size": [0.045, 0.12],
+        "transform": {
+          "translation": [0.56, 0.14],
+          "rotation_angle": 0.0
+        }
+      }
+    ],
+    "shapes": [
+      {
+        "name": "WaterBody",
+        "type": "bounding_box",
+        "primitive": "WaterColumn"
+      },
+      {
+        "name": "ActiveBaffle",
+        "type": "box",
+        "primitive": "BaffleBox"
+      },
+      {
+        "name": "WallBoundary",
+        "type": "multipolygon",
+        "polygons": [
+          {
+            "operation": "union",
+            "type": "container_box",
+            "inner_box": {
+              "primitive": "TankInner"
+            },
+            "thickness": 0.12
+          }
+        ]
+      }
+    ]
+  },
+  "particle_generation": {
+    "bodies": [
+      {
+        "name": "WaterBody"
+      },
+      {
+        "name": "ActiveBaffle",
+        "solid_body": {}
+      },
+      {
+        "name": "WallBoundary",
+        "solid_body": {}
+      }
+    ],
+    "relaxation_parameters": {
+      "total_iterations": 200
+    }
+  },
+  "fluid_bodies": [
+    {
+      "name": "WaterBody",
+      "material": {
+        "type": "weakly_compressible_fluid",
+        "density": 1000.0
+      }
+    }
+  ],
+  "solid_bodies": [
+    {
+      "name": "ActiveBaffle",
+      "is_moving": true,
+      "material": {
+        "type": "rigid_body"
+      }
+    },
+    {
+      "name": "WallBoundary",
+      "material": {
+        "type": "rigid_body"
+      }
+    }
+  ],
+  "gravity": [0.0, -9.81],
+  "body_constraints": [
+    {
+      "body_name": "ActiveBaffle",
+      "type": "kinematic_controlled",
+      "velocity": [0.0, 0.0],
+      "lower_offset_bound": [-0.12, 0.0],
+      "upper_offset_bound": [0.22, 0.0]
+    }
+  ],
+  "observers": [
+    {
+      "name": "WallPressureObserver",
+      "observed_body": "WaterBody",
+      "variable": {
+        "real_type": "Pressure"
+      },
+      "positions": [
+        [0.98, 0.04],
+        [0.98, 0.14],
+        [0.02, 0.04]
+      ]
+    },
+    {
+      "name": "WaveVelocityObserver",
+      "observed_body": "WaterBody",
+      "variable": {
+        "vector_type": "Velocity"
+      },
+      "positions": [
+        [0.48, 0.06],
+        [0.78, 0.06]
+      ]
+    }
+  ],
+  "energy_recording": [
+    {
+      "name": "FluidMechanicalEnergy",
+      "body": "WaterBody",
+      "quantity": "TotalMechanicalEnergy",
+      "gravity": [0.0, -9.81]
+    }
+  ],
+  "extra_state_recording": [
+    {
+      "name": "WaterBody",
+      "variables": [
+        {
+          "real_type": ["Pressure"]
+        }
+      ]
+    },
+    {
+      "name": "ActiveBaffle",
+      "variables": [
+        {
+          "vector_type": ["Velocity", "NormalDirection"]
+        }
+      ]
+    }
+  ],
+  "solver_parameters": {
+    "end_time": 1.2,
+    "output_interval": 0.1,
+    "screen_interval": 500,
+    "observation_interval": 50,
+    "fluid_dynamics": {
+      "acoustic_cfl": 0.6,
+      "advection_cfl": 0.25,
+      "particle_sort_frequency": 100
+    }
+  }
+}

@@ -1,7 +1,19 @@
 #include "recording_builder.hpp"
 
-#include "io_base_ck.h"
+#include "base_body.hpp"
+#include "base_particles.hpp"
+#include "external_force.h"
+#include "general_reduce_ck.hpp"
+#include "io_base.hpp"
+#include "io_base_ck.hpp"
+#include "io_vtk.hpp"
+#include "observer_particles.h"
+#include "predefined_bodies.h"
 #include "sph_simulation.h"
+#include "sph_system.hpp"
+#include "update_body_relation.hpp"
+
+#include <nlohmann/json.hpp>
 
 namespace SPH
 {
@@ -120,18 +132,24 @@ void RecordingBuilder::finalizeBodyStatesRecording(
         for (DiscreteVariable<Real> *variable : std::get<type_index_Real>(variables_to_write))
         {
             variable->setScalingRef(scaling_config.getScalingRef(variable->Name(), false));
+            if (scaling_config.hasScalingRef(variable->Name()))
+                state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
 
         constexpr int type_index_Vecd = DataTypeIndex<Vecd>::value;
         for (DiscreteVariable<Vecd> *variable : std::get<type_index_Vecd>(variables_to_write))
         {
             variable->setScalingRef(scaling_config.getScalingRef(variable->Name(), false));
+            if (scaling_config.hasScalingRef(variable->Name()))
+                state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
 
         constexpr int type_index_Matd = DataTypeIndex<Matd>::value;
         for (DiscreteVariable<Matd> *variable : std::get<type_index_Matd>(variables_to_write))
         {
             variable->setScalingRef(scaling_config.getScalingRef(variable->Name(), false));
+            if (scaling_config.hasScalingRef(variable->Name()))
+                state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
     }
 }

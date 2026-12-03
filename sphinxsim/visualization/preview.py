@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import colorsys
 import json
+import math
 import tempfile
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,14 +35,31 @@ from sphinxsim.bindings.loader import load_sphinxsys_core_nd
 
 
 # Gravity arrow length is always one fifth of the displayed model height.
-# Keep this in data coordinates so the arrow follows the absolute model scale.
+# Oriented-box directional arrows scale with each box's characteristic size and
+# cap at 75% of the gravity arrow length so they remain smaller than gravity.
 GRAVITY_ARROW_LENGTH_RATIO = 1.0 / 5.0
+ORIENTED_BOX_ARROW_SIZE_FACTOR = 0.8
+ORIENTED_BOX_ARROW_MAX_GRAVITY_RATIO = 0.75
 PREVIEW_MAIN_VIEWPORT_WIDTH = 0.76
 PREVIEW_MAIN_BACKGROUND = (0.09, 0.10, 0.12)
 PREVIEW_SIDEBAR_BACKGROUND = (0.12, 0.14, 0.17)
 PREVIEW_TEXT_COLOUR = (0.90, 0.92, 0.95)
 PREVIEW_AXIS_COLOUR = (0.55, 0.59, 0.64)
 PREVIEW_GRAVITY_TEXT_COLOUR = (0.30, 0.82, 0.85)
+
+
+def _remove_temporary_file(path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        warnings.warn(
+            f"Could not remove temporary preview config {path}: {exc}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
 
 if TYPE_CHECKING:
     from sphinxsim.config.schemas import (
@@ -74,10 +93,112 @@ _OBSERVER_COLOUR = (0.93, 0.13, 0.93)      # magenta — observer positions
 _CONSTRAINT_COLOUR = (0.93, 0.55, 0.13)     # orange — body constraint regions
 _GRAVITY_COLOUR = (0.00, 0.48, 0.50)        # dark cyan — gravity direction arrow
 _PARTICLE_POINT_SIZE = 5
+_PARTICLE_DEFAULT_OPACITY = 0.95
 
 
 def _particle_label(body_name: str) -> str:
     return f"{body_name} Particles"
+
+
+def _oriented_box_direction(
+    ob: "OrientedBoxConfig", config: "SimulationConfig"
+) -> tuple[float, float, float] | None:
+    """Return the unit 3-D reference direction (+x after transform or normal) of *ob*."""
+    if ob.type.value == "boundary" or ob.normal is not None:
+        if ob.normal is None:
+            return None
+        vec = [float(v) for v in ob.normal]
+        mag = math.hypot(*vec)
+        if not math.isfinite(mag) or mag <= 0.0:
+            return None
+        nx, ny = vec[0] / mag, vec[1] / mag
+        nz = vec[2] / mag if len(vec) >= 3 else 0.0
+        return (nx, ny, nz)
+
+    transform = ob.transform
+    if transform is None and ob.primitive is not None:
+        prim = next(
+            (p for p in config.geometries.primitives if p.name == ob.primitive),
+            None,
+        )
+        if prim is not None:
+            transform = prim.transform
+    if transform is None:
+        return None
+
+    theta = float(transform.rotation_angle)
+    if not math.isfinite(theta):
+        return None
+    if len(transform.translation) == 2:
+        return (math.cos(theta), math.sin(theta), 0.0)
+
+    if transform.rotation_axis is None:
+        return (1.0, 0.0, 0.0)
+    ax, ay, az = (float(c) for c in transform.rotation_axis[:3])
+    axis_norm = math.hypot(ax, ay, az)
+    if not math.isfinite(axis_norm) or axis_norm <= 0.0:
+        return (1.0, 0.0, 0.0)
+    ux, uy, uz = ax / axis_norm, ay / axis_norm, az / axis_norm
+    c = math.cos(theta)
+    s = math.sin(theta)
+    one_minus_c = 1.0 - c
+    dx = c + one_minus_c * ux * ux
+    dy = one_minus_c * ux * uy + s * uz
+    dz = one_minus_c * ux * uz - s * uy
+    d_norm = math.hypot(dx, dy, dz)
+    if d_norm <= 0.0:
+        return (1.0, 0.0, 0.0)
+    return (dx / d_norm, dy / d_norm, dz / d_norm)
+
+
+def _oriented_box_characteristic_size(
+    ob: "OrientedBoxConfig", config: "SimulationConfig", mesh: Any = None
+) -> float:
+    """Return a characteristic span for *ob* to scale its directional arrow."""
+    if ob.type.value == "boundary":
+        if ob.radius is not None and math.isfinite(ob.radius) and ob.radius > 0.0:
+            return 2.0 * float(ob.radius)
+        if ob.surface_half_size is not None:
+            spans = [
+                2.0 * float(h)
+                for h in ob.surface_half_size
+                if math.isfinite(h) and float(h) > 0.0
+            ]
+            if spans:
+                return min(spans)
+    else:
+        half_size = ob.half_size
+        if half_size is None and ob.primitive is not None:
+            prim = next(
+                (p for p in config.geometries.primitives if p.name == ob.primitive),
+                None,
+            )
+            if prim is not None:
+                half_size = prim.half_size
+        if half_size is not None:
+            spans = [
+                2.0 * float(h)
+                for h in half_size
+                if math.isfinite(h) and float(h) > 0.0
+            ]
+            if spans:
+                return float(math.prod(spans) ** (1.0 / len(spans)))
+
+    if mesh is not None:
+        try:
+            bx = [float(v) for v in mesh.bounds]
+            if len(bx) == 6:
+                extents = [
+                    abs(bx[1] - bx[0]),
+                    abs(bx[3] - bx[2]),
+                    abs(bx[5] - bx[4]),
+                ]
+                active = [e for e in extents if math.isfinite(e) and e > 0.0]
+                if active:
+                    return float(math.prod(active) ** (1.0 / len(active)))
+        except Exception:
+            pass
+    return 0.0
 
 
 def _body_colour(body_name: str, config: "SimulationConfig") -> tuple[float, float, float]:
@@ -139,6 +260,26 @@ def _legend_entries_for_config(
     return entries
 
 
+def _draw_legend(plotter: Any, entries: list[tuple[str, tuple[float, float, float]]]) -> Any:
+    legend = plotter.add_legend(
+        [(label, [int(c * 255) for c in colour], "rectangle") for label, colour in entries],
+        size=(0.28, 0.10),
+        bcolor=PREVIEW_SIDEBAR_BACKGROUND,
+        border=False,
+        loc="upper left",
+        background_opacity=0.88,
+    )
+    if legend is not None:
+        try:
+            text_property = legend.GetEntryTextProperty()
+            text_property.SetFontSize(5)
+            text_property.SetBold(False)
+            text_property.SetColor(PREVIEW_TEXT_COLOUR)
+        except AttributeError:
+            pass
+    return legend
+
+
 # ---------------------------------------------------------------------------
 # Geometry helpers
 # ---------------------------------------------------------------------------
@@ -184,6 +325,7 @@ class ConfigVisualizer:
         *,
         config_path: Path | None = None,
         off_screen: bool = False,
+        output_root: Path | None = None,
         visibility: dict[str, bool] | None = None,
     ) -> None:
         self.config = config
@@ -194,11 +336,16 @@ class ConfigVisualizer:
         self._visibility_items: dict[str, str] = {}
         self._visibility_actors: list[tuple[Any, tuple[str, ...]]] = []
         self._surface_representations: dict[str, Any] = {}
+        self.particle_visibility = None
         self._particle_actors: dict[str, Any] = {}
+        self.output_root = Path(output_root) if output_root is not None else None
 
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
+        self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
+        self._preview_visualization_actors: dict[str, list[Any]] = {}
+        self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
 
@@ -237,6 +384,14 @@ class ConfigVisualizer:
             if shape.translation is not None:
                 return len(shape.translation)
 
+        # Referenced shapes can carry all dimension evidence in primitives.
+        for primitive in geo.primitives:
+            for vec in (primitive.lower_bound, primitive.upper_bound, primitive.half_size, primitive.center):
+                if vec is not None:
+                    return len(vec)
+            if primitive.transform is not None:
+                return len(primitive.transform.translation)
+
         # Walk oriented boxes: center / normal / half_size.
         for ob in geo.oriented_boxes:
             for vec in (ob.center, ob.normal, ob.half_size):
@@ -263,7 +418,7 @@ class ConfigVisualizer:
         return list(self._annotation_label_actors)
 
     def _register_visibility(self, actor: Any, *keys: str) -> None:
-        if actor is not None:
+        if actor is not None and keys:
             self._visibility_actors.append((actor, keys))
             actor.SetVisibility(all(self.visibility.get(key, True) for key in keys))
 
@@ -279,7 +434,11 @@ class ConfigVisualizer:
         """Change display only; the configuration and particle state are untouched."""
         self.visibility[key] = bool(visible)
         for actor, keys in self._visibility_actors:
+            if key not in keys:
+                continue
             actor.SetVisibility(all(self.visibility.get(item, True) for item in keys))
+        if self.particle_visibility is not None and key.startswith("shape:"):
+            self.particle_visibility.refresh_body_visibility(key.removeprefix("shape:"))
 
     def install_visibility_controls(self, plotter: Any) -> None:
         """Use a scrollable native dock in Qt, and checkboxes in a plain VTK window."""
@@ -324,6 +483,32 @@ class ConfigVisualizer:
             plotter.add_checkbox_button_widget(changed, value=self.visibility[key], position=(12, y), size=20)
             plotter.add_text(label, position=(40, y + 2), font_size=9, color=PREVIEW_TEXT_COLOUR)
 
+    @property
+    def preview_element_actors(self) -> dict[str, dict[str, list[Any]]]:
+        """Return the preview actors grouped by their configuration paths."""
+        elements: dict[str, dict[str, list[Any]]] = {
+            path: {"visualization": list(actors)}
+            for path, actors in self._preview_visualization_actors.items()
+        }
+        for entry in self._annotation_label_actors:
+            path = entry.get("config_path")
+            actor = entry.get("actor")
+            if path and actor is not None:
+                elements.setdefault(path, {}).setdefault("annotation", []).append(actor)
+        return elements
+
+    def _register_visualization_actor(
+        self, config_path: str | tuple[str | int, ...], actor: Any
+    ) -> None:
+        if actor is None:
+            return
+        path = (
+            ".".join(str(part) for part in config_path)
+            if isinstance(config_path, tuple)
+            else config_path
+        )
+        self._preview_visualization_actors.setdefault(path, []).append(actor)
+
     def take_particle_simulation(self) -> tuple[Any, Path] | None:
         """Transfer a generated-particle simulation and its runtime config."""
         simulation = self._particle_simulation
@@ -331,8 +516,18 @@ class ConfigVisualizer:
         self._particle_simulation = None
         self._particle_runtime_config_path = None
         if simulation is None or runtime_config_path is None:
+            _remove_temporary_file(runtime_config_path)
             return None
         return simulation, runtime_config_path
+
+    def _discard_particle_simulation(self) -> None:
+        simulation = self._particle_simulation
+        self._particle_simulation = None
+        if getattr(simulation, "_is_subprocess_simulation", False) is True:
+            simulation.close()
+        runtime_config_path = self._particle_runtime_config_path
+        self._particle_runtime_config_path = None
+        _remove_temporary_file(runtime_config_path)
 
     # ------------------------------------------------------------------
     # Public API
@@ -378,6 +573,11 @@ class ConfigVisualizer:
         if with_particles:
             latest_particle_vtps = self._discover_latest_particle_vtps(vtp_dir)
         self._vtp_dir = vtp_dir
+        if self.config_path is not None:
+            self._ensure_shape_geometry_available(
+                vtp_dir,
+                hide_shapes=bool(latest_particle_vtps),
+            )
 
         # Screenshot mode implies off-screen rendering.
         off_screen = self.off_screen or screenshot_path is not None
@@ -391,21 +591,13 @@ class ConfigVisualizer:
         self._configure_layout(plotter)
         self._draw_preview_sidebar(plotter)
         self._populate_plotter(plotter, vtp_dir, latest_particle_vtps)
+        if self.config_path is not None:
+            self._ensure_shapes_rendered()
         self._configure_layout(plotter)
         self._configure_default_view(plotter, ndim)
         plotter.add_axes()
         plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
 
-        if vtp_dir:
-            mode_label = "VTP geometry"
-        elif self._shape_bounds_cache is not None:
-            mode_label = "C++ bounds cache"
-        else:
-            mode_label = "No C++ geometry"
-        dim_label = "2-D" if ndim == 2 else "3-D"
-        sim_type_label = self.config.simulation_type.value.replace("_", " ").title()
-        config_info = f"{dim_label}  •  {sim_type_label}  •  {mode_label}"
-        self._add_config_info_text(plotter, config_info, ndim)
         # Some PyVista legend actors temporarily make their active renderer
         # current. Re-apply the split viewport and backgrounds immediately
         # before capture/show so the main canvas cannot inherit a black default.
@@ -421,6 +613,21 @@ class ConfigVisualizer:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def populate_existing_run(self, plotter: Any, output_dir: Path) -> None:
+        """Draw an existing Run using Preview's layout without invoking C++."""
+        root = Path(output_dir)
+        vtp_dir = root / "output" if (root / "output").is_dir() else root
+        self._vtp_dir = vtp_dir
+        plotter.clear()
+        self._configure_layout(plotter)
+        self._draw_preview_sidebar(plotter)
+        self._populate_plotter(plotter, vtp_dir, {})
+        self._configure_layout(plotter)
+        self._configure_default_view(plotter, self._spatial_dim())
+        plotter.add_axes()
+        plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
+        self._configure_layout(plotter)
+
     def _configure_layout(self, plotter: Any) -> bool:
         """Configure the existing two-renderer preview layout, if available."""
         renderers = getattr(plotter, "renderers", None)
@@ -428,6 +635,9 @@ class ConfigVisualizer:
             return False
         try:
             if len(renderers) < 2:
+                renderers[0].SetBackground(PREVIEW_MAIN_BACKGROUND)
+                renderers[0].SetViewport(0.0, 0.0, 1.0, 1.0)
+                plotter.subplot(0, 0)
                 return False
             try:
                 plotter.set_background(PREVIEW_MAIN_BACKGROUND)
@@ -560,6 +770,14 @@ class ConfigVisualizer:
     def _configure_default_view(self, plotter: Any, ndim: int) -> None:
         """Set a sensible initial camera and interaction style."""
         if ndim != 2:
+            # A shared canvas can previously have displayed a 2-D case. Restore
+            # perspective, rotation and framing when switching back to 3-D.
+            try:
+                plotter.enable_trackball_style()
+                plotter.disable_parallel_projection()
+                plotter.view_isometric()
+            except AttributeError:
+                pass
             return
 
         # Keep 2-D previews in an orthographic XY view to avoid 3-D feel.
@@ -576,26 +794,6 @@ class ConfigVisualizer:
         except Exception:
             pass
 
-    def _add_config_info_text(self, plotter: Any, config_info: str, ndim: int) -> None:
-        """Add the simulation-info overlay text in a non-overlapping location."""
-        if ndim == 2:
-            plotter.add_text(
-                config_info,
-                position="upper_edge",
-                font_size=11,
-                color=PREVIEW_GRAVITY_TEXT_COLOUR,
-                font="arial",
-            )
-            return
-
-        plotter.add_text(
-            config_info,
-            position="upper_edge",
-            font_size=11,
-            color=PREVIEW_GRAVITY_TEXT_COLOUR,
-            font="arial",
-        )
-
     def _try_build_geometries(self, ndim: int, with_particles: bool = False) -> Path | None:
         """Run buildGeometries() and return the VTP output directory, or None.
 
@@ -605,21 +803,17 @@ class ConfigVisualizer:
         If VTPs are not produced, the builder-provided ``getShapeBounds()``
         cache is reused for preview rendering.
         """
+        self._discard_particle_simulation()
         if self.config_path is None:
             self._shape_bounds_cache = None
-            self._particle_simulation = None
-            self._particle_runtime_config_path = None
             return None
-
-        self._particle_simulation = None
-        self._particle_runtime_config_path = None
 
         try:
             sph = load_sphinxsys_core_nd(ndim)
         except ImportError as exc:
             raise ImportError(str(exc)) from None
 
-        vtp_output_dir = self.project_root / ".build-temp" / "test_simulation"
+        vtp_output_dir = self.output_root or self.project_root / ".build-temp" / "test_simulation"
         vtp_output_dir.mkdir(parents=True, exist_ok=True)
         output_subdir = vtp_output_dir / "output"
         for stale_dir in (vtp_output_dir, output_subdir):
@@ -634,55 +828,98 @@ class ConfigVisualizer:
 
         runtime_config_path: Path | None = None
         try:
-            tmp = tempfile.NamedTemporaryFile(
+            with tempfile.NamedTemporaryFile(
                 mode="w",
                 suffix=".json",
                 prefix="sphinxsim_preview_",
                 delete=False,
                 dir=str(self.config_path.parent),
+            ) as tmp:
+                runtime_config_path = Path(tmp.name)
+                json.dump(self.config.model_dump(exclude_none=True), tmp, indent=2)
+
+            from sphinxsim.visualization.native_worker import (
+                SubprocessSPHSimulation,
+                is_native_binding_module,
+                run_geometry_builder_isolated,
             )
-            json.dump(self.config.model_dump(exclude_none=True), tmp, indent=2)
-            tmp.close()
-            runtime_config_path = Path(tmp.name)
+
+            use_isolated_worker = is_native_binding_module(sph)
 
             if not with_particles:
-                builder = sph.GeometryBuilder(str(runtime_config_path))
-                builder.resetInOutputRoot(str(vtp_output_dir))
-                builder.buildGeometries()
+                if use_isolated_worker:
+                    raw_bounds = run_geometry_builder_isolated(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
+                    )
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                else:
+                    builder = sph.GeometryBuilder(str(runtime_config_path))
+                    builder.resetInOutputRoot(str(vtp_output_dir))
+                    builder.buildGeometries()
 
-                try:
-                    self._shape_bounds_cache = builder.getShapeBounds()
-                except Exception:
-                    self._shape_bounds_cache = None
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            builder.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
 
             # Optionally generate particles so preview can overlay the latest
             # body particle clouds if particle_generation is enabled.
-            if with_particles and self.config.particle_generation.build_and_run:
-                sim = sph.SPHSimulation(str(runtime_config_path))
-                sim.resetOutputRoot(str(vtp_output_dir), True)
-                sim.buildGeometries()
-                sim.generateParticles()
+            if with_particles and self.config.particle_generation.bodies:
+                if use_isolated_worker:
+                    sim_proxy = SubprocessSPHSimulation(
+                        ndim,
+                        runtime_config_path,
+                        vtp_output_dir,
+                        self.project_root,
+                    )
+                    raw_bounds = sim_proxy.build_and_generate_particles()
+                    self._shape_bounds_cache = (
+                        self._filter_non_geometry_bounds(raw_bounds)
+                        if raw_bounds is not None
+                        else None
+                    )
+                    self._particle_simulation = sim_proxy
+                    self._particle_runtime_config_path = runtime_config_path
+                else:
+                    sim = sph.SPHSimulation(str(runtime_config_path))
+                    sim.resetOutputRoot(str(vtp_output_dir))
+                    sim.buildGeometries()
+                    sim.generateParticles()
 
-                try:
-                    self._shape_bounds_cache = sim.getShapeBounds()
-                except Exception:
-                    self._shape_bounds_cache = None               
-                self._particle_simulation = sim
-                self._particle_runtime_config_path = runtime_config_path
-        except Exception:
+                    try:
+                        self._shape_bounds_cache = self._filter_non_geometry_bounds(
+                            sim.getShapeBounds()
+                        )
+                    except Exception:
+                        self._shape_bounds_cache = None
+                    self._particle_simulation = sim
+                    self._particle_runtime_config_path = runtime_config_path
+        except Exception as exc:
             self._shape_bounds_cache = None
+            if getattr(self._particle_simulation, "_is_subprocess_simulation", False) is True:
+                self._particle_simulation.close()
             self._particle_simulation = None
             self._particle_runtime_config_path = None
-            return None
+            raise RuntimeError(
+                "C++ geometry generation failed. The installed SPHinXsim Python "
+                "binding may be out of date; rebuild or update the binding "
+                f"library and try again. Details: {exc}"
+            ) from exc
         finally:
             if (
                 runtime_config_path is not None
                 and runtime_config_path != self._particle_runtime_config_path
             ):
-                try:
-                    runtime_config_path.unlink()
-                except OSError:
-                    pass
+                _remove_temporary_file(runtime_config_path)
 
         # VTPs land in <vtp_output_dir>/output/
         if output_subdir.is_dir() and any(output_subdir.glob("Shape*.vtp")):
@@ -692,51 +929,41 @@ class ConfigVisualizer:
 
         return None
 
+    def _filter_non_geometry_bounds(self, bounds: dict[str, Any]) -> dict[str, Any]:
+        """Drop native bounds for shape types that intentionally have no geometry."""
+        non_geometric_shapes = {
+            shape.name
+            for shape in self.config.geometries.shapes
+            if shape.type.value == "default"
+        }
+        return {
+            name: shape_bounds
+            for name, shape_bounds in bounds.items()
+            if name not in non_geometric_shapes
+        }
+
     def _particle_generation_body_names(self) -> set[str]:
         """Return body names that are expected to have generated particle VTPs."""
-        settings = self.config.particle_generation.settings
-        if settings is None:
-            return set()
-        return {body.name for body in settings.bodies}
+        return {body.name for body in self.config.particle_generation.bodies}
 
-    def _discover_latest_particle_vtps(self, vtp_dir: Path | None) -> dict[str, Path]:
+    def _discover_latest_particle_vtps(
+        self, vtp_dir: Path | None, *, generation_only: bool = False
+    ) -> dict[str, Path]:
         """Resolve the latest particle VTP file per body.
 
         Particle files are expected as ``<BodyName>_<step>.vtp`` and some
         generators use ``<BodyName>_ite_<step>.vtp``. This method returns one
         file per configured particle-generation body with the highest sequence
-        number.
+        number. When ``generation_only`` is set, exclude solver snapshots.
         """
-        if vtp_dir is None or not vtp_dir.is_dir():
+        from sphinxsim.results import ResultCatalog
+        if vtp_dir is None:
             return {}
-
-        body_names = self._particle_generation_body_names()
-        if not body_names:
-            return {}
-
-        latest: dict[str, tuple[int, Path]] = {}
-        for path in vtp_dir.glob("*.vtp"):
-            stem = path.stem
-
-            for body_name in body_names:
-                prefix = f"{body_name}_"
-                if not stem.startswith(prefix):
-                    continue
-
-                suffix = stem[len(prefix):]
-                if suffix.startswith("ite_"):
-                    suffix = suffix[len("ite_"):]
-                try:
-                    sequence = float(suffix)
-                except ValueError:
-                    continue
-
-                previous = latest.get(body_name)
-                if previous is None or sequence >= previous[0]:
-                    latest[body_name] = (sequence, path)
-                break
-
-        return {body_name: item[1] for body_name, item in latest.items()}
+        frames = ResultCatalog().latest(
+            vtp_dir, self._particle_generation_body_names(),
+            include_generation=True, generation_only=generation_only,
+        )
+        return {body: frame.path for body, frame in frames.items()}
 
     def _populate_plotter(
         self,
@@ -764,6 +991,8 @@ class ConfigVisualizer:
             metadata = vtp_dir / "geometry-surfaces.json"
             if metadata.exists():
                 self._surface_representations = json.loads(metadata.read_text())
+        self._preview_visualization_actors = {}
+        self._missing_shape_geometry = []
         hide_shapes = bool(latest_particle_vtps)
 
         def _add_annotation_label(
@@ -772,8 +1001,9 @@ class ConfigVisualizer:
             *,
             font_size: int,
             text_color: Any,
-            background_color: Any = (0.88, 0.88, 0.88),
-            background_opacity: float = 0.0,
+            config_path: tuple[str | int, ...] | None = None,
+            background_color: Any = None,
+            background_opacity: float | None = None,
             visibility_keys: tuple[str, ...] = (),
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -856,20 +1086,18 @@ class ConfigVisualizer:
             occupied_points.extend(normalized_points)
 
             text_values = [str(label) for label in labels]
+            label_options = {
+                "shape": "rounded_rect",
+                "fill_shape": background_opacity is None or background_opacity > 0.0,
+                "shape_color": background_color if background_color is not None else "grey",
+                "shape_opacity": background_opacity if background_opacity is not None else 1.0,
+                "background_color": background_color,
+                "background_opacity": background_opacity,
+            }
             actor = plotter.add_point_labels(
-                normalized_points,
-                text_values,
-                point_size=0,
-                show_points=False,
-                font_size=font_size,
-                text_color=text_color,
-                always_visible=True,
-                shape="rounded_rect",
-                fill_shape=background_opacity > 0.0,
-                shape_color=background_color,
-                shape_opacity=background_opacity,
-                background_color=background_color,
-                background_opacity=background_opacity,
+                normalized_points, text_values,
+                show_points=False, point_size=0, font_size=font_size, text_color=text_color,
+                always_visible=True, **label_options,
             )
             self._register_visibility(actor, *visibility_keys)
             if actor is not None:
@@ -881,6 +1109,12 @@ class ConfigVisualizer:
                         "labels": text_values,
                         "text_color": text_color,
                         "visibility_keys": visibility_keys,
+                        "label_options": label_options,
+                        "config_path": (
+                            ".".join(str(part) for part in config_path)
+                            if config_path is not None
+                            else None
+                        ),
                     }
                 )
 
@@ -947,7 +1181,9 @@ class ConfigVisualizer:
 
         # --- Render each shape ---
         if not hide_shapes:
-            for shape in config.geometries.shapes:
+            for shape_index, shape in enumerate(config.geometries.shapes):
+                if shape.type.value == "default":
+                    continue
                 mesh = self._load_shape_mesh(shape, vtp_dir, config)
                 if mesh is None:
                     continue
@@ -959,6 +1195,7 @@ class ConfigVisualizer:
 
                 actor = plotter.add_mesh(
                     mesh,
+                    name=f"preview-shape-{shape.name}",
                     color=colour,
                     opacity=opacity,
                     style=style,
@@ -976,7 +1213,21 @@ class ConfigVisualizer:
                                  "Applied during particle generation")
                     _add_annotation_label([mesh.center], [label], font_size=9,
                                           text_color=PREVIEW_TEXT_COLOUR,
+                                          config_path=("geometries", "shapes", shape_index),
                                           visibility_keys=(f"shape:{shape.name}",))
+                self._register_visualization_actor(
+                    ("geometries", "shapes", shape_index), actor
+                )
+                for body_key in (
+                    "fluid_bodies",
+                    "solid_bodies",
+                    "continuum_bodies",
+                ):
+                    for body_index, body in enumerate(getattr(config, body_key)):
+                        if body.name == shape.name:
+                            self._register_visualization_actor(
+                                (body_key, body_index), actor
+                            )
                 _update_scene_bounds(mesh)
 
                 occupied_points.append(
@@ -987,6 +1238,33 @@ class ConfigVisualizer:
                     )
                 )
                 rendered_shapes.add(shape.name)
+
+            missing_shapes = [
+                shape.name
+                for shape in config.geometries.shapes
+                if shape.type.value not in {"default", "extrude_shape", "complex_shape"}
+                and shape.name not in rendered_shapes
+            ]
+            self._missing_shape_geometry = missing_shapes
+
+        for body_key in ("fluid_bodies", "solid_bodies", "continuum_bodies"):
+            for body_index, body in enumerate(getattr(config, body_key)):
+                body_shape = shape_lookup.get(body.name)
+                if body_shape is None or body_shape.type.value != "complex_shape" or body.name in rendered_shapes:
+                    continue
+                body_path = (body_key, body_index)
+                registered_actor_ids: set[int] = set()
+                for sub_shape_name in body_shape.sub_shapes:
+                    for shape_index, shape in enumerate(config.geometries.shapes):
+                        if shape.name != sub_shape_name:
+                            continue
+                        shape_path = f"geometries.shapes.{shape_index}"
+                        for actor in self._preview_visualization_actors.get(
+                            shape_path, []
+                        ):
+                            if id(actor) not in registered_actor_ids:
+                                self._register_visualization_actor(body_path, actor)
+                                registered_actor_ids.add(id(actor))
 
         # --- Overlay latest generated particles (one VTP per body) ---
         particle_vtps = latest_particle_vtps or {}
@@ -1001,11 +1279,21 @@ class ConfigVisualizer:
                 particle_mesh,
                 name=f"particle-preview-{body_name}",
                 color=_body_colour(body_name, config),
-                opacity=0.95,
+                opacity=_PARTICLE_DEFAULT_OPACITY,
                 style="points",
                 point_size=_PARTICLE_POINT_SIZE,
                 label=_particle_label(body_name),
             )
+            for body_key in (
+                "fluid_bodies",
+                "solid_bodies",
+                "continuum_bodies",
+            ):
+                for body_index, body in enumerate(getattr(config, body_key)):
+                    if body.name == body_name:
+                        self._register_visualization_actor(
+                            (body_key, body_index), actor
+                        )
 
             self.register_particle_actor(body_name, actor)
             _update_scene_bounds(particle_mesh)
@@ -1018,9 +1306,11 @@ class ConfigVisualizer:
             )
 
         # --- Render oriented boxes (in/outlets and constraint regions) ---
-        for ob in config.geometries.oriented_boxes:
+        rendered_oriented_boxes: list[tuple[int, "OrientedBoxConfig", Any, tuple[float, float, float]]] = []
+        for box_index, ob in enumerate(config.geometries.oriented_boxes):
             mesh = self._load_oriented_box_mesh(ob, vtp_dir)
             if mesh is None:
+                self._missing_shape_geometry.append(ob.name)
                 continue
 
             colour = _INLET_OUTLET_COLOUR if ob.type.value == "boundary" else _REGION_COLOUR
@@ -1033,7 +1323,11 @@ class ConfigVisualizer:
                 label=ob.name,
             )
             self._register_visibility(actor, f"box:{ob.name}")
+            self._register_visualization_actor(
+                ("geometries", "oriented_boxes", box_index), actor
+            )
             _update_scene_bounds(mesh)
+            rendered_oriented_boxes.append((box_index, ob, mesh, colour))
             label_text = oriented_box_label(ob, config)
             _add_annotation_label(
                 [mesh.center],
@@ -1041,6 +1335,7 @@ class ConfigVisualizer:
                 font_size=7,
                 text_color=(0.45, 0.25, 0.0),
                 visibility_keys=(f"box:{ob.name}",),
+                config_path=("geometries", "oriented_boxes", box_index),
             )
             occupied_points.append(
                 (
@@ -1058,7 +1353,7 @@ class ConfigVisualizer:
         oriented_box_lookup = {
             ob.name: ob for ob in config.geometries.oriented_boxes
         }
-        for constraint in config.body_constraints:
+        for constraint_index, constraint in enumerate(config.body_constraints):
             label_text = body_constraint_label(constraint)
 
             if constraint.region is not None and constraint.region in oriented_box_lookup:
@@ -1074,12 +1369,16 @@ class ConfigVisualizer:
                         label=f"Constraint: {constraint.body_name}",
                     )
                     self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
+                    self._register_visualization_actor(
+                        ("body_constraints", constraint_index), actor
+                    )
                     _add_annotation_label(
                         [mesh.center],
                         [label_text],
                         font_size=7,
                         text_color=(0.55, 0.20, 0.0),
                         visibility_keys=(f"box:{ob.name}", f"shape:{constraint.body_name}"),
+                        config_path=("body_constraints", constraint_index),
                     )
             else:
                 # No region — try to label at the body shape centroid.
@@ -1093,20 +1392,36 @@ class ConfigVisualizer:
                             font_size=7,
                             text_color=(0.55, 0.20, 0.0),
                             visibility_keys=(f"shape:{constraint.body_name}",),
+                            config_path=("body_constraints", constraint_index),
                         )
 
         # --- Domain bounding box ---
         if config.geometries.system_domain is not None:
             domain = config.geometries.system_domain
             domain_mesh = _bounds_to_box(domain.lower_bound, domain.upper_bound)
-            plotter.add_mesh(
+            actor = plotter.add_mesh(
                 domain_mesh,
                 color="white",
                 opacity=0.10,
                 style="wireframe",
                 line_width=1,
             )
+            self._register_visualization_actor(
+                ("geometries", "system_domain"), actor
+            )
             _update_scene_bounds(domain_mesh)
+
+        final_scene_bounds = tuple(scene_bounds) if scene_bounds is not None else None
+
+        # --- Oriented-box directional arrow glyphs ---
+        if rendered_oriented_boxes:
+            self._add_oriented_box_arrows(
+                plotter,
+                config,
+                pv,
+                rendered_oriented_boxes,
+                scene_bounds=final_scene_bounds,
+            )
 
         # --- Gravity annotation ---
         self._add_gravity_arrow(
@@ -1114,7 +1429,7 @@ class ConfigVisualizer:
             config,
             pv,
             occupied_points,
-            scene_bounds=tuple(scene_bounds) if scene_bounds is not None else None,
+            scene_bounds=final_scene_bounds,
         )
 
         # --- Observer positions ---
@@ -1133,12 +1448,15 @@ class ConfigVisualizer:
                 continue
 
             observer_points = pv.PolyData(points)
-            plotter.add_mesh(
+            actor = plotter.add_mesh(
                 observer_points,
                 color=_OBSERVER_COLOUR,
                 point_size=10,
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
+            )
+            self._register_visualization_actor(
+                ("observers", observer_index - 1), actor
             )
             _add_annotation_label(
                 [points[0]],
@@ -1147,6 +1465,7 @@ class ConfigVisualizer:
                 text_color=(0.55, 0.0, 0.45),
                 background_color=PREVIEW_SIDEBAR_BACKGROUND,
                 background_opacity=0.96,
+                config_path=("observers", observer_index - 1),
             )
 
         diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"
@@ -1158,31 +1477,88 @@ class ConfigVisualizer:
 
         # --- Legend ---
         legend_entries = _legend_entries_for_config(config, set(particle_vtps))
-        legend = plotter.add_legend(
-            [
-                (entry[0], [int(c * 255) for c in entry[1]], "rectangle")
-                for entry in legend_entries
-            ],
-            # A larger legend viewport gives the rectangular material swatches
-            # enough visual weight beside their labels.
-            size=(0.28, 0.10),
-            bcolor=PREVIEW_SIDEBAR_BACKGROUND,
-            border=False,
-            loc="upper left",
-            background_opacity=0.88,
-        )
-        if legend is not None:
-            try:
-                text_property = legend.GetEntryTextProperty()
-                text_property.SetFontSize(5)
-                text_property.SetBold(False)
-                text_property.SetColor(PREVIEW_TEXT_COLOUR)
-            except AttributeError:
-                pass
+        self.legend_actor = _draw_legend(plotter, legend_entries)
         try:
             plotter.set_background(PREVIEW_MAIN_BACKGROUND)
         except AttributeError:
             pass
+
+    def _scene_bounds_and_vertical_extent(
+        self,
+        ndim: int,
+        scene_bounds: tuple[float, ...] | None = None,
+    ) -> tuple[list[float], list[float], list[float], float]:
+        """Return ``(lower, upper, extent, vertical_extent)`` for arrow scaling."""
+        domain = self.config.geometries.system_domain
+        if domain is not None:
+            lower = list(domain.lower_bound)
+            upper = list(domain.upper_bound)
+        elif scene_bounds is not None and len(scene_bounds) == 6:
+            lower = [float(scene_bounds[0]), float(scene_bounds[2])]
+            upper = [float(scene_bounds[1]), float(scene_bounds[3])]
+            if ndim == 3:
+                lower.append(float(scene_bounds[4]))
+                upper.append(float(scene_bounds[5]))
+        else:
+            lower, upper = self._scene_extent(ndim)
+
+        extent = [abs(upper[i] - lower[i]) for i in range(ndim)]
+        max_extent = max(extent) if extent else 1.0
+        if max_extent <= 0:
+            max_extent = 1.0
+        vertical_extent = extent[1] if len(extent) > 1 else max_extent
+        if vertical_extent <= 0:
+            vertical_extent = max_extent
+        return lower, upper, extent, vertical_extent
+
+    def _add_oriented_box_arrows(
+        self,
+        plotter: Any,
+        config: "SimulationConfig",
+        pv: Any,
+        rendered_oriented_boxes: list[
+            tuple[int, "OrientedBoxConfig", Any, tuple[float, float, float]]
+        ],
+        scene_bounds: tuple[float, ...] | None = None,
+    ) -> None:
+        """Render a directional arrow glyph for each oriented box."""
+        ndim = self._spatial_dim()
+        _, _, _, vertical_extent = self._scene_bounds_and_vertical_extent(
+            ndim, scene_bounds
+        )
+        gravity_arrow_length = GRAVITY_ARROW_LENGTH_RATIO * vertical_extent
+        max_arrow_length = ORIENTED_BOX_ARROW_MAX_GRAVITY_RATIO * gravity_arrow_length
+        if max_arrow_length <= 0.0:
+            return
+
+        for box_index, ob, mesh, colour in rendered_oriented_boxes:
+            direction = _oriented_box_direction(ob, config)
+            if direction is None:
+                continue
+            box_size = _oriented_box_characteristic_size(ob, config, mesh)
+            arrow_length = (
+                min(ORIENTED_BOX_ARROW_SIZE_FACTOR * box_size, max_arrow_length)
+                if box_size > 0.0
+                else max_arrow_length
+            )
+            if arrow_length <= 0.0:
+                continue
+            start = (
+                float(mesh.center[0]),
+                float(mesh.center[1]),
+                float(mesh.center[2]) if len(mesh.center) > 2 else 0.0,
+            )
+            arrow = pv.Arrow(start=start, direction=direction, scale=arrow_length)
+            actor = plotter.add_mesh(
+                arrow,
+                name=f"preview-oriented-box-arrow-{ob.name}",
+                color=colour,
+                opacity=0.85,
+            )
+            self._register_visibility(actor, f"box:{ob.name}")
+            self._register_visualization_actor(
+                ("geometries", "oriented_boxes", box_index), actor
+            )
 
     def _add_gravity_arrow(
         self,
@@ -1209,28 +1585,9 @@ class ConfigVisualizer:
         g = config.gravity
         ndim = len(g)
 
-        # Determine a scene-appropriate arrow length from the domain bounds.
-        domain = config.geometries.system_domain
-        if domain is not None:
-            lower = list(domain.lower_bound)
-            upper = list(domain.upper_bound)
-        elif scene_bounds is not None and len(scene_bounds) == 6:
-            lower = [float(scene_bounds[0]), float(scene_bounds[2])]
-            upper = [float(scene_bounds[1]), float(scene_bounds[3])]
-            if ndim == 3:
-                lower.append(float(scene_bounds[4]))
-                upper.append(float(scene_bounds[5]))
-        else:
-            # Fall back to the extent of all shape bounds if available.
-            lower, upper = self._scene_extent(ndim)
-
-        extent = [abs(upper[i] - lower[i]) for i in range(ndim)]
-        max_extent = max(extent) if extent else 1.0
-        if max_extent <= 0:
-            max_extent = 1.0
-        vertical_extent = extent[1] if len(extent) > 1 else max_extent
-        if vertical_extent <= 0:
-            vertical_extent = max_extent
+        lower, upper, extent, vertical_extent = self._scene_bounds_and_vertical_extent(
+            ndim, scene_bounds
+        )
         arrow_length = GRAVITY_ARROW_LENGTH_RATIO * vertical_extent
 
         # Gravity direction (unit vector).  PyVista's Arrow always requires a
@@ -1281,12 +1638,13 @@ class ConfigVisualizer:
             start = (lower[0] + 0.05 * extent[0], upper[1] - 0.05 * extent[1], upper[2] - 0.05 * extent[2])
 
         arrow = pv.Arrow(start=start, direction=direction, scale=arrow_length)
-        plotter.add_mesh(
+        actor = plotter.add_mesh(
             arrow,
             color=_GRAVITY_COLOUR,
             line_width=4,
             label="Gravity",
         )
+        self._register_visualization_actor("gravity", actor)
 
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
@@ -1295,6 +1653,14 @@ class ConfigVisualizer:
         else:
             label_pos = (start[0], start[1] + label_offset, start[2])
 
+        label_options = {
+            "shape": "rounded_rect",
+            "fill_shape": True,
+            "shape_color": (0.2, 0.2, 0.2),
+            "shape_opacity": 0.96,
+            "background_color": (0.2, 0.2, 0.2),
+            "background_opacity": 0.96,
+        }
         try:
             actor = plotter.add_point_labels(
                 [label_pos],
@@ -1303,12 +1669,7 @@ class ConfigVisualizer:
                 font_size=10,
                 text_color=PREVIEW_GRAVITY_TEXT_COLOUR,
                 always_visible=True,
-                shape="rounded_rect",
-                fill_shape=True,
-                shape_color=(0.2, 0.2, 0.2),
-                shape_opacity=0.96,
-                background_color=(0.2, 0.2, 0.2),
-                background_opacity=0.96,
+                **label_options,
             )
             if actor is not None:
                 self._annotation_label_actors.append(
@@ -1318,6 +1679,8 @@ class ConfigVisualizer:
                         "points": [label_pos],
                         "labels": [g_label],
                         "text_color": PREVIEW_GRAVITY_TEXT_COLOUR,
+                        "label_options": label_options,
+                        "config_path": "gravity",
                     }
                 )
         except Exception:
@@ -1335,7 +1698,14 @@ class ConfigVisualizer:
         upper = [1.0] * ndim
 
         if self._shape_bounds_cache is not None:
-            for bounds in self._shape_bounds_cache.values():
+            non_geometric_shapes = {
+                shape.name
+                for shape in self.config.geometries.shapes
+                if shape.type.value == "default"
+            }
+            for name, bounds in self._shape_bounds_cache.items():
+                if name in non_geometric_shapes:
+                    continue
                 lo, hi = list(bounds[0]), list(bounds[1])
                 for i in range(min(ndim, len(lo))):
                     lower[i] = min(lower[i], lo[i])
@@ -1349,6 +1719,48 @@ class ConfigVisualizer:
 
         return lower, upper
 
+    def _ensure_shapes_rendered(self) -> None:
+        """Fail if a configured shape could not be populated from native geometry."""
+        if not self._missing_shape_geometry:
+            return
+        names = ", ".join(self._missing_shape_geometry)
+        raise RuntimeError(
+            f"Preview could not render configured geometry: {names}. "
+            "Required VTP meshes or C++ bounds were unavailable. Rebuild or update "
+            "the SPHinXsim Python binding library (not only the C++ "
+            "libraries) and try again."
+        )
+
+    def _ensure_shape_geometry_available(
+        self,
+        vtp_dir: Path | None,
+        *,
+        hide_shapes: bool = False,
+    ) -> None:
+        """Fail before opening a window when no native source exists for a shape."""
+        if hide_shapes:
+            return
+        self._missing_shape_geometry = [
+            shape.name
+            for shape in self.config.geometries.shapes
+            if shape.type.value not in {"default", "extrude_shape", "complex_shape"}
+            and not (
+                vtp_dir is not None
+                and (vtp_dir / f"Shape{shape.name}.vtp").is_file()
+            )
+            and not (
+                self._shape_bounds_cache is not None
+                and shape.name in self._shape_bounds_cache
+            )
+        ]
+        self._missing_shape_geometry.extend(
+            ob.name
+            for ob in self.config.geometries.oriented_boxes
+            if vtp_dir is None
+            or not (vtp_dir / f"Shape{ob.name}.vtp").is_file()
+        )
+        self._ensure_shapes_rendered()
+
     def _load_shape_mesh(
         self,
         shape: "ShapeConfig",
@@ -1359,6 +1771,9 @@ class ConfigVisualizer:
         representation = self._surface_representations.get(shape.name, {})
         if representation.get("representation") == "unsupported" or representation.get("empty"):
             return None
+        if shape.type.value == "default":
+            return None
+
         if vtp_dir is not None:
             vtp_path = vtp_dir / f"Shape{shape.name}.vtp"
             if vtp_path.exists():

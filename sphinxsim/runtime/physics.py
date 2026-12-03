@@ -25,7 +25,8 @@ MATERIAL_FIELDS = {
     "composite_solid": "density poisson_ratio youngs_modulus_active youngs_modulus_1 youngs_modulus_2 material_id_regions active_strain",
 }
 SHAPE_FIELDS = {
-    "box": "primitive half_size transform", "bounding_box": "lower_bound upper_bound",
+    "default": "",
+    "box": "primitive half_size transform", "bounding_box": "primitive lower_bound upper_bound",
     "expanded_box": "original expansion", "extrude_shape": "original thickness",
     "complex_shape": "sub_shapes operations", "multipolygon": "polygons",
     "cylinder": "radius half_height transform", "triangle_mesh": "file_name translation scale",
@@ -41,30 +42,67 @@ def reject_inactive_fields(payload):
 
     for group in ("fluid_bodies", "continuum_bodies", "solid_bodies"):
         for index, body in enumerate(payload.get(group, [])):
+            if body.get("adaptation_ratios") is not None:
+                raise ValueError(
+                    f"{group}[{index}].adaptation_ratios is not consumed by the native builder; "
+                    "set particle_generation.bodies[].solid_body.refinement_to_global for solid refinement"
+                )
             item = body.get("material", {})
             kind = item.get("type")
             if kind not in MATERIAL_FIELDS:
                 raise ValueError(f"Material {kind} has no supported native material-builder branch")
             admit(item, {"type", "viscosity", "thermal_properties", *MATERIAL_FIELDS[kind].split()}, f"{group}[{index}].material")
+    generation = payload.get("particle_generation") or {}
+    if not isinstance(generation, dict):
+        raise ValueError("particle_generation must be an object")
+    for index, body in enumerate(generation.get("bodies", [])):
+        if body.get("adaptation_ratios") is not None:
+            raise ValueError(
+                f"particle_generation.bodies[{index}].adaptation_ratios is not consumed by the native builder; "
+                "set solid_body.refinement_to_global for solid refinement"
+            )
     geometries = payload.get("geometries", {})
     for index, shape in enumerate(geometries.get("shapes", [])):
         fields = {"name", "type", *SHAPE_FIELDS.get(shape.get("type"), "").split()}
-        if shape.get("primitive") and shape.get("type") == "box":
-            fields -= {"half_size", "transform"}
+        if shape.get("primitive"):
+            if shape.get("type") == "box":
+                fields -= {"half_size", "transform"}
+            elif shape.get("type") == "bounding_box":
+                fields -= {"lower_bound", "upper_bound"}
         admit(shape, fields, f"geometries.shapes[{index}]")
     for index, box in enumerate(geometries.get("oriented_boxes", [])):
         fields = "center normal radius surface_half_size" if box.get("type") == "boundary" else "primitive" if box.get("primitive") else "half_size transform"
         admit(box, {"name", "type", *fields.split()}, f"geometries.oriented_boxes[{index}]")
         if box.get("radius") is not None and box.get("surface_half_size") is not None:
             raise ValueError("Boundary radius and surface_half_size are mutually exclusive")
+    fluid_materials = {
+        body.get("name"): body.get("material", {})
+        for body in payload.get("fluid_bodies", [])
+    }
     for index, boundary in enumerate(payload.get("fluid_boundary_conditions", [])):
+        boundary_type = boundary.get("type")
         fields = {"emitter": "inflow_speed on_schedule multi_species_phases volume_fractions",
                   "bi_directional": "pressure velocity mass_fractions",
-                  "free_stream": "buffer_box disposer_box target_speed t_ref"}.get(boundary.get("type"), "")
+                  "free_stream": "buffer_box disposer_box target_speed t_ref"}.get(boundary_type, "")
+        if boundary_type in ("emitter", "bi_directional"):
+            material = fluid_materials.get(boundary.get("body_name"), {})
+            thermal = material.get("thermal_properties", {})
+            if (
+                thermal.get("thermal_boundary") is None
+                and thermal.get("thermal_conductivity") is not None
+                and thermal.get("volumetric_heat_capacity") is not None
+            ):
+                fields += " temperature"
         admit(boundary, {"body_name", "oriented_box", "type", *fields.split()}, f"fluid_boundary_conditions[{index}]")
     for index, constraint in enumerate(payload.get("body_constraints", [])):
         if constraint.get("type") == "fixed":
             admit(constraint, {"body_name", "type", "region"}, f"body_constraints[{index}]")
+        elif constraint.get("type") == "kinematic_controlled":
+            admit(
+                constraint,
+                {"body_name", "type", "velocity", "lower_offset_bound", "upper_offset_bound"},
+                f"body_constraints[{index}]",
+            )
 
 
 @lru_cache(maxsize=1)
@@ -113,6 +151,8 @@ def catalog():
 def reject_unknown(value, schema, definitions, path="$", depth=0):
     if depth > 64:
         raise ValueError("Configuration nesting exceeds limit")
+    if schema is True or schema == {}:
+        return
     if "$ref" in schema:
         schema = definitions[schema["$ref"].split("/")[-1]]
     if value is None:
@@ -133,11 +173,21 @@ def reject_unknown(value, schema, definitions, path="$", depth=0):
         if schema.get("type") != "object" and "properties" not in schema:
             raise ValueError(f"Expected a scalar or list at {path}")
         props = schema.get("properties", {})
+        additional = schema.get("additionalProperties", False)
+        # Model fields remain strict; explicitly declared dictionaries stay open.
+        if "properties" in schema and additional is True:
+            additional = False
         unknown = set(value) - set(props)
-        if unknown and not isinstance(schema.get("additionalProperties"), dict):
+        if unknown and additional is not True and not isinstance(additional, dict):
             raise ValueError(f"Unknown fields at {path}: {sorted(unknown)}")
         for key, child in value.items():
-            reject_unknown(child, props.get(key, schema.get("additionalProperties", {})), definitions, path + "." + key, depth + 1)
+            if key in props:
+                child_schema = props[key]
+            elif isinstance(additional, dict):
+                child_schema = additional
+            else:
+                continue
+            reject_unknown(child, child_schema, definitions, path + "." + key, depth + 1)
     elif isinstance(value, list) and "items" in schema:
         for index, child in enumerate(value):
             reject_unknown(child, schema["items"], definitions, f"{path}[{index}]", depth + 1)
@@ -200,12 +250,20 @@ def check_config(payload):
                       "message": "Motion/constraint combination requires a short trial; this is not free-floating validation."})
     notes.append({"code": "combination_unverified", "severity": "warning",
                   "message": "Configuration accepted by native schema; physical combination has not been certified."})
-    spacing = normalized["geometries"]["global_resolution"].get("particle_spacing")
+    spacing = (normalized.get("geometries", {}).get("global_resolution") or {}).get("particle_spacing")
     if spacing:
-        for shape in normalized["geometries"]["shapes"]:
+        primitives = {
+            primitive["name"]: primitive
+            for primitive in normalized.get("geometries", {}).get("primitives", [])
+            if isinstance(primitive, dict) and "name" in primitive
+        }
+        for shape in normalized.get("geometries", {}).get("shapes", []):
             if shape.get("type") == "bounding_box":
-                lengths = [b-a for a, b in zip(shape["lower_bound"], shape["upper_bound"])]
-                if min(lengths) < 3 * spacing:
+                bounds = primitives.get(shape["primitive"]) if shape.get("primitive") else shape
+                if not bounds or "lower_bound" not in bounds or "upper_bound" not in bounds:
+                    continue
+                lengths = [b-a for a, b in zip(bounds["lower_bound"], bounds["upper_bound"])]
+                if lengths and min(lengths) < 3 * spacing:
                     notes.append({"code": "thin_geometry", "severity": "warning", "body": shape["name"],
                                   "message": "A shape dimension spans fewer than three particle spacings; inspect particle coverage."})
     digest = hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -223,7 +281,7 @@ UNITS = {
     "Pa*s": ("viscosity", 1), "rad": ("angle", 1), "deg": ("angle", math.pi / 180), "K": ("temperature", 1),
 }
 QUANTITIES = {
-    "particle_spacing": "length", "radius": "length", "half_height": "length", "half_size": "length",
+    "particle_spacing": "length", "radius": "length", "half_height": "length", "half_size": "length", "center": "length",
     "lower_bound": "length", "upper_bound": "length", "translation": "length", "expansion": "length", "thickness": "length",
     "end_time": "time", "output_interval": "time", "density": "density", "pressure": "pressure",
     "youngs_modulus": "pressure", "hardening_modulus": "pressure", "yield_stress": "pressure", "cohesion": "pressure",

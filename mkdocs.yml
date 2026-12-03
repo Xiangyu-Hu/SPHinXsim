@@ -1,24 +1,35 @@
 site_name: SPHinXsim
+site_description: Agent-ready multi-physics SPH simulation platform for SPHinXsys
+repo_url: https://github.com/Xiangyu-Hu/SPHinXsim
+repo_name: Xiangyu-Hu/SPHinXsim
 
 nav:
   - Home: index.md
-  - Installation:
-      - Overview: installation.md
+  - Getting Started:
+      - Installation Overview: installation.md
       - Linux: installation-linux.md
       - Windows: installation-windows.md
       - macOS: installation-macos.md
-  - CLI Usage: cli-usage.md
-  - Learning Resources:
-      - Dambreak flow: dambreak.md
-      - Filling a tank: filling-tank.md
-      - Milling: milling.md
-  - External Agents:
-      - Native Workflows: agent-workflows.md
-      - MCP Setup: mcp.md
-  - Visualization: visualization.md
-  - LLM Testing: llm-testing.md
-  - Theoretical Backgrounds:
-      - Overview: theoretical-background.md
+  - CLI & Visualization:
+      - CLI & Shell Reference: cli-usage.md
+      - Visualization & Cycles: visualization.md
+  - Tutorials:
+      - Overview & Templates: learning/index.md
+      - Dambreak Flow: learning/dambreak.md
+      - Two-Phase Dambreak Flow: learning/two-phase-dambreak.md
+      - Filling a Tank: learning/filling-tank.md
+      - Heat Transfer: learning/heat-transfer.md
+      - Milling (Continuum & Damage): learning/milling.md
+  - AI, Agents & RL:
+      - AI Ecosystem Overview: ai-overview.md
+      - AI Workbench: workbench.md
+      - AgentCAE Workflows & Calibration: agent-cae.md
+      - Gymnasium RL Workflows: agent-rl.md
+      - Native Agent & Desktop Execution: agent-workflows.md
+      - MCP Server & Tool Reference: mcp.md
+      - LLM Providers & Testing: llm-testing.md
+  - Theoretical Background:
+      - Overview & References: theoretical-background.md
       - Physical Models: theoretical-background-physical-models.md
       - SPH Methods: theoretical-background-sph-methods.md
 

@@ -33,10 +33,11 @@
 #define SPH_SIMULATION_H
 
 #include "base_simulation_builder.h"
-#include "sphinxsys.h"
+#include "sphinxsys_entity.h"
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,12 +58,21 @@ class SPHSimulation
     void resetOutputRoot(const fs::path &output_root, bool keep_existing = false);
     void buildGeometries();
     std::map<std::string, std::pair<std::vector<double>, std::vector<double>>> getShapeBounds();
-    void generateParticles();
+    void generateParticles(bool skip_relaxation = false);
     void buildSimulation();
     void initializeSimulation();
     void run();
     void stepTo(Real target_time);
     void stepBy(Real interval);
+    Real getPhysicalTime() const;
+#ifdef SPHINXSIM_PROJECT
+    void stepByPhysical(double physical_interval);
+    void setControlAction(
+        const std::string &body_name,
+        const std::vector<double> &values,
+        const std::string &mode = "velocity");
+    std::map<std::string, std::vector<double>> getObservationSnapshot();
+#endif
 
   protected:
     friend class SimulationBuilder;
@@ -75,6 +85,9 @@ class SPHSimulation
     friend class ThermalDynamicsBuilder;
     friend class SolidDynamicsBuilder;
     friend class RecordingBuilder;
+#ifdef SPHINXSIM_PROJECT
+    friend struct RLProjectAccess;
+#endif
 
     SPHSystem &defineSPHSystem(const json &config);
     SPHSolver &defineSPHSolver(SimulationBuilder &simulation_builder, const json &config);

@@ -2,6 +2,13 @@
 #define SPHINXSIM_GEOMETRY_SURFACE_H
 
 #include "geometry_builder.h"
+#include <array>
+#include <nlohmann/json.hpp>
+#ifdef SPHINXSYS_2D
+#include "multi_polygon_shape.h"
+#else
+#include "triangle_mesh_shape.h"
+#endif
 
 namespace SPH
 {

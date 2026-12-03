@@ -1,6 +1,13 @@
 #include "base_simulation_builder.h"
 
+#include "base_body.hpp"
+#include "particle_method_container.h"
+#include "predefined_bodies.h"
 #include "sph_simulation.h"
+#include "sph_solver.h"
+#include "sph_system.hpp"
+#include "update_body_relation.hpp"
+#include "update_cell_linked_list.hpp"
 
 namespace SPH
 {

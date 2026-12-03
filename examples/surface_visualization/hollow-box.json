@@ -13,11 +13,8 @@
     ]
   },
   "particle_generation": {
-    "build_and_run": true,
-    "settings": {
-      "bodies": [{"name": "Liquid"}, {"name": "Wall", "solid_body": {}}],
-      "relaxation_parameters": {"total_iterations": 1}
-    }
+    "bodies": [{"name": "Liquid"}, {"name": "Wall", "solid_body": {}}],
+    "relaxation_parameters": {"total_iterations": 1}
   },
   "fluid_bodies": [{"name": "Liquid", "material": {"type": "weakly_compressible_fluid", "density": 1000.0}}],
   "solid_bodies": [{"name": "Wall", "material": {"type": "rigid_body"}}],

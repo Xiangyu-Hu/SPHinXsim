@@ -30,7 +30,6 @@
 #define PARTICLE_GENERATION_H
 
 #include "base_simulation_builder.h"
-#include "sph_solver.h"
 
 namespace SPH
 {
@@ -45,6 +44,7 @@ class RecordingBuilder;
 struct RelaxationBodyConfig
 {
     std::string name_;
+    Real randomization_ = {0.25};
     bool with_level_set_ = false;
     std::string level_set_shape_; // empty: level set from the body shape
     std::vector<std::string> dependent_bodies_;
@@ -58,6 +58,7 @@ struct RelaxationParameters
 enum class RelaxationHookPoint
 {
     Initialization,
+    RelaxationResidue,
     Constraints,
     NumHooks
 };
@@ -70,7 +71,7 @@ enum class ReloadIOHookPoint
 class ParticleGeneration
 {
   public:
-    ParticleGeneration();
+    ParticleGeneration(SPHSimulation &sim, const json &config);
     ~ParticleGeneration();
     void buildParticleGeneration(SPHSimulation &sim, const json &config);
     // skip_relaxation: on restart-resume, reuse existing Reload.xml as-is
@@ -87,8 +88,10 @@ class ParticleGeneration
     RelaxationSystem &defineRelaxationSystem(EntityManager &config_manager, const json &config);
     SPHSolver &defineSPHSolver(RelaxationSystem &relaxation_system, const json &config);
     RelaxationParameters parseRelaxationParameters(const json &config);
-    void addAllBodies(RelaxationSystem &relaxation_system, EntityManager &config_manager, const json &config);
-    RelaxationBodyConfig parseRelaxationBodyConfig(std::string body_name, const json &config);
+    void defineGenerationAndRelaxationConfig(EntityManager &config_manager, const json &config);
+    void addAllBodies(RelaxationSystem &relaxation_system, EntityManager &config_manager);
+    RelaxationBodyConfig parseRelaxationBodyConfig(
+        EntityManager &config_manager, std::string body_name, const json &config);
     void defineBodyRelations(RelaxationSystem &relaxation_system, EntityManager &config_manager);
 
     ParticleDynamicsGroup &randomizeParticlePositions(
@@ -100,7 +103,7 @@ class ParticleGeneration
     ParticleDynamicsGroup &addConfigurationDynamics(
         RelaxationSystem &relaxation_system, EntityManager &config_manager, MainMethods &main_methods);
 
-    ParticleDynamicsGroup &addRelaxationResidue(
+    void addRelaxationResidue(
         RelaxationSystem &relaxation_system, EntityManager &config_manager, MainMethods &main_methods);
 
     BaseDynamics<Real> &addRelaxationScaling(

@@ -1,6 +1,10 @@
 #include "geometry_surface.h"
 
+#include "io_environment.h"
+
 #include <algorithm>
+#include <fstream>
+#include <iostream>
 #include <cmath>
 #include <iomanip>
 #include <numeric>

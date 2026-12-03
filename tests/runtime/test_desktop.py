@@ -1,4 +1,4 @@
-"""Qt editor boundary tests plus an opt-in real native-window process test.
+"""Qt editor boundary tests plus opt-in real rendering and process tests.
 
 The editor tests use a real QMainWindow and native property editor with a
 renderer facade. Opt-in tests below exercise real native rendering and process boundaries.
@@ -25,6 +25,7 @@ from sphinxsim.cli import _ShellPreviewRuntime
 from sphinxsim.config.schemas import SimulationConfig
 from sphinxsim.desktop.session import Session
 from sphinxsim.desktop.presentation import Presentation
+from sphinxsim.json_editor import JsonPropertyEditor
 
 
 @pytest.fixture
@@ -70,6 +71,830 @@ def edit_spacing(runtime, value):
     QtTest.QTest.keySequence(field, QtGui.QKeySequence.StandardKey.SelectAll)
     QtTest.QTest.keyClicks(field, value)
     return field
+
+
+def test_json_editor_tree_columns_share_width_equally(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    tree = runtime._json_editor["tree"]
+    header = tree.header()
+    assert header.sectionResizeMode(0) == QtWidgets.QHeaderView.ResizeMode.Stretch
+    assert header.sectionResizeMode(1) == QtWidgets.QHeaderView.ResizeMode.Stretch
+    assert abs(header.sectionSize(0) - header.sectionSize(1)) <= 1
+
+
+def test_preview_hosts_the_shared_property_editor_widget(editor):
+    _, runtime, _, _ = editor
+    hooks = runtime._json_editor
+    widget = hooks["widget"]
+
+    assert isinstance(widget, JsonPropertyEditor)
+    assert hooks["dock"].widget() is widget
+    assert hooks["tree"] is widget.tree
+    assert hooks["filter"] is widget.filter
+    assert hooks["status"] is widget.status
+    assert not widget.buttons
+    assert not widget.save_shortcut.isEnabled()
+
+
+def test_simulation_properties_simulation_menu_runs_registered_controls(editor):
+    app, runtime, _, _ = editor
+    hooks = runtime._json_editor
+    calls = []
+    hooks["set_simulation_actions"](
+        [
+            ("generate-particles", "Generate particles", lambda: calls.append("generate"), lambda: True),
+            ("initialize-simulation", "Initialize simulation", lambda: calls.append("initialize"), lambda: False),
+            ("continue-to-run", "Continue to run", lambda: calls.append("continue"), lambda: True),
+            ("replay-animation", "Replay animation", lambda: calls.append("replay"), lambda: True),
+        ]
+    )
+    dock = hooks["dock"]
+    app.processEvents()
+    button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-simulation-menu-button")
+    assert button is not None
+    assert button.text() == "Simulation ▾"
+    assert hooks["widget"].layout().indexOf(
+        dock.findChild(QtWidgets.QWidget, "sphinxsim-simulation-menu-row")
+    ) == 0
+    button.click()
+    app.processEvents()
+
+    menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-simulation-properties-menu"
+    )
+    assert menu is not None
+    assert menu.parentWidget() is runtime.plotter.app_window
+    assert [action.text() for action in menu.actions()] == [
+        "Generate particles",
+        "Initialize simulation",
+        "Continue to run",
+        "Replay animation",
+    ]
+    assert [action.isEnabled() for action in menu.actions()] == [True, False, True, True]
+    menu.actions()[0].trigger()
+    assert calls == ["generate"]
+    menu.hide()
+
+
+def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
+    app, runtime, _, _ = editor
+    calls = []
+    monkeypatch.setattr(
+        runtime, "_generate_particles_from_editor", lambda: calls.append("generate")
+    )
+    monkeypatch.setattr(
+        runtime, "initialize_simulation", lambda: calls.append("initialize")
+    )
+    monkeypatch.setattr(runtime, "continue_to_run", lambda: calls.append("continue"))
+    monkeypatch.setattr(runtime, "replay_animation", lambda: calls.append("replay"))
+    runtime._pending_simulation = object()
+    runtime._pending_initialized = True
+    runtime._animation_run_completed = True
+    runtime._animation_output_dir = Path(".")
+    runtime._animation_particle_body_names = {"body"}
+    runtime._json_editor["set_simulation_actions"](
+        runtime._simulation_properties_actions()
+    )
+    dock = runtime._json_editor["dock"]
+    button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-simulation-menu-button")
+    assert button is not None
+    button.click()
+    app.processEvents()
+    menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-simulation-properties-menu"
+    )
+    assert menu is not None
+    assert [action.isEnabled() for action in menu.actions()] == [True, False, True, True]
+    for action in menu.actions():
+        action.trigger()
+
+    assert calls == ["generate", "continue", "replay"]
+    menu.hide()
+
+
+def test_clipboard_changes_do_not_update_a_destroyed_editor_tree(editor, monkeypatch):
+    app, runtime, _, _ = editor
+    tree = runtime._json_editor["tree"]
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *error: errors.append(error))
+
+    tree.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(
+        tree, QtCore.QEvent.Type.DeferredDelete
+    )
+    app.processEvents()
+    app.clipboard().setText(f"clipboard update {uuid.uuid4()}")
+    app.processEvents()
+
+    assert errors == []
+
+
+def test_annotation_reveal_expands_selects_and_filters_json_path(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    filter_box = hooks["filter"]
+    path = "geometries.global_resolution.particle_spacing"
+
+    filter_box.setText("not a matching setting")
+    assert hooks["reveal_path"](path)
+    app.processEvents()
+
+    item = tree.currentItem()
+    assert item is not None
+    assert item.data(0, QtCore.Qt.ItemDataRole.UserRole) == path
+    assert item.isSelected()
+    assert item.parent().isExpanded()
+    assert item.parent().parent().isExpanded()
+    assert filter_box.text() == ""
+
+
+def test_json_context_menu_toggles_matching_preview_elements(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+
+    class Actor:
+        def __init__(self):
+            self.visible = True
+
+        def GetVisibility(self):
+            return self.visible
+
+        def SetVisibility(self, visible):
+            self.visible = bool(visible)
+
+    annotation = Actor()
+    visualization = Actor()
+    hooks["set_preview_elements"](
+        {
+            "gravity": {
+                "annotation": [annotation],
+                "visualization": [visualization],
+            }
+        }
+    )
+    gravity_item = next(
+        item for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "gravity"
+    )
+    tree.scrollToItem(gravity_item)
+    tree.customContextMenuRequested.emit(
+        tree.visualItemRect(gravity_item).center()
+    )
+    app.processEvents()
+
+    annotation_action = tree.findChild(
+        QtGui.QAction, "sphinxsim-json-editor-show-annotation"
+    )
+    visualization_action = tree.findChild(
+        QtGui.QAction, "sphinxsim-json-editor-show-visualization"
+    )
+    assert annotation_action.isEnabled() and annotation_action.isChecked()
+    assert visualization_action.isEnabled() and visualization_action.isChecked()
+
+    annotation_action.trigger()
+    app.processEvents()
+    assert not annotation.visible
+    assert visualization.visible
+
+    visualization_action.trigger()
+    app.processEvents()
+    assert not visualization.visible
+
+    spacing_item = next(
+        item for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole)
+        == "geometries.global_resolution.particle_spacing"
+    )
+    tree.customContextMenuRequested.emit(
+        tree.visualItemRect(spacing_item).center()
+    )
+    app.processEvents()
+    assert not annotation_action.isEnabled()
+    assert not visualization_action.isEnabled()
+    tree.findChild(
+        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
+    ).hide()
+
+
+@pytest.mark.skipif(
+    os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Real rendering requires a display; Linux CI runs this under Xvfb",
+)
+def test_annotation_toggle_tracks_real_label_during_hover(editor):
+    pv = pytest.importorskip("pyvista")
+    vtk = pytest.importorskip("vtk")
+    app, runtime, _, _ = editor
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    plotter = pv.Plotter(off_screen=True, window_size=(400, 400))
+
+    class Interactor:
+        def __init__(self):
+            self.observers = {}
+            self.position = (0, 0)
+
+        def AddObserver(self, event, callback):
+            self.observers[event] = callback
+            return event
+
+        def RemoveObserver(self, tag):
+            self.observers.pop(tag, None)
+
+        def GetEventPosition(self):
+            return self.position
+
+        def trigger(self, event):
+            self.observers[event](self, event)
+
+    interactor = Interactor()
+    runtime.plotter = SimpleNamespace(
+        renderer=plotter.renderer,
+        iren=SimpleNamespace(interactor=interactor),
+        add_point_labels=plotter.add_point_labels,
+        remove_actor=plotter.remove_actor,
+        render=plotter.render,
+    )
+    try:
+        actor = plotter.add_point_labels(
+            [(0.0, 0.0, 0.0)], ["Gravity"], point_size=0, font_size=10,
+            always_visible=True,
+        )
+        plotter.show(auto_close=False)
+        entry = {
+            "actor": actor,
+            "font_size": 10,
+            "points": [(0.0, 0.0, 0.0)],
+            "labels": ["Gravity"],
+            "text_color": "white",
+            "config_path": "gravity",
+        }
+        visualizer = SimpleNamespace(
+            annotation_label_actors=[entry],
+            preview_element_actors={"gravity": {"annotation": [actor]}},
+        )
+        hooks["set_preview_elements"](visualizer.preview_element_actors)
+        runtime._install_annotation_hover(visualizer)
+        assert entry["actor"] is actor
+        assert any(value is actor for value in plotter.renderer.actors.values())
+
+        coordinate = vtk.vtkCoordinate()
+        coordinate.SetCoordinateSystemToWorld()
+        coordinate.SetValue(0.0, 0.0, 0.0)
+        interactor.position = coordinate.GetComputedDisplayValue(plotter.renderer)
+        interactor.trigger("MouseMoveEvent")
+        text_property = actor.GetMapper().GetInputConnection(0, 0).GetProducer().GetTextProperty()
+        assert text_property.GetFontSize() == 14
+
+        gravity_item = next(
+            item for item in _tree_items(tree)
+            if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "gravity"
+        )
+        tree.scrollToItem(gravity_item)
+        tree.customContextMenuRequested.emit(tree.visualItemRect(gravity_item).center())
+        app.processEvents()
+        action = hooks["preview_actions"]["annotation"]
+        assert action.isEnabled() and action.isChecked()
+        shown_image = plotter.screenshot(return_img=True)
+        action.trigger()
+        assert not actor.GetVisibility()
+        hidden_image = plotter.screenshot(return_img=True)
+        assert (shown_image != hidden_image).any()
+
+        revealed = []
+        hooks["reveal_path"] = revealed.append
+        interactor.trigger("MouseMoveEvent")
+        interactor.trigger("LeftButtonPressEvent")
+        assert not actor.GetVisibility()
+        assert revealed == []
+
+        action.trigger()
+        assert actor.GetVisibility()
+        assert (plotter.screenshot(return_img=True) != hidden_image).any()
+        interactor.trigger("MouseMoveEvent")
+        interactor.trigger("LeftButtonPressEvent")
+        assert revealed == ["gravity"]
+    finally:
+        runtime._remove_hover_observer()
+        plotter.close()
+
+
+def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatch):
+    pytest.importorskip("pyvista")
+    app, runtime, session, path = editor
+    work = tmp_path / "job"
+    result = work / "result"
+    result.mkdir(parents=True)
+    (work / "published.json").write_text(json.dumps({"snapshot": "new"}))
+    (work / "effective-config.json").write_bytes(path.read_bytes())
+    (result / "manifest.json").write_text(json.dumps({"geometry": [], "bodies": {}}))
+    session.reference = {"job_id": "job"}
+    session.jobs = SimpleNamespace(
+        resolve=lambda reference: reference["job_id"],
+        job_path=lambda job_id: work,
+        results=lambda job_id: {"available": True, "manifest": "manifest.json"},
+    )
+
+    class Actor:
+        def __init__(self):
+            self.visible = True
+
+        def GetVisibility(self):
+            return self.visible
+
+        def SetVisibility(self, visible):
+            self.visible = bool(visible)
+
+    actor = Actor()
+
+    class Visualizer:
+        def install_visibility_controls(self, plotter):
+            pass
+
+        def __init__(self, *args, **kwargs):
+            self.preview_element_actors = {"gravity": {"annotation": [actor]}}
+
+        def _populate_plotter(self, *args):
+            pass
+
+        def _configure_default_view(self, *args):
+            pass
+
+        def _spatial_dim(self):
+            return 3
+
+    monkeypatch.setattr("sphinxsim.visualization.preview.ConfigVisualizer", Visualizer)
+    runtime._install_annotation_hover = lambda visualizer: None
+    runtime.plotter = SimpleNamespace(
+        camera_position=None,
+        renderer=SimpleNamespace(actors={}),
+        clear=lambda: None,
+        reset_camera=lambda **kwargs: None,
+        render=lambda: None,
+    )
+    session.refresh_result()
+    hooks = runtime._json_editor
+    assert hooks["reveal_path"]("gravity")
+    app.processEvents()
+    action = hooks["preview_actions"]["annotation"]
+    assert action.isEnabled() and action.isChecked()
+    action.trigger()
+    assert not actor.visible
+
+
+def test_list_context_menu_adds_to_the_right_clicked_list(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    toolbar_texts = {
+        button.text()
+        for button in hooks["dock"].findChildren(QtWidgets.QToolButton)
+    }
+    assert toolbar_texts.isdisjoint(
+        {"Add", "Duplicate", "Remove", "Move up", "Move down",
+         "Expand", "Collapse", "Revert", "Reload"}
+    )
+    assert set(hooks["context_actions"]) == {
+        "add", "duplicate", "remove", "up", "down"
+    }
+    list_item = None
+    iterator = QtWidgets.QTreeWidgetItemIterator(tree)
+    while iterator.value():
+        candidate = iterator.value()
+        if candidate.data(0, QtCore.Qt.ItemDataRole.UserRole) == "solid_bodies":
+            list_item = candidate
+            break
+        iterator += 1
+    assert list_item is not None
+    tree.scrollToItem(list_item)
+    app.processEvents()
+
+    menu = tree.findChild(QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu")
+    assert menu is not None
+    position = tree.visualItemRect(list_item).center()
+    tree.customContextMenuRequested.emit(position)
+    app.processEvents()
+
+    assert tree.currentItem() is list_item
+    assert menu.isVisible()
+    add_action = next(action for action in menu.actions() if action.text() == "Add")
+    assert add_action.isEnabled()
+    duplicate_action = next(
+        action for action in menu.actions() if action.text() == "Duplicate"
+    )
+    assert not duplicate_action.isEnabled()
+    assert "QMenu::item:enabled" in menu.styleSheet()
+    assert "QMenu::item:disabled" in menu.styleSheet()
+    add_action.trigger()
+    app.processEvents()
+
+    assert len(hooks["payload"]()["solid_bodies"]) == 3
+    assert hooks["is_dirty"]()
+    menu.hide()
+
+
+def test_geometry_context_menu_offers_only_missing_properties(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    geometry = next(
+        item
+        for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries"
+    )
+    menu = tree.findChild(QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu")
+    assert menu is not None
+    tree.customContextMenuRequested.emit(tree.visualItemRect(geometry).center())
+    app.processEvents()
+
+    property_menu = hooks["property_menu"]
+    property_actions = {action.data(): action for action in property_menu.actions()}
+    assert "primitives" in property_actions
+    assert "shapes" not in property_actions
+    property_actions["primitives"].trigger()
+    app.processEvents()
+
+    payload = hooks["payload"]()
+    assert payload["geometries"]["primitives"] == [
+        {
+            "name": "New primitive",
+            "type": "box",
+            "half_size": [1.0, 1.0, 1.0],
+            "transform": {
+                "translation": [0.0, 0.0, 0.0],
+                "rotation_angle": 0.0,
+                "rotation_axis": [0.0, 0.0, 1.0],
+            },
+        }
+    ]
+    SimulationConfig.model_validate(payload)
+    assert hooks["is_dirty"]()
+    menu.hide()
+
+
+def test_geometry_context_menu_adds_missing_property_without_crashing(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    geometry = next(
+        item
+        for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries"
+    )
+    menu = tree.findChild(QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu")
+    assert menu is not None
+    tree.customContextMenuRequested.emit(tree.visualItemRect(geometry).center())
+    app.processEvents()
+
+    action = next(
+        action
+        for action in hooks["property_menu"].actions()
+        if action.data() == "primitives"
+    )
+    menu.hide()
+    action.trigger()
+    app.processEvents()
+
+    payload = hooks["payload"]()
+    assert payload["geometries"]["primitives"][0]["type"] == "box"
+    assert hooks["is_dirty"]()
+
+
+def test_shape_list_context_menu_adds_selected_shape_variant(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    shapes = next(
+        item
+        for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries.shapes"
+    )
+    menu = tree.findChild(QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu")
+    assert menu is not None
+    tree.customContextMenuRequested.emit(tree.visualItemRect(shapes).center())
+    app.processEvents()
+
+    variant_menu = hooks["variant_menu"]
+    cylinder = next(
+        action
+        for action in variant_menu.actions()
+        if action.data() == "cylinder"
+    )
+    cylinder.trigger()
+    app.processEvents()
+
+    payload = hooks["payload"]()
+    added_shape = payload["geometries"]["shapes"][-1]
+    assert added_shape["name"] == "New shape"
+    assert added_shape["type"] == "cylinder"
+    assert added_shape["radius"] == 1.0
+    assert added_shape["half_height"] == 1.0
+    assert added_shape["transform"]["translation"] == [0.0, 0.0, 0.0]
+    SimulationConfig.model_validate(payload)
+    assert hooks["is_dirty"]()
+    menu.hide()
+
+
+def test_field_context_menu_copies_and_pastes_values(editor):
+    app, runtime, _, path = editor
+    app.processEvents()
+    QtWidgets.QApplication.clipboard().clear()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    payload = json.loads(path.read_text())
+    payload["geometries"]["oriented_boxes"] = [
+        {
+            "name": "RegionA",
+            "type": "region",
+            "half_size": [1.0, 1.0, 1.0],
+            "transform": {
+                "translation": [0.0, 0.0, 0.0],
+                "rotation_angle": 0.0,
+                "rotation_axis": [0.0, 0.0, 1.0],
+            },
+        },
+        {
+            "name": "RegionB",
+            "type": "region",
+            "half_size": [1.0, 1.0, 1.0],
+            "transform": {
+                "translation": [0.0, 0.0, 0.0],
+                "rotation_angle": 0.0,
+                "rotation_axis": [0.0, 0.0, 1.0],
+            },
+        },
+    ]
+    config = SimulationConfig.model_validate(payload)
+    path.write_text(json.dumps(payload))
+    assert hooks["refresh"](config, path, False)
+    app.processEvents()
+
+    def field_item(path):
+        return next(
+            item
+            for item in _tree_items(tree)
+            if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == path
+        )
+
+    source_path = "geometries.oriented_boxes.0.half_size"
+    target_path = "geometries.oriented_boxes.1.half_size"
+    assert hooks["reveal_path"](source_path)
+    app.processEvents()
+    source_item = field_item(source_path)
+    source_widget = tree.itemWidget(source_item, 1)
+    source_widget.setText("[0.2, 0.3, 0.4]")
+    app.processEvents()
+
+    value_actions = hooks["value_actions"]
+    tree.customContextMenuRequested.emit(tree.visualItemRect(source_item).center())
+    app.processEvents()
+    assert value_actions["copy"].isEnabled()
+    assert not value_actions["paste"].isEnabled()
+    menu = tree.findChild(
+        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
+    )
+    assert menu is not None
+    menu.hide()
+    value_actions["copy"].trigger()
+    app.processEvents()
+    assert QtWidgets.QApplication.clipboard().text() == "[0.2, 0.3, 0.4]"
+
+    assert hooks["reveal_path"](target_path)
+    app.processEvents()
+    target_item = field_item(target_path)
+    tree.customContextMenuRequested.emit(tree.visualItemRect(target_item).center())
+    app.processEvents()
+    assert value_actions["paste"].isEnabled()
+    menu.hide()
+    value_actions["paste"].trigger()
+    app.processEvents()
+    assert hooks["payload"]()["geometries"]["oriented_boxes"][1]["half_size"] == [
+        0.2,
+        0.3,
+        0.4,
+    ]
+    assert hooks["is_dirty"]()
+    assert hooks["settings_actions"]["revert"].isEnabled()
+
+
+def test_object_context_menu_copies_and_pastes_transform(editor):
+    app, runtime, _, path = editor
+    app.processEvents()
+    QtWidgets.QApplication.clipboard().clear()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    payload = json.loads(path.read_text())
+    payload["geometries"]["oriented_boxes"] = [
+        {
+            "name": "RegionA",
+            "type": "region",
+            "half_size": [1.0, 1.0, 1.0],
+            "transform": {
+                "translation": [0.2, 0.3, 0.4],
+                "rotation_angle": 0.5,
+                "rotation_axis": [0.0, 0.0, 1.0],
+            },
+        },
+        {
+            "name": "RegionB",
+            "type": "region",
+            "half_size": [2.0, 2.0, 2.0],
+            "transform": {
+                "translation": [0.0, 0.0, 0.0],
+                "rotation_angle": 0.0,
+                "rotation_axis": [1.0, 0.0, 0.0],
+            },
+        },
+    ]
+    config = SimulationConfig.model_validate(payload)
+    path.write_text(json.dumps(payload))
+    assert hooks["refresh"](config, path, False)
+    app.processEvents()
+
+    def select_path(path_key):
+        assert hooks["reveal_path"](path_key)
+        app.processEvents()
+        item = tree.currentItem()
+        assert item is not None
+        assert item.data(0, QtCore.Qt.ItemDataRole.UserRole) == path_key
+        tree.customContextMenuRequested.emit(tree.visualItemRect(item).center())
+        app.processEvents()
+        return item
+
+    menu = tree.findChild(
+        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
+    )
+    assert menu is not None
+    value_actions = hooks["value_actions"]
+    select_path("geometries.oriented_boxes.0.transform")
+    assert value_actions["copy"].isEnabled()
+    menu.hide()
+    value_actions["copy"].trigger()
+    app.processEvents()
+    assert json.loads(QtWidgets.QApplication.clipboard().text()) == payload[
+        "geometries"
+    ]["oriented_boxes"][0]["transform"]
+
+    select_path("geometries.oriented_boxes.1.transform")
+    assert value_actions["paste"].isEnabled()
+    menu.hide()
+    value_actions["paste"].trigger()
+    app.processEvents()
+
+    updated = hooks["payload"]()["geometries"]["oriented_boxes"]
+    assert updated[1]["transform"] == updated[0]["transform"]
+    SimulationConfig.model_validate(hooks["payload"]())
+    assert hooks["is_dirty"]()
+
+
+def test_field_context_menu_rejects_incompatible_paste(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    vector_item = next(
+        item
+        for item in _tree_items(tree)
+        if item.data(0, QtCore.Qt.ItemDataRole.UserRole)
+        == "geometries.system_domain.lower_bound"
+    )
+    QtWidgets.QApplication.clipboard().setText("1")
+    tree.customContextMenuRequested.emit(tree.visualItemRect(vector_item).center())
+    app.processEvents()
+    hooks["value_actions"]["paste"].trigger()
+    app.processEvents()
+
+    assert hooks["payload"]()["geometries"]["system_domain"]["lower_bound"] == [
+        0,
+        0,
+        0,
+    ]
+    assert "Cannot paste value" in hooks["status"].text()
+
+
+def test_field_context_menu_removes_optional_geometry_properties(editor):
+    app, runtime, _, path = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    payload = json.loads(path.read_text())
+    payload["geometries"]["oriented_boxes"] = [
+        {
+            "name": "Emitter",
+            "type": "region",
+            "half_size": [0.1, 0.1, 0.1],
+            "transform": {
+                "translation": [0.0, 0.0, 0.0],
+                "rotation_angle": 0.0,
+                "rotation_axis": [0.0, 0.0, 1.0],
+            },
+        }
+    ]
+    config = SimulationConfig.model_validate(payload)
+    path.write_text(json.dumps(payload))
+    assert hooks["refresh"](config, path, False)
+    app.processEvents()
+
+    menu = tree.findChild(QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu")
+    assert menu is not None
+    remove_action = hooks["remove_property_action"]
+    for field_name in ("half_size", "transform"):
+        field_path = f"geometries.oriented_boxes.0.{field_name}"
+        assert hooks["reveal_path"](field_path)
+        app.processEvents()
+        field_item = tree.currentItem()
+        tree.customContextMenuRequested.emit(tree.visualItemRect(field_item).center())
+        app.processEvents()
+        assert remove_action.isEnabled()
+        menu.hide()
+        remove_action.trigger()
+        app.processEvents()
+
+    oriented_box = hooks["payload"]()["geometries"]["oriented_boxes"][0]
+    assert "half_size" not in oriented_box
+    assert "transform" not in oriented_box
+    assert hooks["is_dirty"]()
+
+
+def test_setting_header_menu_expands_and_collapses_tree(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    header = tree.header()
+    menu = hooks["settings_menu"]
+    assert menu.objectName() == "sphinxsim-json-editor-settings-menu"
+    assert header.model().headerData(0, QtCore.Qt.Orientation.Horizontal) == "Setting ▾"
+    position = QtCore.QPoint(
+        header.sectionViewportPosition(0) + 10,
+        header.viewport().height() // 2,
+    )
+    QtTest.QTest.mouseClick(
+        header.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=position
+    )
+    app.processEvents()
+
+    actions = hooks["settings_actions"]
+    assert menu.isVisible()
+    assert actions["expand"].isEnabled()
+    assert actions["collapse"].isEnabled()
+    assert not actions["revert"].isEnabled()
+    assert actions["reload"].isEnabled()
+
+    actions["expand"].trigger()
+    app.processEvents()
+    assert all(item.isExpanded() for item in _tree_items(tree) if item.childCount())
+    actions["collapse"].trigger()
+    app.processEvents()
+    assert all(not item.isExpanded() for item in _tree_items(tree) if item.childCount())
+    menu.hide()
+
+
+def test_setting_header_menu_adds_a_missing_root_property(editor):
+    app, runtime, _, _ = editor
+    app.processEvents()
+    hooks = runtime._json_editor
+    tree = hooks["tree"]
+    header = tree.header()
+    menu = hooks["settings_menu"]
+    property_menu = hooks["settings_property_menu"]
+    assert "restart" not in hooks["payload"]()
+
+    position = QtCore.QPoint(
+        header.sectionViewportPosition(0) + 10,
+        header.viewport().height() // 2,
+    )
+    QtTest.QTest.mouseClick(
+        header.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=position
+    )
+    app.processEvents()
+
+    assert property_menu.menuAction().isEnabled()
+    restart_action = next(
+        action for action in property_menu.actions() if action.data() == "restart"
+    )
+    restart_action.trigger()
+    app.processEvents()
+
+    assert hooks["payload"]()["restart"]["restore_step"] == 1
+    assert hooks["is_dirty"]()
+    hooks["validate"]()
+    menu.hide()
+
+
+def _tree_items(tree):
+    iterator = QtWidgets.QTreeWidgetItemIterator(tree)
+    while iterator.value():
+        yield iterator.value()
+        iterator += 1
 
 
 def test_human_edits_invalidate_old_commands_and_native_save_really_persists(editor):
@@ -147,6 +972,11 @@ def test_translated_native_menus_keep_field_paths_and_trigger_original_actions(e
     adapter = Presentation(runtime, [("particles", "生成粒子", "Particles", action)])
     adapter.apply("zh", "light")
     app.processEvents()
+    context_actions = runtime._json_editor["context_actions"]
+    settings_actions = runtime._json_editor["settings_actions"]
+    assert context_actions["add"].text() == "添加"
+    assert settings_actions["expand"].text() == "展开"
+    assert settings_actions["reload"].text() == "重新载入"
     assert [a.text() for a in runtime.plotter.app_window.menuBar().actions()] == ["文件", "编辑", "视图", "仿真", "帮助"]
     assert not runtime._json_editor["is_dirty"]()
     item = next(item for item in adapter.items() if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries.global_resolution.particle_spacing")
@@ -157,6 +987,9 @@ def test_translated_native_menus_keep_field_paths_and_trigger_original_actions(e
     QtTest.QTest.mouseClick(menu, QtCore.Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
     assert intents == ["particles"]
     adapter.apply("en", "dark")
+    assert context_actions["add"].text() == "Add"
+    assert settings_actions["expand"].text() == "Expand"
+    assert settings_actions["reload"].text() == "Reload"
     assert item.text(0) == "Particle spacing [m]"
     assert not runtime._json_editor["is_dirty"]()
 

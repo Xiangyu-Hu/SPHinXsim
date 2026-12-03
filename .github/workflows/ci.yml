@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"
@@ -17,6 +18,7 @@ on:
     paths:
       - ".github/workflows/**" #check self before pushing
       - "examples/**"
+      - "project/**"
       - "tests/**"
       - "sphinxsim/**"
       - "CMakeLists.txt"
@@ -55,12 +57,12 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          python .github/scripts/install-apt-packages.py \
             apt-utils \
             build-essential \
             curl zip unzip tar \
             pkg-config \
+            qemu-user \
             git \
             ninja-build \
             python3-dev \
@@ -92,7 +94,9 @@ jobs:
 
       - name: Install C++ dependencies via vcpkg
         run: |
+          # Cached BLAS libraries must support runners with different CPUs.
           python .github/scripts/retry-vcpkg-download.py "${{ github.workspace }}/vcpkg/vcpkg" install --clean-after-build \
+            "openblas[dynamic-arch]" \
             eigen3 \
             tbb \
             boost-program-options \
@@ -116,6 +120,15 @@ jobs:
           cmake --build --preset integrated-build-release \
             --parallel $(nproc)
 
+      - name: Check 3D geometry portability on an older x86 CPU
+        working-directory: build-integrated/tests/test_simulation/test_3d_simulation/bin
+        env:
+          OPENBLAS_VERBOSE: "2"
+        run: |
+          lscpu
+          qemu-x86_64 -cpu Nehalem ./test_3d_simulation \
+            '--gtest_filter=json/Json.build_geometries/*'
+
       - name: Run C++ simulation class tests (ctest)
         run: |
           ctest --test-dir ${{ github.workspace }}/build-integrated \
@@ -124,8 +137,8 @@ jobs:
 
       - name: Install Python package (editable with dev dependencies)
         run: |
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          pip install -e ".[dev,cad,mcp,results,visualization]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            pip install -e ".[dev,cad,chatbot,mcp,results,rl,visualization]"
 
       - name: Run unit tests (tests/, including native operations)
         env:
@@ -137,10 +150,11 @@ jobs:
         env:
           SPHINXSIM_REQUIRE_NATIVE_TESTS: "1"
           SPHINXSIM_DESKTOP_TESTS: "1"
+          SPHINXSIM_RUN_WORKBENCH_DESKTOP: "1"
           QT_QPA_PLATFORM: xcb
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" pytest tests/runtime/test_desktop.py -v -s
+          xvfb-run -a -s "-screen 0 1600x1000x24" pytest tests/runtime/test_desktop.py tests/test_agent_preview.py tests/test_workbench.py tests/test_particle_visibility.py tests/test_visualization.py tests/test_cli_templates_results.py tests/test_shell_agent_hardening.py -v -s
 
       - name: Run example tests (examples/)
         run: |
@@ -236,14 +250,8 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         shell: pwsh
         run: |
-          $toolchain = "${{ github.workspace }}\vcpkg\scripts\buildsystems\vcpkg.cmake" -replace '\\', '/'
-          $env:CMAKE_ARGS = "-D CMAKE_TOOLCHAIN_FILE=$toolchain"
-          pip install -e ".[dev]"
-
-      - name: Install Qt preview dependencies (Windows)
-        shell: pwsh
-        run: |
-          pip install pyvistaqt PySide6
+          $env:CMAKE_ARGS = "-D SPHINXSIM_BUILD_NATIVE=OFF"
+          pip install -e ".[dev,rl,visualization]"
 
       - name: Smoke test pyvistaqt BackgroundPlotter import (Windows)
         shell: pwsh
@@ -333,8 +341,8 @@ jobs:
 
       - name: Install Python package (editable with dev dependencies)
         run: |
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          pip install -e ".[dev]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            pip install -e ".[dev,rl,visualization]"
 
       - name: Run unit tests (tests/, CI mock-LLM-only)
         env:
@@ -371,8 +379,7 @@ jobs:
 
       - name: Install system dependencies and Intel oneAPI
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          python .github/scripts/install-apt-packages.py \
             apt-utils \
             build-essential \
             curl zip unzip tar \
@@ -381,14 +388,17 @@ jobs:
             ninja-build \
             python3-dev \
             autoconf automake autoconf-archive \
-            libxmu-dev libxi-dev libgl-dev libxt-dev
+            libxmu-dev libxi-dev libgl-dev libxt-dev \
+            libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-shape0 \
+            xvfb xauth libgl1-mesa-dri libegl1 libopengl0
           wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
             | gpg --dearmor \
             | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
-          sudo apt-get update
-          sudo apt-get install -y intel-cpp-essentials
+          sudo apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update
+          sudo apt-get -o Acquire::Retries=2 install -y intel-cpp-essentials
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1.2
@@ -443,9 +453,8 @@ jobs:
       - name: Install Python package (editable with dev dependencies)
         run: |
           PYTHON_EXE=$(which python3)
-          source /opt/intel/oneapi/setvars.sh --include-intel-llvm
-          export CMAKE_ARGS="-D CMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake -D CMAKE_C_COMPILER=icx -D CMAKE_CXX_COMPILER=icpx -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache -D SPHINXSYS_USE_SYCL=ON"
-          "$PYTHON_EXE" -m pip install -e ".[dev]"
+          CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
+            "$PYTHON_EXE" -m pip install -e ".[dev,rl,visualization]"
 
       - name: Run unit tests (tests/)
         run: |
@@ -494,8 +503,7 @@ jobs:
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          python .github/scripts/install-apt-packages.py \
             apt-utils \
             build-essential \
             curl zip unzip tar \
@@ -505,7 +513,9 @@ jobs:
             python3-dev \
             autoconf automake autoconf-archive \
             libxmu-dev libxi-dev libgl-dev libxt-dev \
-            libxcb-cursor0
+            libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-shape0 \
+            libegl1 libopengl0
 
       - name: Install macOS system dependencies
         if: runner.os == 'macOS'
@@ -531,7 +541,12 @@ jobs:
       - name: Install C++ dependencies via vcpkg (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
+          blas=()
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            blas+=("openblas[dynamic-arch]")
+          fi
           python .github/scripts/retry-vcpkg-download.py "${{ github.workspace }}/vcpkg/vcpkg" install --clean-after-build \
+            "${blas[@]}" \
             eigen3 \
             tbb \
             boost-program-options \

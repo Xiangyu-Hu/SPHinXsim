@@ -20,6 +20,7 @@ Do not skip this skill for visualization-path changes, even if the user request 
 Covers:
 - Rendering pipeline and fallback behavior
 - `ConfigVisualizer` rendering flow
+- Persistent interactive preview runtime and particle playback
 - Annotation/label conventions
 - Body constraints and observer visualization
 - 2D vs 3D preview behavior
@@ -50,8 +51,63 @@ Design rule:
 
 ## Core files
 - `sphinxsim/visualization/preview.py`
+- `sphinxsim/visualization/preview_runtime.py`
+- `sphinxsim/visualization/particle_visibility.py`
 - `sphinxsim/visualization/annotations.py`
+- `sphinxsim/visualization/cycles_export.py`
+- `sphinxsim/visualization/blender_cycles_worker.py`
+- `sphinxsim/visualization/cycles_runner.py`
+- `sphinxsim/visualization/cycles_overlay.py`
 - `tests/test_visualization.py`
+- `tests/test_particle_visibility.py`
+- `tests/test_cycles_visualization.py`
+- `tests/runtime/test_desktop.py`
+
+### Preview responsibilities
+- `preview.py` owns `ConfigVisualizer`: geometry preparation, plotter
+  population, rendering modes, camera setup, labels, and screenshots.
+- `preview_runtime.py` owns `_ShellPreviewRuntime`: persistent window lifecycle,
+  preview refresh, annotation hover interaction, retained particle simulations,
+  and live/replayed particle snapshots.
+- The runtime is imported and re-exported by `sphinxsim.cli` for CLI and existing
+  callers. Keep runtime lifecycle logic in `preview_runtime.py`; keep rendering
+  and scene-population logic in `preview.py`.
+- The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
+  `json-editor` skill for editor UI and JSON round-tripping details.
+- When a persistent preview is rebuilt with the same spatial dimension, preserve
+  the current camera position and projection so actions such as
+  `preview --with-particles` do not unexpectedly reset the user's view. Let a
+  dimension change select its appropriate default view.
+- For JSON-editor preview toggles, `ConfigVisualizer` groups annotation and
+  visualization actors by canonical dot-separated config path. The runtime
+  clears this binding when rebuilding the plotter and rebinds it after scene
+  population; do not retain actor references across preview rebuilds.
+- PyVista point labels use `vtkLabelPlacementMapper` with the text property on
+  its input `vtkPointSetToLabelHierarchy`. Resize those labels in place; if a
+  hover fallback replaces an actor, preserve its styling and visibility and
+  rebind editor references. Hidden labels must not respond to hover or click.
+- Particle legend representation changes swap the mapper on the existing actor
+  so editor bindings survive. VTK 9.3's Gaussian mapper requires direct RGBA
+  colors; mapped scalar colors can crash during rendering. Preserve the color
+  transfer function for the scalar bar when converting particle values to RGBA.
+- Live/replay updates should reuse particle, time-overlay, and scalar-bar actors:
+  update particle inputs and labels in place, rendering once per frame batch.
+  Remove scalar bars only when field coloring is disabled or unavailable.
+- `ParticleVisibility` keeps each body's visibility, representation, opacity,
+  field, palette, body/field color range, and per-body clipping across
+  replacement actors and frame updates in the same scene; a new scene resets
+  these choices. Current-range rescaling captures finite data extrema (vector
+  magnitudes for vectors), not the current mapper range or scaling reference.
+  Clipping is display-only, applies to particle mappers only, and follows actor
+  replacements and representation changes. The Qt event filter maps widget
+  coordinates to VTK legend/color-bar coordinates and preserves right-drag.
+  Palette and range changes must update both the particle mapper and its scalar
+  bar. Parent particle context menus to the top-level Qt window, not the native
+  VTK child widget: Qt can otherwise reject the menu's transient parent on Windows.
+- When changing runtime behavior, inspect the CLI, desktop session, and
+  visualization test call sites. Prefer focused tests in
+  `tests/test_visualization.py` and `tests/runtime/test_desktop.py` as
+  appropriate.
 
 ## Key conventions
 
@@ -63,15 +119,39 @@ Design rule:
 - Rebuild geometry on each preview run and refresh the shape-bounds cache from the builder.
 - For shell `preview --with-particles`, transfer the generated `SPHSimulation`
   and its temporary runtime config to `_ShellPreviewRuntime`. The runtime keeps
-  both alive only until the immediate `continue-to-run` command invokes
-  `buildSimulation()`, `initializeSimulation()`, and `run()`.
-- `continue-to-run` accepts `--refresh-interval SECONDS` with a default of
-  `10`. It runs the solver in a worker thread and, for a Qt-backed persistent
-  preview, uses a GUI-thread timer to replace particle actors from newer
-  completed body-state VTP snapshots. The interval is wall-clock time and must
-  be positive.
-- Any other shell command must release the retained simulation and delete its
-  temporary runtime config.
+  both alive through `replay --relaxation`, `initialize-simulation`, and
+  `continue-to-run`. Play `_ite_` relaxation snapshots after particle preview;
+  stop that timer before showing initialized solver output.
+  `initialize-simulation` calls `buildSimulation()` and `initializeSimulation()`
+  and displays the initialized body-state snapshots; `continue-to-run` calls
+  `run()` without reinitializing.
+- `continue-to-run` runs the solver in a worker thread and, for a Qt-backed
+  persistent preview, uses a GUI-thread timer to refresh each body's latest
+  complete VTP snapshot every 75 ms. It uses `ResultCatalog` and
+  `refresh_particle_actors`, does not queue stale live frames, and stops
+  polling when the solver thread ends.
+- Live simulation playback and plain `replay` exclude `_ite_` snapshots;
+  `replay --relaxation` selects only `_ite_` snapshots and does not require
+  a completed simulation. Plain replay is available after a continued run ends,
+  even if the solver failed, so partial snapshots can be inspected. Both read
+  the shared output directory, which can contain older files of the same kind.
+- Other shell commands release the retained simulation and delete its temporary
+  runtime config. Replacing a preview also releases the previous simulation
+  and config before adopting a newly generated one.
+- Treat each temporary runtime config as an owned resource: record its path
+  immediately after creation, close the file before cleanup, and remove it on
+  failure or when its simulation is discarded or finishes. Transfer ownership
+  explicitly when retaining a particle simulation; report cleanup failures.
+
+### Persistent preview runtime responsibilities
+- `_ShellPreviewRuntime` is implemented in
+  `sphinxsim/visualization/preview_runtime.py` and manages the interactive
+  preview across shell commands.
+- Keep plotter/window state, preview refresh decisions, hover observers, and
+  particle animation/playback lifecycle in the runtime; keep scene construction
+  in `ConfigVisualizer`.
+- Preserve its CLI re-export from `sphinxsim.cli` unless all callers and tests
+  are deliberately migrated together.
 
 ### Annotation functions
 Keep annotation formatting centralized in `annotations.py`:
@@ -115,6 +195,14 @@ For each `config.body_constraints` item:
 ## Testing playbook
 Use `tests/test_visualization.py`.
 
+0. Run pytest tasks that share the same repository/temp environment serially.
+- Do not launch multiple pytest commands in parallel: the configured shared
+  pytest temporary root can be removed or reused by concurrent runs, causing
+  unrelated `tmp_path` setup failures such as `FileNotFoundError`.
+- Run one test command to completion before starting the next. If separate
+  suites need independent parallel runs, first give each invocation a distinct
+  `--basetemp` directory and ensure those directories are not shared.
+
 1. Label unit tests
 - Validate generated text content for each annotation function.
 - Prefer strict substring assertions for critical fields.
@@ -139,17 +227,26 @@ Use `tests/test_visualization.py`.
   - simbody constraints require `config.restart`.
 
 5. Shell particle-preview continuation
-- Test that `continue-to-run` calls `buildSimulation()`,
-  `initializeSimulation()`, and `run()` on the retained simulation, in order.
+- Test that `initialize-simulation` calls `buildSimulation()` and
+  `initializeSimulation()`, displays the initial snapshots without running,
+  and that `continue-to-run` then calls `run()` on the same simulation.
 - Test that the retained temporary runtime config remains available through the
   continued run and is deleted afterward.
 - Test that another shell command releases the retained simulation instead of
   allowing it to survive into a later workflow.
-- Test `--refresh-interval` parsing, including the default `10` seconds and
-  rejection of zero or negative values.
+- Test that `continue-to-run` uses a fixed 75 ms refresh interval and rejects
+  the removed `--refresh-interval` option.
 - Mock the GUI timer and VTP reader when testing live refresh. Do not mutate
   PyVista/VTK actors from the solver worker thread; timer callbacks own actor
   updates on the Qt GUI thread.
+
+6. Particle legend and color-bar controls
+- Use `tests/test_visualization.py` for mapper, rendered output and replay
+  coverage. Verify per-body state across replacement actors and scene changes.
+- Use `tests/test_particle_visibility.py` with `SPHINXSIM_DESKTOP_TESTS=1`
+  and a real Qt/VTK display for menu hit testing, right-drag and both shell and
+  Workbench surfaces. Linux desktop CI provides Xvfb; on Windows use the
+  native Qt platform rather than the offscreen plugin for these menu tests.
 
 ## Common failure patterns
 - Missing import in local `annotations` import block inside `_populate_plotter`.

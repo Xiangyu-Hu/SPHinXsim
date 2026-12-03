@@ -1558,6 +1558,17 @@ class ParticleVisibility:
         return None
 
 
+def widget_display_coords(
+    widget: Any, render_window: Any, pos: Any
+) -> tuple[float, float] | None:
+    if render_window is None or not widget.width() or not widget.height():
+        return None
+    width, height = render_window.GetSize()
+    x = float(pos.x()) * width / widget.width()
+    y = (widget.height() - float(pos.y())) * height / widget.height()
+    return x, y
+
+
 def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
     """Install a Qt event filter without stealing VTK's right-drag gesture."""
     from qtpy import QtCore, QtGui, QtWidgets
@@ -1574,12 +1585,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             self.menu = None
 
         def _display_coords(self, pos: Any) -> tuple[float, float] | None:
-            width, height = controller.plotter.render_window.GetSize()
-            if not widget.width() or not widget.height():
-                return None
-            x = pos.x() * width / widget.width()
-            y = (widget.height() - pos.y()) * height / widget.height()
-            return x, y
+            return widget_display_coords(widget, controller.plotter.render_window, pos)
 
         def _renderer_norm_coords(self, pos: Any) -> tuple[float, float] | None:
             coords = self._display_coords(pos)

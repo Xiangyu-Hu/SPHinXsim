@@ -48,6 +48,7 @@ In the Qt-backed shell Preview and desktop session:
 
 * Hovering an annotation enlarges it.
 * Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). *(These annotation-to-tree links are not currently connected in the Workbench.)*
+* Right-clicking an annotation opens **Show annotation** to toggle its visibility. Drag a label to reposition it within the projected bounds of its annotated object. Visibility and position are retained when the same preview is rebuilt.
 
 ### Two-Tier Geometry Strategy
 

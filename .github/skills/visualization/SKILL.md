@@ -86,6 +86,14 @@ Design rule:
   its input `vtkPointSetToLabelHierarchy`. Resize those labels in place; if a
   hover fallback replaces an actor, preserve its styling and visibility and
   rebind editor references. Hidden labels must not respond to hover or click.
+- Annotation interaction belongs to `_ShellPreviewRuntime`: use a Qt event
+  filter on the preview widget (as for particle legends) for left-drag and
+  right-click, mapping widget coordinates to VTK display coordinates. Preserve
+  the initial grab offset, clamp the label anchor to its object's projected
+  bounds, and consume the drag so VTK's interactor style cannot take it over.
+  Click-to-reveal occurs on release only if no drag happened. Preserve visibility
+  and moved anchors across rebuilds for the same config path, and clear them
+  when the preview session closes or switches config.
 - Particle legend representation changes swap the mapper on the existing actor
   so editor bindings survive. VTK 9.3's Gaussian mapper requires direct RGBA
   colors; mapped scalar colors can crash during rendering. Preserve the color

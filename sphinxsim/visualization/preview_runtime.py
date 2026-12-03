@@ -90,7 +90,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._preview_spatial_dim: int | None = None
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
-        self._annotation_click_observer_tag: Any | None = None
+        self._annotation_context_menu: Any | None = None
+        self._annotation_interaction_filter: Any | None = None
+        self._annotation_ui_state: dict[str, dict[str, Any]] = {}
+        self._annotation_ui_state_path: str | None = None
         self._json_editor: Any | None = None
         self._particle_visibility: Any | None = None
         self._particle_menu_filter: Any | None = None
@@ -170,6 +173,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_shape_bounds = None
         self._last_config = None
         self._last_config_path = None
+        self._annotation_ui_state.clear()
+        self._annotation_ui_state_path = None
 
     def _on_preview_window_closed(self, *_args: Any) -> None:
         """Handle a user closing the Qt window outside the shell command loop."""
@@ -1175,21 +1180,121 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         entry["actor"] = new_actor
         return new_actor
 
-    def _remove_hover_observer(self) -> None:
-        if self._hover_interactor is not None:
-            for tag in (
-                self._hover_observer_tag,
-                self._annotation_click_observer_tag,
-            ):
-                if tag is None:
+    @staticmethod
+    def _set_label_anchor(actor: Any, point: tuple[float, float, float]) -> bool:
+        try:
+            mapper = actor.GetMapper()
+            datasets = []
+            get_input = getattr(mapper, "GetInput", None)
+            if callable(get_input):
+                datasets.append(get_input())
+            get_connection = getattr(mapper, "GetInputConnection", None)
+            if callable(get_connection):
+                connection = get_connection(0, 0)
+                producer = connection.GetProducer() if connection is not None else None
+                if producer is not None:
+                    get_input_data = getattr(producer, "GetInputDataObject", None)
+                    if callable(get_input_data):
+                        datasets.append(get_input_data(0, 0))
+                    get_input = getattr(producer, "GetInput", None)
+                    if callable(get_input):
+                        datasets.append(get_input())
+            for dataset in datasets:
+                if dataset is None:
                     continue
-                try:
-                    self._hover_interactor.RemoveObserver(tag)
-                except Exception:
-                    pass
+                points = dataset.GetPoints()
+                if points is None or points.GetNumberOfPoints() == 0:
+                    continue
+                points.SetPoint(0, *point)
+                points.Modified()
+                dataset.Modified()
+                mapper.Modified()
+                actor.Modified()
+                return True
+        except Exception:
+            return False
+        return False
+
+    @staticmethod
+    def _world_to_display(
+        renderer: Any, point: tuple[float, float, float]
+    ) -> tuple[float, float, float]:
+        renderer.SetWorldPoint(float(point[0]), float(point[1]), float(point[2]), 1.0)
+        renderer.WorldToDisplay()
+        return tuple(float(value) for value in renderer.GetDisplayPoint())
+
+    @staticmethod
+    def _display_to_world(
+        renderer: Any, x: float, y: float, depth: float
+    ) -> tuple[float, float, float]:
+        renderer.SetDisplayPoint(float(x), float(y), float(depth))
+        renderer.DisplayToWorld()
+        world = renderer.GetWorldPoint()
+        if len(world) >= 4 and world[3] != 0.0:
+            return tuple(float(world[index] / world[3]) for index in range(3))
+        return tuple(float(world[index]) for index in range(3))
+
+    def _project_object_bounds(
+        self, renderer: Any, bounds: Any
+    ) -> tuple[float, float, float, float] | None:
+        try:
+            values = tuple(float(value) for value in bounds)
+        except (TypeError, ValueError):
+            return None
+        if len(values) != 6 or not all(math.isfinite(value) for value in values):
+            return None
+
+        projected = []
+        for x in (values[0], values[1]):
+            for y in (values[2], values[3]):
+                for z in (values[4], values[5]):
+                    try:
+                        px, py, _ = self._world_to_display(renderer, (x, y, z))
+                    except Exception:
+                        return None
+                    if math.isfinite(px) and math.isfinite(py):
+                        projected.append((px, py))
+        if not projected:
+            return None
+        xs, ys = zip(*projected)
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def _unproject_within_object_bounds(
+        self,
+        renderer: Any,
+        bounds: Any,
+        x: float,
+        y: float,
+        depth: float,
+    ) -> tuple[float, float, float] | None:
+        projected_bounds = self._project_object_bounds(renderer, bounds)
+        if projected_bounds is None:
+            return None
+        left, bottom, right, top = projected_bounds
+        return self._display_to_world(
+            renderer,
+            min(max(float(x), left), right),
+            min(max(float(y), bottom), top),
+            depth,
+        )
+
+    def _remove_hover_observer(self) -> None:
+        if self._annotation_interaction_filter is not None and self.plotter is not None:
+            remove_filter = getattr(self.plotter, "removeEventFilter", None)
+            if callable(remove_filter):
+                remove_filter(self._annotation_interaction_filter)
+        self._annotation_interaction_filter = None
+        if self._hover_interactor is not None and self._hover_observer_tag is not None:
+            try:
+                self._hover_interactor.RemoveObserver(self._hover_observer_tag)
+            except Exception:
+                pass
         self._hover_interactor = None
         self._hover_observer_tag = None
-        self._annotation_click_observer_tag = None
+        menu = self._annotation_context_menu
+        self._annotation_context_menu = None
+        if menu is not None:
+            menu.close()
 
     def _install_annotation_hover(self, visualizer: Any) -> None:
         self._remove_hover_observer()
@@ -1218,10 +1323,28 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         except Exception:
             return
 
+        try:
+            from qtpy import QtCore, QtWidgets
+        except Exception:
+            QtCore = QtWidgets = None
+
+        config_path = getattr(visualizer, "config_path", None) or self._last_config_path
+        session_path = str(Path(config_path).resolve()) if config_path is not None else None
+        if self._annotation_ui_state_path != session_path:
+            self._annotation_ui_state.clear()
+            self._annotation_ui_state_path = session_path
+
         spec_entries: list[dict[str, Any]] = []
         hover_coordinate = vtk.vtkCoordinate()
         hover_coordinate.SetCoordinateSystemToWorld()
         hover_installed = False
+
+        def _sync_editor_bindings() -> None:
+            editor = self._json_editor
+            set_elements = editor.get("set_preview_elements") if isinstance(editor, dict) else None
+            elements = getattr(visualizer, "preview_element_actors", None)
+            if callable(set_elements) and isinstance(elements, dict):
+                set_elements(elements)
 
         def _apply_size(spec_index: int, font_size: int) -> None:
             entry = spec_entries[spec_index]
@@ -1230,14 +1353,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 return
 
             rebuilt_actor = self._rebuild_label_actor(entry, font_size)
-            if rebuilt_actor is not None:
-                entry["actor"] = rebuilt_actor
-                if hover_installed:
-                    editor = self._json_editor
-                    set_elements = editor.get("set_preview_elements") if isinstance(editor, dict) else None
-                    elements = getattr(visualizer, "preview_element_actors", None)
-                    if callable(set_elements) and isinstance(elements, dict):
-                        set_elements(elements)
+            if rebuilt_actor is not None and hover_installed:
+                _sync_editor_bindings()
 
         for entry in entries:
             actor = entry.get("actor") if isinstance(entry, dict) else None
@@ -1249,6 +1366,33 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             entry["base_size"] = base_size
             entry["hover_size"] = hover_size
             spec_entries.append(entry)
+            state_key = str(entry.get("config_path") or f"annotation:{spec_index}")
+            entry["ui_state_key"] = state_key
+            state = self._annotation_ui_state.setdefault(state_key, {"visible": True})
+            saved_point = state.get("point")
+            if isinstance(saved_point, (tuple, list)) and len(saved_point) == 3:
+                restored_point = tuple(float(value) for value in saved_point)
+                try:
+                    display_x, display_y, depth = self._world_to_display(
+                        renderer, restored_point
+                    )
+                    clamped_point = self._unproject_within_object_bounds(
+                        renderer,
+                        entry.get("object_bounds"),
+                        display_x,
+                        display_y,
+                        depth,
+                    )
+                    if clamped_point is not None:
+                        restored_point = clamped_point
+                except Exception:
+                    pass
+                entry["points"] = [restored_point]
+                state["point"] = restored_point
+                self._set_label_anchor(actor, entry["points"][0])
+            get_visibility = getattr(actor, "SetVisibility", None)
+            if callable(get_visibility):
+                get_visibility(bool(state.get("visible", True)))
             _apply_size(spec_index, base_size)
 
         if not spec_entries:
@@ -1256,13 +1400,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         active_spec_index: int | None = None
 
-        def _estimate_label_bounds(entry: dict[str, Any], dx: float, dy: float) -> tuple[float, float, float, float]:
+        def _estimate_label_bounds(
+            entry: dict[str, Any], dx: float, dy: float
+        ) -> tuple[float, float, float, float]:
             labels = entry.get("labels") or []
             text = str(labels[0]) if labels else ""
             lines = text.splitlines() or [text]
             max_chars = max((len(line) for line in lines), default=1)
-
-            # Approximate VTK text bounds; labels are anchored near lower-left.
             font_size = int(entry.get("base_size", 8))
             if active_spec_index is not None and spec_entries[active_spec_index] is entry:
                 font_size = int(entry.get("hover_size", font_size))
@@ -1271,25 +1415,23 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             pad = 6.0
             return (dx - pad, dy - pad, dx + width + pad, dy + height + pad)
 
-        def _annotation_at_position(x: float, y: float) -> int | None:
+        def _annotation_at_position(
+            x: float, y: float, *, include_hidden: bool = False
+        ) -> int | None:
             new_spec_index: int | None = None
             best_inside_score = float("inf")
             best_anchor_distance_sq = float(16 * 16)
             for idx, entry in enumerate(spec_entries):
                 actor = entry.get("actor")
                 get_visibility = getattr(actor, "GetVisibility", None)
-                if callable(get_visibility) and not get_visibility():
+                if not include_hidden and callable(get_visibility) and not get_visibility():
                     continue
                 points = entry.get("points") or []
                 if not points:
                     continue
-
                 anchor = points[0]
                 try:
-                    if len(anchor) >= 3:
-                        hover_coordinate.SetValue(float(anchor[0]), float(anchor[1]), float(anchor[2]))
-                    else:
-                        hover_coordinate.SetValue(float(anchor[0]), float(anchor[1]), 0.0)
+                    hover_coordinate.SetValue(float(anchor[0]), float(anchor[1]), float(anchor[2]))
                     dx, dy = hover_coordinate.GetComputedDisplayValue(renderer)
                 except Exception:
                     continue
@@ -1304,14 +1446,88 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         new_spec_index = idx
                     continue
 
-                if new_spec_index is not None:
-                    continue
-
-                distance_sq = (float(dx) - x) ** 2 + (float(dy) - y) ** 2
-                if distance_sq <= best_anchor_distance_sq:
-                    best_anchor_distance_sq = distance_sq
-                    new_spec_index = idx
+                if new_spec_index is None:
+                    distance_sq = (float(dx) - x) ** 2 + (float(dy) - y) ** 2
+                    if distance_sq <= best_anchor_distance_sq:
+                        best_anchor_distance_sq = distance_sq
+                        new_spec_index = idx
             return new_spec_index
+
+        def _set_annotation_visibility(spec_index: int, visible: bool) -> None:
+            entry = spec_entries[spec_index]
+            state = self._annotation_ui_state[entry["ui_state_key"]]
+            state["visible"] = bool(visible)
+            actor = entry.get("actor")
+            set_visibility = getattr(actor, "SetVisibility", None)
+            if callable(set_visibility):
+                set_visibility(bool(visible))
+            nonlocal active_spec_index
+            if not visible and active_spec_index == spec_index:
+                active_spec_index = None
+                _apply_size(spec_index, int(entry.get("base_size", 8)))
+            try:
+                self.plotter.render()
+            except Exception:
+                pass
+
+        def _move_annotation(spec_index: int, x: float, y: float) -> None:
+            entry = spec_entries[spec_index]
+            points = entry.get("points") or []
+            if not points:
+                return
+            anchor = tuple(float(value) for value in points[0])
+            try:
+                _, _, depth = self._world_to_display(renderer, anchor)
+                world_point = self._unproject_within_object_bounds(
+                    renderer, entry.get("object_bounds"), x, y, depth
+                )
+            except Exception:
+                return
+            if world_point is None:
+                return
+            entry["points"] = [world_point, *points[1:]]
+            state = self._annotation_ui_state[entry["ui_state_key"]]
+            state["point"] = world_point
+            actor = entry.get("actor")
+            if actor is not None and not self._set_label_anchor(actor, world_point):
+                _rebuild_actor = self._rebuild_label_actor(
+                    entry,
+                    int(entry.get("hover_size", 12))
+                    if active_spec_index == spec_index
+                    else int(entry.get("base_size", 8)),
+                )
+                if _rebuild_actor is not None:
+                    _sync_editor_bindings()
+            try:
+                self.plotter.render()
+            except Exception:
+                pass
+
+        drag_state: dict[str, Any] | None = None
+        right_press: tuple[Any, int] | None = None
+
+        def _drag_threshold() -> float:
+            try:
+                threshold = float(QtWidgets.QApplication.startDragDistance())
+                return threshold if threshold > 0 else 6.0
+            except Exception:
+                return 6.0
+
+        def _show_context_menu(spec_index: int, global_pos: Any, parent: Any) -> None:
+            if self._annotation_context_menu is not None:
+                self._annotation_context_menu.close()
+            menu = QtWidgets.QMenu(parent)
+            action = menu.addAction("Show annotation")
+            action.setObjectName("sphinxsim-annotation-visibility")
+            action.setCheckable(True)
+            actor = spec_entries[spec_index].get("actor")
+            get_visibility = getattr(actor, "GetVisibility", None)
+            action.setChecked(bool(get_visibility()) if callable(get_visibility) else True)
+            action.toggled.connect(
+                lambda visible, index=spec_index: _set_annotation_visibility(index, visible)
+            )
+            self._annotation_context_menu = menu
+            QtCore.QTimer.singleShot(0, lambda: menu.popup(global_pos))
 
         def _on_mouse_move(caller: Any, event: Any) -> None:
             nonlocal active_spec_index
@@ -1321,49 +1537,133 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 return
 
             new_spec_index = _annotation_at_position(float(x), float(y))
-
             if new_spec_index == active_spec_index:
                 return
-
             if active_spec_index is not None:
                 prev_entry = spec_entries[active_spec_index]
                 _apply_size(active_spec_index, int(prev_entry.get("base_size", 8)))
-
             if new_spec_index is not None:
                 next_entry = spec_entries[new_spec_index]
                 _apply_size(new_spec_index, int(next_entry.get("hover_size", 12)))
-
             active_spec_index = new_spec_index
-
-        def _on_left_button_press(caller: Any, event: Any) -> None:
-            try:
-                x, y = interactor.GetEventPosition()
-            except Exception:
-                return
-
-            spec_index = _annotation_at_position(float(x), float(y))
-            if spec_index is None:
-                return
-            config_path = spec_entries[spec_index].get("config_path")
-            editor = self._json_editor
-            reveal_path = editor.get("reveal_path") if isinstance(editor, dict) else None
-            if config_path and callable(reveal_path):
-                reveal_path(config_path)
 
         try:
             tag = interactor.AddObserver("MouseMoveEvent", _on_mouse_move)
         except Exception:
             return
-
-        try:
-            click_tag = interactor.AddObserver("LeftButtonPressEvent", _on_left_button_press)
-        except Exception:
-            click_tag = None
-
         self._hover_interactor = interactor
         self._hover_observer_tag = tag
-        self._annotation_click_observer_tag = click_tag
         hover_installed = True
+
+        if QtWidgets is None or not isinstance(self.plotter, QtWidgets.QWidget):
+            return
+
+        runtime = self
+        widget = self.plotter
+        from sphinxsim.visualization.particle_visibility import widget_display_coords
+
+        def _display_coords(pos: Any) -> tuple[float, float] | None:
+            return widget_display_coords(
+                widget, getattr(runtime.plotter, "render_window", None), pos
+            )
+
+        class AnnotationInteractionFilter(QtCore.QObject):
+            def __init__(self) -> None:
+                super().__init__(widget)
+
+            def eventFilter(self, watched: Any, event: Any) -> bool:
+                nonlocal drag_state, right_press
+                event_type = event.type()
+                if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                    coords = _display_coords(event.pos())
+                    if coords is None:
+                        return False
+                    x, y = coords
+                    if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                        spec_index = _annotation_at_position(x, y)
+                        if spec_index is None:
+                            return False
+                        point = tuple(float(value) for value in spec_entries[spec_index]["points"][0])
+                        try:
+                            anchor_x, anchor_y, _ = runtime._world_to_display(renderer, point)
+                        except Exception:
+                            return False
+                        drag_state = {
+                            "index": spec_index,
+                            "start_pos": event.pos(),
+                            "grab_offset": (anchor_x - x, anchor_y - y),
+                            "active": False,
+                        }
+                        return True
+                    if event.button() == QtCore.Qt.MouseButton.RightButton:
+                        spec_index = _annotation_at_position(x, y, include_hidden=True)
+                        right_press = (event.pos(), spec_index) if spec_index is not None else None
+                        return right_press is not None
+                elif event_type == QtCore.QEvent.Type.MouseMove and drag_state is not None:
+                    if not drag_state["active"] and (
+                        event.pos() - drag_state["start_pos"]
+                    ).manhattanLength() > _drag_threshold():
+                        drag_state["active"] = True
+                    if drag_state["active"]:
+                        coords = _display_coords(event.pos())
+                        if coords is not None:
+                            x, y = coords
+                            offset_x, offset_y = drag_state["grab_offset"]
+                            _move_annotation(
+                                int(drag_state["index"]),
+                                x + offset_x,
+                                y + offset_y,
+                            )
+                    return True
+                elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
+                    if event.button() == QtCore.Qt.MouseButton.LeftButton and drag_state is not None:
+                        state = drag_state
+                        drag_state = None
+                        distance = (
+                            event.pos() - state["start_pos"]
+                        ).manhattanLength()
+                        moved = state["active"] or distance > _drag_threshold()
+                        coords = _display_coords(event.pos())
+                        if moved and coords is not None:
+                            x, y = coords
+                            offset_x, offset_y = state["grab_offset"]
+                            _move_annotation(
+                                int(state["index"]),
+                                x + offset_x,
+                                y + offset_y,
+                            )
+                        elif not moved:
+                            entry = spec_entries[int(state["index"])]
+                            config_path = entry.get("config_path")
+                            editor = runtime._json_editor
+                            reveal_path = (
+                                editor.get("reveal_path")
+                                if isinstance(editor, dict)
+                                else None
+                            )
+                            if config_path and callable(reveal_path):
+                                reveal_path(config_path)
+                        return True
+                    if event.button() == QtCore.Qt.MouseButton.RightButton and right_press is not None:
+                        start_pos, spec_index = right_press
+                        right_press = None
+                        coords = _display_coords(event.pos())
+                        if coords is None:
+                            return True
+                        if (
+                            (event.pos() - start_pos).manhattanLength() <= _drag_threshold()
+                            and _annotation_at_position(*coords, include_hidden=True) == spec_index
+                        ):
+                            _show_context_menu(
+                                spec_index,
+                                widget.mapToGlobal(event.pos()),
+                                widget.window(),
+                            )
+                            return True
+                return False
+
+        self._annotation_interaction_filter = AnnotationInteractionFilter()
+        self.plotter.installEventFilter(self._annotation_interaction_filter)
 
     def _is_unchanged(
         self,

@@ -923,6 +923,7 @@ class ConfigVisualizer:
             config_path: tuple[str | int, ...] | None = None,
             background_color: Any = None,
             background_opacity: float | None = None,
+            object_bounds: Any = None,
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1004,6 +1005,14 @@ class ConfigVisualizer:
             occupied_points.extend(normalized_points)
 
             text_values = [str(label) for label in labels]
+            try:
+                normalized_bounds = tuple(float(value) for value in object_bounds)
+                if len(normalized_bounds) != 6 or not all(
+                    math.isfinite(value) for value in normalized_bounds
+                ):
+                    normalized_bounds = None
+            except (TypeError, ValueError):
+                normalized_bounds = None
             label_options = {
                 "shape": "rounded_rect",
                 "fill_shape": background_opacity is None or background_opacity > 0.0,
@@ -1031,6 +1040,7 @@ class ConfigVisualizer:
                             if config_path is not None
                             else None
                         ),
+                        "object_bounds": normalized_bounds,
                     }
                 )
 
@@ -1041,6 +1051,7 @@ class ConfigVisualizer:
         body_names.update(b.name for b in config.continuum_bodies)
 
         rendered_shapes: set[str] = set()
+        shape_bounds: dict[str, tuple[float, ...]] = {}
 
         # Build a name → shape lookup for later use (constraint labels, etc.)
         shape_lookup: dict[str, "ShapeConfig"] = {
@@ -1108,6 +1119,10 @@ class ConfigVisualizer:
                                 (body_key, body_index), actor
                             )
                 _update_scene_bounds(mesh)
+                try:
+                    shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
+                except (TypeError, ValueError):
+                    pass
 
                 occupied_points.append(
                     (
@@ -1212,6 +1227,7 @@ class ConfigVisualizer:
                 font_size=7,
                 text_color=(0.45, 0.25, 0.0),
                 config_path=("geometries", "oriented_boxes", box_index),
+                object_bounds=mesh.bounds,
             )
             occupied_points.append(
                 (
@@ -1253,6 +1269,7 @@ class ConfigVisualizer:
                         font_size=7,
                         text_color=(0.55, 0.20, 0.0),
                         config_path=("body_constraints", constraint_index),
+                        object_bounds=mesh.bounds,
                     )
             else:
                 # No region — try to label at the body shape centroid.
@@ -1266,6 +1283,7 @@ class ConfigVisualizer:
                             font_size=7,
                             text_color=(0.55, 0.20, 0.0),
                             config_path=("body_constraints", constraint_index),
+                            object_bounds=mesh.bounds,
                         )
 
         # --- Domain bounding box ---
@@ -1320,6 +1338,27 @@ class ConfigVisualizer:
             if not points:
                 continue
 
+            observer_bounds = shape_bounds.get(observer.observed_body)
+            if observer_bounds is None:
+                body_shape = shape_lookup.get(observer.observed_body)
+                if body_shape is not None and body_shape.type.value == "complex_shape":
+                    component_bounds = [
+                        shape_bounds[sub_shape_name]
+                        for sub_shape_name in body_shape.sub_shapes
+                        if sub_shape_name in shape_bounds
+                    ]
+                    if component_bounds:
+                        observer_bounds = (
+                            min(bounds[0] for bounds in component_bounds),
+                            max(bounds[1] for bounds in component_bounds),
+                            min(bounds[2] for bounds in component_bounds),
+                            max(bounds[3] for bounds in component_bounds),
+                            min(bounds[4] for bounds in component_bounds),
+                            max(bounds[5] for bounds in component_bounds),
+                        )
+            if observer_bounds is None:
+                observer_bounds = final_scene_bounds
+
             observer_points = pv.PolyData(points)
             actor = plotter.add_mesh(
                 observer_points,
@@ -1339,6 +1378,7 @@ class ConfigVisualizer:
                 background_color=PREVIEW_SIDEBAR_BACKGROUND,
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
+                object_bounds=observer_bounds,
             )
 
         # --- Legend ---
@@ -1518,6 +1558,11 @@ class ConfigVisualizer:
         else:
             label_pos = (start[0], start[1] + label_offset, start[2])
 
+        try:
+            gravity_bounds = tuple(float(value) for value in arrow.bounds)
+        except (AttributeError, TypeError, ValueError):
+            gravity_bounds = None
+
         label_options = {
             "shape": "rounded_rect",
             "fill_shape": True,
@@ -1546,6 +1591,7 @@ class ConfigVisualizer:
                         "text_color": PREVIEW_GRAVITY_TEXT_COLOUR,
                         "label_options": label_options,
                         "config_path": "gravity",
+                        "object_bounds": gravity_bounds,
                     }
                 )
         except Exception:

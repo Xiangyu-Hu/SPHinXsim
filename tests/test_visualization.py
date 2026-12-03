@@ -3226,12 +3226,6 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                 if callback is not None:
                     callback(self, "MouseMoveEvent")
 
-            def trigger_left_click(self, x, y):
-                self._pos = (x, y)
-                callback = self._observers.get("LeftButtonPressEvent")
-                if callback is not None:
-                    callback(self, "LeftButtonPressEvent")
-
         class FakeCoordinate:
             def __init__(self):
                 self._value = (0.0, 0.0, 0.0)
@@ -3283,16 +3277,12 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                     "config_path": "geometries.oriented_boxes.0",
                 }]
 
-        revealed_paths = []
-        runtime._json_editor = {"reveal_path": revealed_paths.append}
         with patch.dict(sys.modules, {"vtk": FakeVtkModule(actor)}):
             runtime._install_annotation_hover(FakeVisualizer())
 
         assert actor.prop.size == 8
         interactor.trigger_mouse_move(55, 24)
         assert actor.prop.size == 12
-        interactor.trigger_left_click(55, 24)
-        assert revealed_paths == ["geometries.oriented_boxes.0"]
         interactor.trigger_mouse_move(1, 1)
         assert actor.prop.size == 8
 
@@ -3384,8 +3374,126 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         interactor.trigger("MouseMoveEvent")
         assert not entry["actor"].GetVisibility()
         assert bindings[-1]["gravity"]["annotation"] == [entry["actor"]]
-        interactor.trigger("LeftButtonPressEvent")
         assert revealed == []
+
+    def test_annotation_visibility_and_position_persist_for_same_config(self):
+        from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+        class Actor:
+            def __init__(self):
+                self.visible = True
+
+            def GetMapper(self):
+                return object()
+
+            def GetVisibility(self):
+                return self.visible
+
+            def SetVisibility(self, visible):
+                self.visible = bool(visible)
+
+        class Renderer:
+            def SetWorldPoint(self, x, y, z, w):
+                self.world = (x, y, z, w)
+
+            def WorldToDisplay(self):
+                self.display = self.world[:3]
+
+            def GetDisplayPoint(self):
+                return self.display
+
+            def SetDisplayPoint(self, x, y, z):
+                self.display = (x, y, z)
+
+            def DisplayToWorld(self):
+                self.world = (*self.display, 1.0)
+
+            def GetWorldPoint(self):
+                return self.world
+
+        class Interactor:
+            def __init__(self):
+                self.observers = {}
+                self.position = (20, 20)
+
+            def AddObserver(self, event, callback):
+                self.observers[event] = callback
+                return event
+
+            def RemoveObserver(self, tag):
+                self.observers.pop(tag, None)
+
+            def GetEventPosition(self):
+                return self.position
+
+            def trigger(self, event, x, y):
+                self.position = (x, y)
+                self.observers[event](self, event)
+
+        class Coordinate:
+            def SetCoordinateSystemToWorld(self):
+                pass
+
+            def SetValue(self, *args):
+                pass
+
+            def GetComputedDisplayValue(self, renderer):
+                return (20, 20)
+
+        class Visualizer:
+            def __init__(self, entry, config_path=Path("same-preview.json")):
+                self.annotation_label_actors = [entry]
+                self.config_path = config_path
+
+        interactor = Interactor()
+        renderer = Renderer()
+        runtime = _ShellPreviewRuntime()
+        runtime._using_background_plotter = True
+        runtime.plotter = SimpleNamespace(
+            iren=SimpleNamespace(interactor=interactor),
+            renderer=renderer,
+            remove_actor=lambda *args, **kwargs: None,
+            add_point_labels=MagicMock(side_effect=lambda *args, **kwargs: Actor()),
+            render=lambda: None,
+        )
+        config_path = Path("same-preview.json")
+        runtime._annotation_ui_state_path = str(config_path.resolve())
+        runtime._annotation_ui_state = {
+            "gravity": {"visible": False, "point": (8.0, 9.0, 5.0)}
+        }
+
+        def make_entry():
+            return {
+                "actor": Actor(),
+                "font_size": 8,
+                "points": [(5.0, 5.0, 5.0)],
+                "labels": ["label"],
+                "config_path": "gravity",
+                "object_bounds": (0, 10, 0, 10, 0, 10),
+            }
+
+        with patch.dict(sys.modules, {"vtk": SimpleNamespace(vtkCoordinate=Coordinate)}):
+            entry = make_entry()
+            runtime._install_annotation_hover(Visualizer(entry, config_path))
+            assert entry["points"][0] == (8.0, 9.0, 5.0)
+            assert not entry["actor"].GetVisibility()
+            assert runtime.plotter.add_point_labels.call_args.args[0][0] == (
+                8.0,
+                9.0,
+                5.0,
+            )
+
+            rebuilt_entry = make_entry()
+            runtime._install_annotation_hover(Visualizer(rebuilt_entry, config_path))
+            assert rebuilt_entry["points"][0] == (8.0, 9.0, 5.0)
+            assert not rebuilt_entry["actor"].GetVisibility()
+
+            other_entry = make_entry()
+            runtime._install_annotation_hover(
+                Visualizer(other_entry, Path("different-preview.json"))
+            )
+            assert other_entry["points"][0] == (5.0, 5.0, 5.0)
+            assert runtime._annotation_ui_state["gravity"] == {"visible": True}
 
     def test_shell_help_mentions_preview(self, build_temp_path, capsys):
         inputs = ["help", "exit"]

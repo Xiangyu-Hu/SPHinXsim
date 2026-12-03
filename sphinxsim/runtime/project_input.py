@@ -41,7 +41,8 @@ def load_project(snapshot, root, solver_defaults=None):
         raise ValueError("Missing project entry configuration")
     if known[entry].stat().st_size > 1 << 20:
         raise ValueError("Entry configuration exceeds 1 MiB")
-    config = json.loads(known[entry].read_text())
+    from sphinxsim.config.migrations import migrate_legacy_configuration
+    config = migrate_legacy_configuration(json.loads(known[entry].read_text()))
 
     def resources(value):
         if isinstance(value, list):

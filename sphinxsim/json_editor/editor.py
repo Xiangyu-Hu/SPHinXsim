@@ -12,6 +12,7 @@ from typing import Any, Callable, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from sphinxsim.config.migrations import migrate_legacy_configuration
 from sphinxsim.config.schemas import SimulationConfig
 from sphinxsim.json_editor.json_format import (
     format_json_like_source,
@@ -30,6 +31,13 @@ from sphinxsim.json_editor.model import (
 from sphinxsim.llm.common import dump_simulation_config_json
 
 from qtpy import QtCore, QtGui, QtWidgets
+
+
+def _read_editor_source(path: Path) -> str:
+    source = path.read_text(encoding="utf-8")
+    payload = json.loads(source)
+    current = migrate_legacy_configuration(payload)
+    return format_json_like_source(current, source, path) if current != payload else source
 
 
 class _ClipboardUpdateReceiver(QtCore.QObject):
@@ -1221,9 +1229,9 @@ class JsonEditorMixin:
                 return
             active_config_path = editor_state["config_path"]
             try:
-                source = active_config_path.read_text(encoding="utf-8")
+                source = _read_editor_source(active_config_path)
                 SimulationConfig(**json.loads(source))
-            except (OSError, ValidationError, json.JSONDecodeError) as exc:
+            except (OSError, ValueError) as exc:
                 status.setText(f"Could not reload configuration: {exc}")
                 return
             editor_state["expanded_paths"] = set()
@@ -1703,9 +1711,8 @@ class JsonEditorMixin:
                 return False
 
             try:
-                current_json = current_config_path.read_text(encoding="utf-8")
-                json.loads(current_json)
-            except (OSError, json.JSONDecodeError) as exc:
+                current_json = _read_editor_source(current_config_path)
+            except (OSError, ValueError) as exc:
                 status.setText(f"Could not load editor config {current_config_path.name}: {exc}")
                 return False
 

@@ -123,6 +123,7 @@ struct SPHBodyConfig
     bool is_solid_body_ = false;
     int is_moving_ = true;
     bool has_dynamics_ = true;
+    bool has_gravity_ = false;
     bool is_interactive_ = true;
 
     void setStatic();

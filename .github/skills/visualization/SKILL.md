@@ -115,6 +115,9 @@ Design rule:
   Clipping is display-only, applies to particle mappers only, and follows actor
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.
+  When opening a particle probe from a right-click, defer the popup until after
+  the release event and let that release reach VTK; consuming it after VTK saw
+  the press leaves the interactor in an active dolly/zoom state.
   Palette and range changes must update both the particle mapper and its scalar
   bar. Parent particle context menus to the top-level Qt window, not the native
   VTK child widget: Qt can otherwise reject the menu's transient parent on Windows.

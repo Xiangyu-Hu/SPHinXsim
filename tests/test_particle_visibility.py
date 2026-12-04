@@ -49,7 +49,7 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
     pv = pytest.importorskip("pyvista")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("PySide6")
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     from pyvistaqt import BackgroundPlotter
     from sphinxsim.ui.workbench.viewport import PreviewViewport
 
@@ -74,9 +74,11 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
     try:
         mesh = pv.Sphere()
         mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        mesh.point_data["Velocity"] = np.tile([1.0, 2.0, 3.0], (mesh.n_points, 1))
         actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", actor, mesh, initialized=True)
         controller.set_colour("GranularBody", "Temperature")
+        mesh.point_data["OriginalID"] = np.arange(mesh.n_points) + 1000
         app.processEvents()
         position = plotter.mapToGlobal(QtCore.QPoint(100, 100))
         for show_menu in (event_filter._show_menu, event_filter._show_palette_menu):
@@ -108,7 +110,9 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
                     maximum = dialog.findChild(
                         QtWidgets.QDoubleSpinBox, "sphinxsim-particle-threshold-maximum"
                     )
-                    assert field is not None and field.currentText() == "Temperature"
+                    assert field is not None
+                    field.setCurrentText("Temperature")
+                    assert field.currentText() == "Temperature"
                     assert minimum is not None and maximum is not None
                     minimum.setValue(5.0)
                     maximum.setValue(10.0)
@@ -125,6 +129,41 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
                 )
                 assert actor.GetMapper().GetInput().GetNumberOfPoints() == 6
                 event_filter.menu.close()
+                plotter.render()
+                displayed_mesh = actor.GetMapper().GetInput()
+                point = displayed_mesh.GetPoint(0)
+                renderer = plotter.renderers[0]
+                renderer.SetWorldPoint(*point, 1.0)
+                renderer.WorldToDisplay()
+                display_x, display_y, _ = renderer.GetDisplayPoint()
+                rw_width, rw_height = plotter.render_window.GetSize()
+                click_position = QtCore.QPoint(
+                    round(display_x * plotter.width() / rw_width),
+                    round((rw_height - display_y) * plotter.height() / rw_height),
+                )
+                QtTest.QTest.mouseClick(
+                    plotter,
+                    QtCore.Qt.MouseButton.RightButton,
+                    pos=click_position,
+                )
+                QtTest.QTest.qWait(50)
+                interactor = plotter.iren.interactor
+                assert interactor.GetInteractorStyle().GetState() == 0
+                probe_menu = event_filter.menu
+                assert probe_menu is not None
+                assert probe_menu.objectName() == "sphinxsim-particle-probe-menu"
+                assert probe_menu.parentWidget() is window
+                picked_values = [
+                    item.text()
+                    for item in probe_menu.actions()
+                    if item.text() and item.isEnabled() is False
+                ]
+                assert "OriginalID: 1005" in picked_values
+                assert "Temperature: 5" in picked_values
+                assert "Velocity: (1, 2, 3)" in picked_values
+                probe_menu.close()
+                QtTest.QTest.mouseMove(plotter, click_position + QtCore.QPoint(20, 0))
+                assert interactor.GetInteractorStyle().GetState() == 0
                 event_filter._show_menu(
                     "GranularBody", position, controller.scene_key
                 )
@@ -142,6 +181,7 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
                 assert actor.GetMapper().GetInput().GetNumberOfPoints() == mesh.n_points
             event_filter.menu.close()
             app.processEvents()
+
         assert not any("must be a top level window" in message for message in messages)
     finally:
         QtCore.qInstallMessageHandler(previous_handler)

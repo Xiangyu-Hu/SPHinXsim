@@ -1675,6 +1675,92 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             self._resize_pending = False
             self.menu = None
 
+        @staticmethod
+        def _format_probe_value(value: Any, *, integer: bool = False) -> str:
+            array = np.asarray(value)
+            if array.ndim == 0:
+                if integer and np.issubdtype(array.dtype, np.integer):
+                    return str(int(array))
+                scalar = float(array)
+                if integer and np.isfinite(scalar) and scalar.is_integer():
+                    return str(int(scalar))
+                return f"{scalar:.8g}"
+            return "(" + ", ".join(
+                f"{float(component):.8g}" for component in array
+            ) + ")"
+
+        @staticmethod
+        def _actor_identity(actor: Any) -> str:
+            return actor.GetAddressAsString("")
+
+        def _pick_particle_values_at(
+            self, x: float, y: float, global_position: Any
+        ) -> bool:
+            visible_actors = {
+                self._actor_identity(actor): body
+                for body, actor in controller.actors.items()
+                if actor.GetVisibility()
+            }
+            if not visible_actors:
+                return False
+            from vtkmodules.vtkRenderingCore import vtkPointPicker
+
+            picker = vtkPointPicker()
+            picker.SetTolerance(0.01)
+            picker.PickFromListOn()
+            for body, actor in controller.actors.items():
+                if body in controller.bodies and actor.GetVisibility():
+                    picker.AddPickList(actor)
+            if not picker.Pick(x, y, 0, controller.plotter.renderers[0]):
+                return False
+            body = visible_actors.get(self._actor_identity(picker.GetActor()))
+            point_id = int(picker.GetPointId())
+            mapper_entry = controller._point_mappers.get(body) if body is not None else None
+            if point_id < 0 or mapper_entry is None:
+                return False
+            mesh = controller._wrap_particle_mesh(mapper_entry[1].GetInput())
+            if mesh is None or point_id >= len(mesh.points):
+                return False
+
+            point_data = mesh.point_data
+            if self.menu is not None:
+                self.menu.close()
+                self.menu.deleteLater()
+            self.menu = QtWidgets.QMenu(widget.window())
+            self.menu.setObjectName("sphinxsim-particle-probe-menu")
+            body_action = self.menu.addAction(f"Particle: {body}")
+            body_action.setEnabled(False)
+            self.menu.addSeparator()
+            original_ids = point_data.get("OriginalID")
+            if original_ids is not None and len(original_ids) == len(mesh.points):
+                original_action = self.menu.addAction(
+                    "OriginalID: "
+                    + self._format_probe_value(original_ids[point_id], integer=True)
+                )
+                original_action.setEnabled(False)
+            position_action = self.menu.addAction(
+                "Position: " + self._format_probe_value(mesh.points[point_id])
+            )
+            position_action.setEnabled(False)
+            for field, raw_values in sorted(point_data.items()):
+                if field.startswith(("_sphinxsim_colour_", "_sphinxsim_vector_")):
+                    continue
+                values = np.asarray(raw_values)
+                if (
+                    len(values) != len(mesh.points)
+                    or not np.issubdtype(values.dtype, np.number)
+                    or np.issubdtype(values.dtype, np.complexfloating)
+                    or values.ndim not in (1, 2)
+                    or (values.ndim == 2 and values.shape[1] not in (2, 3))
+                ):
+                    continue
+                value_action = self.menu.addAction(
+                    f"{field}: {self._format_probe_value(values[point_id], integer=field == 'OriginalID')}"
+                )
+                value_action.setEnabled(False)
+            self.menu.popup(global_position)
+            return True
+
         def _display_coords(self, pos: Any) -> tuple[float, float] | None:
             return widget_display_coords(widget, controller.plotter.render_window, pos)
 
@@ -1770,9 +1856,22 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 if event.button() == QtCore.Qt.MouseButton.RightButton and self.pressed:
                     position, target = self.pressed
                     self.pressed = None
-                    if (target is not None and target == self._target_at(event.pos())
-                            and (event.pos() - position).manhattanLength()
-                            <= QtWidgets.QApplication.startDragDistance()):
+                    clicked = (
+                        target == self._target_at(event.pos())
+                        and (event.pos() - position).manhattanLength()
+                        <= QtWidgets.QApplication.startDragDistance()
+                    )
+                    if clicked and target is None:
+                        coords = self._display_coords(event.pos())
+                        global_pos = widget.mapToGlobal(event.pos())
+                        if coords is not None:
+                            QtCore.QTimer.singleShot(
+                                0,
+                                lambda: self._pick_particle_values_at(
+                                    *coords, global_pos
+                                ),
+                            )
+                    elif clicked and target is not None:
                         global_pos = widget.mapToGlobal(event.pos())
                         scene_key = controller.scene_key
                         kind, body = target

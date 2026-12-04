@@ -1396,9 +1396,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 entry["points"] = [restored_point]
                 state["point"] = restored_point
                 self._set_label_anchor(actor, entry["points"][0])
-            get_visibility = getattr(actor, "SetVisibility", None)
-            if callable(get_visibility):
-                get_visibility(bool(state.get("visible", True)))
+            set_annotation_visibility = getattr(visualizer, "set_annotation_visibility", None)
+            if callable(set_annotation_visibility):
+                set_annotation_visibility(actor, state.get("visible", True))
+            else:
+                set_visibility = getattr(actor, "SetVisibility", None)
+                if callable(set_visibility):
+                    set_visibility(bool(state.get("visible", True)))
             _apply_size(spec_index, base_size)
 
         if not spec_entries:
@@ -1464,9 +1468,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             state = self._annotation_ui_state[entry["ui_state_key"]]
             state["visible"] = bool(visible)
             actor = entry.get("actor")
-            set_visibility = getattr(actor, "SetVisibility", None)
-            if callable(set_visibility):
-                set_visibility(bool(visible))
+            set_annotation_visibility = getattr(visualizer, "set_annotation_visibility", None)
+            if callable(set_annotation_visibility):
+                set_annotation_visibility(actor, visible)
+            else:
+                set_visibility = getattr(actor, "SetVisibility", None)
+                if callable(set_visibility):
+                    set_visibility(bool(visible))
             nonlocal active_spec_index
             if not visible and active_spec_index == spec_index:
                 active_spec_index = None

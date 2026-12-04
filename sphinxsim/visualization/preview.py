@@ -335,6 +335,7 @@ class ConfigVisualizer:
         self.visibility = visibility if visibility is not None else {}
         self._visibility_items: dict[str, str] = {}
         self._visibility_actors: list[tuple[Any, tuple[str, ...]]] = []
+        self._annotation_visibility: dict[int, bool] = {}
         self._surface_representations: dict[str, Any] = {}
         self.particle_visibility = None
         self._particle_actors: dict[str, Any] = {}
@@ -420,10 +421,28 @@ class ConfigVisualizer:
     def _register_visibility(self, actor: Any, *keys: str) -> None:
         if actor is not None and keys:
             self._visibility_actors.append((actor, keys))
-            actor.SetVisibility(all(self.visibility.get(key, True) for key in keys))
+            self._apply_actor_visibility(actor, keys)
+
+    def _apply_actor_visibility(self, actor: Any, keys: tuple[str, ...]) -> None:
+        actor.SetVisibility(
+            self._annotation_visibility.get(id(actor), True)
+            and all(self.visibility.get(key, True) for key in keys)
+        )
+
+    def set_annotation_visibility(self, actor: Any, visible: bool) -> None:
+        keys = next((keys for item, keys in self._visibility_actors if item is actor), ())
+        if keys:
+            self._annotation_visibility[id(actor)] = bool(visible)
+        else:
+            actor.SetVisibility(bool(visible))
+            return
+        self._apply_actor_visibility(actor, keys)
 
     def replace_visibility_actor(self, previous: Any, actor: Any, *keys: str) -> None:
         self._visibility_actors = [(item, group) for item, group in self._visibility_actors if item is not previous]
+        annotation_visible = self._annotation_visibility.pop(id(previous), None)
+        if actor is not None and annotation_visible is not None:
+            self._annotation_visibility[id(actor)] = annotation_visible
         self._register_visibility(actor, *keys)
 
     def register_particle_actor(self, body_name: str, actor: Any) -> None:
@@ -436,7 +455,7 @@ class ConfigVisualizer:
         for actor, keys in self._visibility_actors:
             if key not in keys:
                 continue
-            actor.SetVisibility(all(self.visibility.get(item, True) for item in keys))
+            self._apply_actor_visibility(actor, keys)
         if self.particle_visibility is not None and key.startswith("shape:"):
             self.particle_visibility.refresh_body_visibility(key.removeprefix("shape:"))
 
@@ -985,6 +1004,7 @@ class ConfigVisualizer:
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
         self._visibility_actors = []
+        self._annotation_visibility = {}
         self._particle_actors = {}
         self._surface_representations = {}
         if vtp_dir is not None:

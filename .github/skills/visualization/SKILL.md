@@ -86,6 +86,8 @@ Design rule:
   its input `vtkPointSetToLabelHierarchy`. Resize those labels in place; if a
   hover fallback replaces an actor, preserve its styling and visibility and
   rebind editor references. Hidden labels must not respond to hover or click.
+  Annotation visibility and all associated shape/region visibility choices
+  must be combined, including after a preview rebuild or actor replacement.
 - Annotation interaction belongs to `_ShellPreviewRuntime`: use a Qt event
   filter on the preview widget (as for particle legends) for left-drag and
   right-click, mapping widget coordinates to VTK display coordinates. Preserve

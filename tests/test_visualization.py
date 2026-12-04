@@ -3514,6 +3514,33 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             assert other_entry["points"][0] == (5.0, 5.0, 5.0)
             assert runtime._annotation_ui_state["gravity"] == {"visible": True}
 
+            from sphinxsim.visualization.preview import ConfigVisualizer
+
+            entry = make_entry()
+            entry["visibility_keys"] = ("box:region", "shape:body")
+            visualizer = ConfigVisualizer(
+                None, Path("."), config_path=config_path,
+                visibility={"box:region": False, "shape:body": True},
+            )
+            visualizer._annotation_label_actors = [entry]
+            visualizer._register_visibility(entry["actor"], *entry["visibility_keys"])
+            runtime._preview_visualizer = visualizer
+            runtime._install_annotation_hover(visualizer)
+            assert not entry["actor"].GetVisibility()
+            visualizer.set_visibility("box:region", True)
+            assert entry["actor"].GetVisibility()
+            visualizer.set_annotation_visibility(entry["actor"], False)
+            visualizer.set_visibility("shape:body", False)
+            visualizer.set_visibility("shape:body", True)
+            assert not entry["actor"].GetVisibility()
+            runtime._rebuild_label_actor(entry, 12)
+            assert not entry["actor"].GetVisibility()
+            visualizer.set_annotation_visibility(entry["actor"], True)
+            assert entry["actor"].GetVisibility()
+            visualizer.set_visibility("box:region", False)
+            visualizer.set_annotation_visibility(entry["actor"], True)
+            assert not entry["actor"].GetVisibility()
+
     def test_shell_help_mentions_preview(self, build_temp_path, capsys):
         inputs = ["help", "exit"]
         with patch("builtins.input", side_effect=inputs):
@@ -4599,5 +4626,4 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
-
 

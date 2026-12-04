@@ -471,6 +471,7 @@ def test_particle_splat_selection_survives_live_and_replay(fluid_config, tmp_pat
         plotter.close()
 
 
+@requires_desktop
 def test_particle_threshold_filters_scalar_range_and_clears(fluid_config):
     np = pytest.importorskip("numpy")
     pv = pytest.importorskip("pyvista")

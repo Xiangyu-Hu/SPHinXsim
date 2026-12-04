@@ -73,28 +73,6 @@
             "primitive": "OutletUpperBox"
           }
         ]
-      },
-      {
-        "name": "AirBody",
-        "type": "multipolygon",
-        "polygons": [
-          {
-            "operation": "union",
-            "type": "bounding_box",
-            "primitive": "InnerWallBox"
-          },
-          {
-            "operation": "subtraction",
-            "type": "box",
-            "primitive": "EmitterBox"
-          },
-          {
-            "operation": "union",
-            "type": "bounding_box",
-            "lower_bound": [2.0, 0.6],
-            "upper_bound": [2.3, 0.8]
-          }
-        ]
       }
     ],
     "oriented_boxes": [
@@ -106,15 +84,8 @@
       {
         "name": "Disposer",
         "type": "boundary",
-        "center": [2.295, 0.7],
-        "normal": [1.0, 0.0],
-        "radius": 0.1
-      },
-      {
-        "name": "AirOutlet",
-        "type": "boundary",
         "center": [2.3, 0.7],
-        "normal": [-1.0, 0.0],
+        "normal": [1.0, 0.0],
         "radius": 0.1
       }
     ]
@@ -127,14 +98,8 @@
       {
         "name": "WallBoundary",
         "solid_body": {}
-      },
-      {
-        "name": "AirBody"
       }
-    ],
-    "relaxation_parameters": {
-      "total_iterations": 1000
-    }
+    ]
   },
   "fluid_bodies": [
     {
@@ -145,15 +110,6 @@
         "density": 1.0
       },
       "particle_reserve_factor": 350.0
-    },
-    {
-      "name": "AirBody",
-      "material": {
-        "type": "weakly_compressible_fluid",
-        "density": 0.001
-      },
-      "surface_type": "open_boundary",
-      "particle_reserve_factor": 0.1
     }
   ],
   "solid_bodies": [
@@ -179,16 +135,6 @@
       "body_name": "WaterBody",
       "oriented_box": "Disposer",
       "type": "disposer"
-    },
-    {
-      "body_name": "AirBody",
-      "type": "wall_bounding"
-    },
-    {
-      "body_name": "AirBody",
-      "type": "bi_directional",
-      "oriented_box": "AirOutlet",
-      "pressure": 0.0
     }
   ],
   "gravity": [0.0, -1.0],

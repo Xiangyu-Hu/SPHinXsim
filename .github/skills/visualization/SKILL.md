@@ -86,6 +86,16 @@ Design rule:
   its input `vtkPointSetToLabelHierarchy`. Resize those labels in place; if a
   hover fallback replaces an actor, preserve its styling and visibility and
   rebind editor references. Hidden labels must not respond to hover or click.
+  Annotation visibility and all associated shape/region visibility choices
+  must be combined, including after a preview rebuild or actor replacement.
+- Annotation interaction belongs to `_ShellPreviewRuntime`: use a Qt event
+  filter on the preview widget (as for particle legends) for left-drag and
+  right-click, mapping widget coordinates to VTK display coordinates. Preserve
+  the initial grab offset, clamp the label anchor to its object's projected
+  bounds, and consume the drag so VTK's interactor style cannot take it over.
+  Click-to-reveal occurs on release only if no drag happened. Preserve visibility
+  and moved anchors across rebuilds for the same config path, and clear them
+  when the preview session closes or switches config.
 - Particle legend representation changes swap the mapper on the existing actor
   so editor bindings survive. VTK 9.3's Gaussian mapper requires direct RGBA
   colors; mapped scalar colors can crash during rendering. Preserve the color
@@ -94,10 +104,14 @@ Design rule:
   update particle inputs and labels in place, rendering once per frame batch.
   Remove scalar bars only when field coloring is disabled or unavailable.
 - `ParticleVisibility` keeps each body's visibility, representation, opacity,
-  field, palette, body/field color range, and per-body clipping across
-  replacement actors and frame updates in the same scene; a new scene resets
-  these choices. Current-range rescaling captures finite data extrema (vector
-  magnitudes for vectors), not the current mapper range or scaling reference.
+  field, and clipping across replacement actors and frame updates in the same
+  scene; a new scene resets these choices. Palette and rescale settings are
+  shared by variable name and scalar/vector type across bodies. One scalar bar
+  is shared per variable and its title omits the body name. Default ranges use
+  the largest available scaling reference for that variable, and
+  current-range rescaling pools finite data extrema across matching bodies
+  (vector magnitudes for vectors), not the current mapper range or scaling
+  reference.
   Clipping is display-only, applies to particle mappers only, and follows actor
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.

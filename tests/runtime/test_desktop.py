@@ -312,13 +312,16 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             self.observers[event](self, event)
 
     interactor = Interactor()
-    runtime.plotter = SimpleNamespace(
-        renderer=plotter.renderer,
-        iren=SimpleNamespace(interactor=interactor),
-        add_point_labels=plotter.add_point_labels,
-        remove_actor=plotter.remove_actor,
-        render=plotter.render,
-    )
+    plotter.add_mesh(pv.Box(bounds=(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)), opacity=0.05)
+    runtime.plotter = QtWidgets.QWidget()
+    runtime.plotter.resize(400, 400)
+    runtime.plotter.renderer = plotter.renderer
+    runtime.plotter.render_window = plotter.render_window
+    runtime.plotter.iren = SimpleNamespace(interactor=interactor)
+    runtime.plotter.add_point_labels = plotter.add_point_labels
+    runtime.plotter.remove_actor = plotter.remove_actor
+    runtime.plotter.render = plotter.render
+    runtime.plotter.show()
     try:
         actor = plotter.add_point_labels(
             [(0.0, 0.0, 0.0)], ["Gravity"], point_size=0, font_size=10,
@@ -332,6 +335,7 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             "labels": ["Gravity"],
             "text_color": "white",
             "config_path": "gravity",
+            "object_bounds": (-1.0, 1.0, -1.0, 1.0, -1.0, 1.0),
         }
         visualizer = SimpleNamespace(
             annotation_label_actors=[entry],
@@ -360,26 +364,94 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
         action = hooks["preview_actions"]["annotation"]
         assert action.isEnabled() and action.isChecked()
         shown_image = plotter.screenshot(return_img=True)
-        action.trigger()
+        def widget_position(display_position):
+            width, height = plotter.render_window.GetSize()
+            return QtCore.QPoint(
+                round(display_position[0] * runtime.plotter.width() / width),
+                round(runtime.plotter.height() - display_position[1] * runtime.plotter.height() / height),
+            )
+
+        annotation_position = widget_position(interactor.position)
+        QtTest.QTest.mouseClick(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.RightButton,
+            pos=annotation_position,
+        )
+        app.processEvents()
+        context_action = next(
+            item
+            for item in runtime._annotation_context_menu.actions()
+            if item.objectName() == "sphinxsim-annotation-visibility"
+        )
+        assert context_action.isChecked()
+        context_action.trigger()
+        app.processEvents()
         assert not actor.GetVisibility()
+        assert runtime._annotation_ui_state["gravity"]["visible"] is False
         hidden_image = plotter.screenshot(return_img=True)
         assert (shown_image != hidden_image).any()
 
         revealed = []
         hooks["reveal_path"] = revealed.append
         interactor.trigger("MouseMoveEvent")
-        interactor.trigger("LeftButtonPressEvent")
+        QtTest.QTest.mouseClick(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=annotation_position,
+        )
         assert not actor.GetVisibility()
         assert revealed == []
 
-        action.trigger()
+        QtTest.QTest.mouseClick(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.RightButton,
+            pos=annotation_position,
+        )
+        app.processEvents()
+        context_action = next(
+            item
+            for item in runtime._annotation_context_menu.actions()
+            if item.objectName() == "sphinxsim-annotation-visibility"
+        )
+        context_action.trigger()
+        app.processEvents()
         assert actor.GetVisibility()
         assert (plotter.screenshot(return_img=True) != hidden_image).any()
         interactor.trigger("MouseMoveEvent")
-        interactor.trigger("LeftButtonPressEvent")
+        QtTest.QTest.mouseClick(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=annotation_position,
+        )
         assert revealed == ["gravity"]
+
+        coordinate.SetValue(0.0, 0.0, 0.0)
+        drag_start = coordinate.GetComputedDisplayValue(plotter.renderer)
+        coordinate.SetValue(0.5, 0.5, 0.0)
+        drag_end = coordinate.GetComputedDisplayValue(plotter.renderer)
+        QtTest.QTest.mousePress(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=widget_position(drag_start),
+        )
+        QtTest.QTest.mouseMove(runtime.plotter, widget_position(drag_end))
+        QtTest.QTest.mouseRelease(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=widget_position(drag_end),
+        )
+        app.processEvents()
+        moved_point = tuple(entry["points"][0])
+        assert moved_point != (0.0, 0.0, 0.0)
+        assert runtime._annotation_ui_state["gravity"]["point"] == moved_point
+
+        coordinate.SetValue(*moved_point)
+        assert coordinate.GetComputedDisplayValue(plotter.renderer) == pytest.approx(drag_end)
+        QtTest.QTest.mouseMove(runtime.plotter, QtCore.QPoint(1, 1))
+        assert tuple(entry["points"][0]) == moved_point
     finally:
         runtime._remove_hover_observer()
+        runtime.plotter.close()
         plotter.close()
 
 

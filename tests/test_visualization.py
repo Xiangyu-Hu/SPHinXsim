@@ -460,7 +460,7 @@ def test_particle_splat_selection_survives_live_and_replay(fluid_config, tmp_pat
         assert controller.actors["WaterBody"].GetMapper().GetClassName() == "vtkOpenGLPointGaussianMapper"
         assert controller.actors["WaterBody"].GetMapper().GetScalarVisibility()
         assert controller.actors["WaterBody"].GetProperty().GetOpacity() == pytest.approx(1.0)
-        assert controller.palettes["WaterBody"] == "Viridis"
+        assert controller.palettes[("Pressure", False)] == "Viridis"
         controller.set_scene("new-run", fluid_config)
         replacement = plotter.add_mesh(mesh, name="particles", style="points", opacity=1.0)
         controller.add_actor("WaterBody", replacement, mesh, initialized=True)
@@ -516,7 +516,7 @@ def test_particle_rescale_ranges_persist_across_frames_and_reset_with_scene(flui
 
 
 @requires_desktop
-def test_particle_palette_updates_per_body_and_representation(fluid_config):
+def test_particle_palette_is_shared_by_variable_and_representation(fluid_config):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
     from sphinxsim.visualization.particle_visibility import ParticleVisibility
@@ -533,6 +533,8 @@ def test_particle_palette_updates_per_body_and_representation(fluid_config):
             actor = plotter.add_mesh(mesh.copy(), name=body, color="white", style="points", point_size=10)
             controller.add_actor(body, actor, actor.GetMapper().GetInput(), initialized=True)
             controller.set_colour(body, "Pressure")
+        assert controller.scalar_bars["WaterBody"] is controller.scalar_bars["WallBoundary"]
+        assert controller.scalar_bars["WaterBody"].GetTitle() == "Pressure"
         water = controller.actors["WaterBody"]
         wall = controller.actors["WallBoundary"]
         wall.SetPosition(0, 0.5, 0)
@@ -546,25 +548,86 @@ def test_particle_palette_updates_per_body_and_representation(fluid_config):
         after = plotter.screenshot(return_img=True)[180:220, 100:300]
         assert np.any(before != after)
         assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
-        assert wall.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.23, 0.30, 0.75))
+        assert wall.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         assert controller.scalar_bars["WaterBody"].GetLookupTable() == water.GetMapper().GetLookupTable()
         controller.set_sphere_splats("WaterBody", True)
         rgba = controller.meshes["WaterBody"].point_data["_sphinxsim_colour_Pressure_rgba"]
         assert rgba[0, :3] / 255.0 == pytest.approx((0.267, 0.005, 0.329), abs=0.005)
         controller.set_colour("WaterBody", "Velocity")
-        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.23, 0.30, 0.75))
         controller.set_palette("WaterBody", "Grayscale")
         assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0, 0, 0))
         assert water.GetMapper().GetLookupTable().GetColor(1) == pytest.approx((1, 1, 1))
         controller.set_colour("WaterBody", None)
         controller.set_colour("WaterBody", "Pressure")
-        assert controller.palettes["WaterBody"] == "Grayscale"
+        assert controller.palettes[("Pressure", False)] == "Viridis"
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         water_mesh = controller.meshes["WaterBody"]
         controller.set_scene("run", fluid_config)
         controller.add_actor("WaterBody", water, water_mesh, initialized=True)
-        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0, 0, 0))
+        assert water.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.267, 0.005, 0.329))
         with pytest.raises(ValueError, match="Unknown particle color palette"):
             controller.set_palette("WaterBody", "invalid")
+    finally:
+        plotter.close()
+
+
+@requires_desktop
+def test_particle_variable_palette_and_range_share_by_name_and_type(fluid_config):
+    pv = pytest.importorskip("pyvista")
+    np = pytest.importorskip("numpy")
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    plotter = pv.Plotter(off_screen=True)
+    controller = ParticleVisibility(plotter)
+    controller.set_scene("run", fluid_config)
+    try:
+        meshes = {
+            "WaterBody": ([-2.0, 1.0], 4.0),
+            "WallBoundary": ([-8.0, 6.0], 10.0),
+        }
+        for body, (values, reference) in meshes.items():
+            mesh = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
+            mesh.point_data["Pressure"] = values
+            mesh.field_data["ScalingReference_Pressure"] = [reference]
+            actor = plotter.add_mesh(mesh, name=body, color="white")
+            controller.add_actor(body, actor, mesh, initialized=True)
+            controller.set_colour(body, "Pressure")
+
+        vector = pv.PolyData(np.array([[0, 0, 0], [1, 0, 0]], dtype=float))
+        vector.point_data["Pressure"] = [[0.0, 0.0], [3.0, 4.0]]
+        vector.field_data["ScalingReference_Pressure"] = [20.0]
+        vector_actor = plotter.add_mesh(vector, name="VectorBody", color="white")
+        controller.add_actor("VectorBody", vector_actor, vector, initialized=True)
+        controller.set_colour("VectorBody", "Pressure")
+        assert set(controller._all_scalar_bars()) == {
+            ("Pressure", False),
+            ("Pressure", True),
+        }
+
+        water = controller.actors["WaterBody"]
+        wall = controller.actors["WallBoundary"]
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-10.0, 10.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-10.0, 10.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
+
+        controller.set_palette("WaterBody", "Viridis")
+        assert controller.palettes[("Pressure", False)] == "Viridis"
+        assert water.GetMapper().GetLookupTable().GetColor(-10) == pytest.approx((0.267, 0.005, 0.329))
+        assert wall.GetMapper().GetLookupTable().GetColor(-10) == pytest.approx((0.267, 0.005, 0.329))
+        controller.set_palette("VectorBody", "Grayscale")
+        assert controller.palettes[("Pressure", True)] == "Grayscale"
+        assert vector_actor.GetMapper().GetLookupTable().GetColor(0) == pytest.approx((0.0, 0.0, 0.0))
+
+        controller.rescale_to_current_range("WaterBody")
+        assert controller.rescale_ranges[("Pressure", False)] == pytest.approx((-8.0, 6.0))
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-8.0, 6.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-8.0, 6.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
+        controller.set_prescribed_range("WallBoundary", -3.0, 7.0)
+        assert water.GetMapper().GetScalarRange() == pytest.approx((-3.0, 7.0))
+        assert wall.GetMapper().GetScalarRange() == pytest.approx((-3.0, 7.0))
+        assert vector_actor.GetMapper().GetScalarRange() == pytest.approx((0.0, 20.0))
     finally:
         plotter.close()
 
@@ -3182,12 +3245,6 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                 if callback is not None:
                     callback(self, "MouseMoveEvent")
 
-            def trigger_left_click(self, x, y):
-                self._pos = (x, y)
-                callback = self._observers.get("LeftButtonPressEvent")
-                if callback is not None:
-                    callback(self, "LeftButtonPressEvent")
-
         class FakeCoordinate:
             def __init__(self):
                 self._value = (0.0, 0.0, 0.0)
@@ -3239,16 +3296,12 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                     "config_path": "geometries.oriented_boxes.0",
                 }]
 
-        revealed_paths = []
-        runtime._json_editor = {"reveal_path": revealed_paths.append}
         with patch.dict(sys.modules, {"vtk": FakeVtkModule(actor)}):
             runtime._install_annotation_hover(FakeVisualizer())
 
         assert actor.prop.size == 8
         interactor.trigger_mouse_move(55, 24)
         assert actor.prop.size == 12
-        interactor.trigger_left_click(55, 24)
-        assert revealed_paths == ["geometries.oriented_boxes.0"]
         interactor.trigger_mouse_move(1, 1)
         assert actor.prop.size == 8
 
@@ -3340,8 +3393,153 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         interactor.trigger("MouseMoveEvent")
         assert not entry["actor"].GetVisibility()
         assert bindings[-1]["gravity"]["annotation"] == [entry["actor"]]
-        interactor.trigger("LeftButtonPressEvent")
         assert revealed == []
+
+    def test_annotation_visibility_and_position_persist_for_same_config(self):
+        from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+        class Actor:
+            def __init__(self):
+                self.visible = True
+
+            def GetMapper(self):
+                return object()
+
+            def GetVisibility(self):
+                return self.visible
+
+            def SetVisibility(self, visible):
+                self.visible = bool(visible)
+
+        class Renderer:
+            def SetWorldPoint(self, x, y, z, w):
+                self.world = (x, y, z, w)
+
+            def WorldToDisplay(self):
+                self.display = self.world[:3]
+
+            def GetDisplayPoint(self):
+                return self.display
+
+            def SetDisplayPoint(self, x, y, z):
+                self.display = (x, y, z)
+
+            def DisplayToWorld(self):
+                self.world = (*self.display, 1.0)
+
+            def GetWorldPoint(self):
+                return self.world
+
+        class Interactor:
+            def __init__(self):
+                self.observers = {}
+                self.position = (20, 20)
+
+            def AddObserver(self, event, callback):
+                self.observers[event] = callback
+                return event
+
+            def RemoveObserver(self, tag):
+                self.observers.pop(tag, None)
+
+            def GetEventPosition(self):
+                return self.position
+
+            def trigger(self, event, x, y):
+                self.position = (x, y)
+                self.observers[event](self, event)
+
+        class Coordinate:
+            def SetCoordinateSystemToWorld(self):
+                pass
+
+            def SetValue(self, *args):
+                pass
+
+            def GetComputedDisplayValue(self, renderer):
+                return (20, 20)
+
+        class Visualizer:
+            def __init__(self, entry, config_path=Path("same-preview.json")):
+                self.annotation_label_actors = [entry]
+                self.config_path = config_path
+
+        interactor = Interactor()
+        renderer = Renderer()
+        runtime = _ShellPreviewRuntime()
+        runtime._using_background_plotter = True
+        runtime.plotter = SimpleNamespace(
+            iren=SimpleNamespace(interactor=interactor),
+            renderer=renderer,
+            remove_actor=lambda *args, **kwargs: None,
+            add_point_labels=MagicMock(side_effect=lambda *args, **kwargs: Actor()),
+            render=lambda: None,
+        )
+        config_path = Path("same-preview.json")
+        runtime._annotation_ui_state_path = str(config_path.resolve())
+        runtime._annotation_ui_state = {
+            "gravity": {"visible": False, "point": (8.0, 9.0, 5.0)}
+        }
+
+        def make_entry():
+            return {
+                "actor": Actor(),
+                "font_size": 8,
+                "points": [(5.0, 5.0, 5.0)],
+                "labels": ["label"],
+                "config_path": "gravity",
+                "object_bounds": (0, 10, 0, 10, 0, 10),
+            }
+
+        with patch.dict(sys.modules, {"vtk": SimpleNamespace(vtkCoordinate=Coordinate)}):
+            entry = make_entry()
+            runtime._install_annotation_hover(Visualizer(entry, config_path))
+            assert entry["points"][0] == (8.0, 9.0, 5.0)
+            assert not entry["actor"].GetVisibility()
+            assert runtime.plotter.add_point_labels.call_args.args[0][0] == (
+                8.0,
+                9.0,
+                5.0,
+            )
+
+            rebuilt_entry = make_entry()
+            runtime._install_annotation_hover(Visualizer(rebuilt_entry, config_path))
+            assert rebuilt_entry["points"][0] == (8.0, 9.0, 5.0)
+            assert not rebuilt_entry["actor"].GetVisibility()
+
+            other_entry = make_entry()
+            runtime._install_annotation_hover(
+                Visualizer(other_entry, Path("different-preview.json"))
+            )
+            assert other_entry["points"][0] == (5.0, 5.0, 5.0)
+            assert runtime._annotation_ui_state["gravity"] == {"visible": True}
+
+            from sphinxsim.visualization.preview import ConfigVisualizer
+
+            entry = make_entry()
+            entry["visibility_keys"] = ("box:region", "shape:body")
+            visualizer = ConfigVisualizer(
+                None, Path("."), config_path=config_path,
+                visibility={"box:region": False, "shape:body": True},
+            )
+            visualizer._annotation_label_actors = [entry]
+            visualizer._register_visibility(entry["actor"], *entry["visibility_keys"])
+            runtime._preview_visualizer = visualizer
+            runtime._install_annotation_hover(visualizer)
+            assert not entry["actor"].GetVisibility()
+            visualizer.set_visibility("box:region", True)
+            assert entry["actor"].GetVisibility()
+            visualizer.set_annotation_visibility(entry["actor"], False)
+            visualizer.set_visibility("shape:body", False)
+            visualizer.set_visibility("shape:body", True)
+            assert not entry["actor"].GetVisibility()
+            runtime._rebuild_label_actor(entry, 12)
+            assert not entry["actor"].GetVisibility()
+            visualizer.set_annotation_visibility(entry["actor"], True)
+            assert entry["actor"].GetVisibility()
+            visualizer.set_visibility("box:region", False)
+            visualizer.set_annotation_visibility(entry["actor"], True)
+            assert not entry["actor"].GetVisibility()
 
     def test_shell_help_mentions_preview(self, build_temp_path, capsys):
         inputs = ["help", "exit"]
@@ -4087,7 +4285,12 @@ def test_scalar_bar_headless_font_width_link_and_boundary_orientation(fluid_conf
 
     bar = MagicMock()
     controller.actors["WaterBody"] = MagicMock()
+    controller.colouring["WaterBody"] = "Pressure"
+    controller.meshes["WaterBody"] = SimpleNamespace(
+        point_data={"Pressure": [0.0, 1.0]}
+    )
     controller.scalar_bars["WaterBody"] = bar
+    controller.scalar_bar_keys["WaterBody"] = ("Pressure", False)
     controller._layout_scalar_bars()
 
     bar.SetOrientationToHorizontal.assert_called()
@@ -4423,5 +4626,4 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
-
 

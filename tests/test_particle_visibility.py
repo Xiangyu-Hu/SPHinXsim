@@ -253,13 +253,13 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         actions["Pressure"].trigger()
         assert controller.colouring["GranularBody"] == "Pressure"
         assert replacement.GetMapper().GetScalarRange() == pytest.approx((-3, 3))
-        assert controller.scalar_bars["GranularBody"].GetTitle() == "GranularBody: Pressure"
+        assert controller.scalar_bars["GranularBody"].GetTitle() == "Pressure"
         event_filter.menu.close()
         bar = controller.scalar_bars["GranularBody"]
         left, bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
         right, top = bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
         bar_x, bar_y = (left + right) / 2, (bottom + top) / 2
-        assert controller.scalar_bar_at(bar_x, bar_y) == "GranularBody"
+        assert controller.scalar_bar_at(bar_x, bar_y) == ("Pressure", False)
         bar_pos = QtCore.QPoint(round(bar_x * plotter.width() / width),
                                round((height - bar_y) * plotter.height() / height))
         old_menu = event_filter.menu
@@ -278,7 +278,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert presets.title() == "Color preset"
         assert palettes["Blue to red"].isChecked()
         palettes["Viridis"].trigger()
-        assert controller.palettes["GranularBody"] == "Viridis"
+        assert controller.palettes[("Pressure", False)] == "Viridis"
         assert replacement.GetMapper().GetLookupTable().GetColor(-3) == pytest.approx(
             (0.267, 0.005, 0.329)
         )
@@ -287,7 +287,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert rescale_actions["Current range"].isCheckable()
         assert rescale_actions["Prescribed range..."].isCheckable()
         rescale_actions["Current range"].trigger()
-        assert controller.rescale_ranges[("GranularBody", "Pressure")] == pytest.approx((-2, 4))
+        assert controller.rescale_ranges[("Pressure", False)] == pytest.approx((-2, 4))
         assert replacement.GetMapper().GetScalarRange() == pytest.approx((-2, 4))
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=bar_pos)
@@ -317,7 +317,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
 
         QtCore.QTimer.singleShot(0, accept_prescribed_range)
         rescale_actions["Prescribed range..."].trigger()
-        assert controller.rescale_ranges[("GranularBody", "Pressure")] == pytest.approx(
+        assert controller.rescale_ranges[("Pressure", False)] == pytest.approx(
             (-1.25, 2.5)
         )
         event_filter.menu.close()
@@ -404,10 +404,12 @@ def test_time_and_first_colour_legend_are_horizontally_aligned(window_size):
             time_display.update(body, mesh)
         plotter.show(auto_close=False, interactive_update=True)
         renderer = plotter.renderers[0]
-        for body, scalar_bar in controller.scalar_bars.items():
+        assert controller.scalar_bars["GranularBody"] is controller.scalar_bars["WallBoundary"]
+        assert len(controller._all_scalar_bars()) == 1
+        for key, scalar_bar in controller._all_scalar_bars().items():
             left, bottom = scalar_bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
             right, top = scalar_bar.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
-            assert controller.scalar_bar_at((left + right) / 2, (bottom + top) / 2) == body
+            assert controller.scalar_bar_at((left + right) / 2, (bottom + top) / 2) == key
         text = renderer.actors["particle-frame-time"]
         x, y = text.GetActualPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
         bar = controller.scalar_bars["GranularBody"]
@@ -417,7 +419,7 @@ def test_time_and_first_colour_legend_are_horizontally_aligned(window_size):
         text.GetBoundingBox(renderer, bounds)
         assert y == pytest.approx((bottom + top) / 2, abs=1)
         assert x + bounds[1] < left
-        assert controller.scalar_bars["WallBoundary"].GetPosition()[1] > bar.GetPosition()[1]
+        assert controller.scalar_bars["WallBoundary"] is bar
         controller.set_visible("GranularBody", False)
         bar = controller.scalar_bars["WallBoundary"]
         bottom = bar.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)[1]
@@ -853,7 +855,7 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
         app.processEvents()
 
         renderer = plotter.renderers[0]
-        title_actor = controller.scalar_bar_titles["GranularBody"]
+        title_actor = controller.scalar_bar_titles[("HourglassStressDivergence", False)]
         rw_w, rw_h = plotter.render_window.GetSize()
 
         def title_screen_box() -> tuple[float, float, float, float]:
@@ -1093,7 +1095,7 @@ def test_particle_vector_arrows_menu_scaling_clipping_and_color_bar():
         presets = bar_menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-colour-presets")
         palette_actions = {a.text(): a for a in presets.actions()}
         palette_actions["Viridis"].trigger()
-        assert controller.vector_palettes["GranularBody"] == "Viridis"
+        assert controller.palettes[("Velocity", True)] == "Viridis"
         bar_menu.close()
 
         # Configure arrow settings via dialog (2x spacing, solid Yellow)

@@ -246,7 +246,7 @@ void FluidDynamicsBuilder::buildTransportVelocityFormulationIfNotFreeSurface(
         auto &inner_relation = sph_system.getRelationByName<Inner<Relation<FluidBody>>>(body_name);
         auto &kernel_gradient_integral = main_methods.addInteractionDynamics<
             KernelGradientIntegral, LinearCorrectionCK>(inner_relation);
-        addInteractionWithFluidBodies<Boundary, LinearCorrectionCK>(
+        addInteractionWithFluidBodies<LinearCorrectionCK>(
             sim, kernel_gradient_integral, fluid_body);
         addInteractionWithSolidBodies<Boundary, LinearCorrectionCK>(
             sim, kernel_gradient_integral, fluid_body);

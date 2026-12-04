@@ -27,14 +27,24 @@ not replace their domain-specific instructions.
    execution root; a common path can unexpectedly resolve to `/`. When launching
    a Python worker by file path, explicitly include the project root in
    `PYTHONPATH` so source-tree imports do not depend on an editable install.
-5. Before finishing, decide whether the investigation produced a verified,
-   durable lesson that would help future work in the affected area:
-   - If a relevant skill exists, update it with the concise reusable guidance.
-     Do not add temporary details, speculative explanations, or facts already
-     covered by the skill.
-   - If no relevant skill exists, ask the user whether they want a new focused
-     skill before creating one. Do not create a skill automatically.
-   - If there is no durable lesson to preserve, leave skills unchanged.
+5. After reaching and verifying a conclusion, perform a bounded consistency
+   check against the skill guidance relevant to the work:
+   - Re-read the directly relevant skill and compare its instructions with the
+     verified behavior, root cause, and any durable lesson from this task.
+     Check another skill only when the lesson clearly crosses that skill's
+     domain; do not scan unrelated skills.
+   - If the conclusion reveals a verified, reusable gap or contradiction,
+     update the relevant skill(s) with concise guidance. Preserve existing
+     instructions that remain correct, and do not add temporary details,
+     speculation, or facts already covered.
+   - If guidance conflicts and the correct resolution is not established by
+     evidence or is outside the task's scope, do not silently choose a policy.
+     Describe the inconsistency and a suggested follow-up in the final
+     discussion. Do not create an external issue unless the user asks.
+   - If there is no durable lesson or inconsistency, leave skills unchanged.
+   - If no relevant skill exists but a durable lesson merits one, ask the user
+     whether they want a new focused skill before creating it. Do not create a
+     skill automatically.
 
 ## Boundaries
 

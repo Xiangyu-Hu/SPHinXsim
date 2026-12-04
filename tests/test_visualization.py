@@ -1981,6 +1981,36 @@ class TestShellPreview:
         assert runtime._pending_simulation is None
         assert not runtime_config_path.exists()
 
+    def test_shell_runtime_starts_replay_when_simulation_finishes(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_result_catalog = object()
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        refresh_particle_actors = MagicMock()
+        replay_animation = MagicMock(return_value=0)
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=refresh_particle_actors
+                ),
+            },
+        ), patch.object(runtime, "replay_animation", replay_animation):
+            runtime._refresh_live_particles()
+
+        refresh_particle_actors.assert_called_once()
+        replay_animation.assert_called_once_with()
+        assert runtime._live_run_thread is None
+
     def test_shell_initialization_displays_real_body_state_without_running(self, tmp_path):
         from sphinxsim import cli as cli_mod
 
@@ -4626,4 +4656,3 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
-

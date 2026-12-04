@@ -835,6 +835,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if thread is not None and not thread.is_alive():
                 self._stop_live_refresh()
                 self._live_run_thread = None
+                if self._animation_run_completed:
+                    self.replay_animation()
             return
 
         if self._live_replay_mode and not self._live_playback_queue:
@@ -1704,6 +1706,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
     ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
         return [
             (
+                "preview",
+                "Preview",
+                self._preview_from_editor,
+                self._can_preview_config,
+            ),
+            (
                 "generate-particles",
                 "Generate particles",
                 self._generate_particles_from_editor,
@@ -1722,18 +1730,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self.continue_to_run,
                 lambda: self._pending_simulation is not None
                 and self._pending_initialized,
-            ),
-            (
-                "replay-animation",
-                "Replay animation",
-                self.replay_animation,
-                lambda: self._animation_run_completed
-                and self._animation_output_dir is not None
-                and bool(self._animation_particle_body_names)
-                and not (
-                    self._live_run_thread is not None
-                    and self._live_run_thread.is_alive()
-                ),
             ),
         ]
 
@@ -1897,7 +1893,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             QtWidgets.QMessageBox.warning(parent, "Cycles Render Error", str(exc))
             return 1
 
-    def _can_generate_particles(self) -> bool:
+    def _can_preview_config(self) -> bool:
         editor = self._json_editor
         get_config_path = editor.get("config_path") if isinstance(editor, dict) else None
         if not callable(get_config_path):
@@ -1906,6 +1902,32 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return Path(get_config_path()).is_file()
         except (OSError, TypeError, ValueError):
             return False
+
+    def _can_generate_particles(self) -> bool:
+        return self._can_preview_config()
+
+    def _preview_from_editor(self) -> int:
+        editor = self._json_editor
+        get_config_path = editor.get("config_path") if isinstance(editor, dict) else None
+        if not callable(get_config_path):
+            return 1
+        try:
+            config_path = Path(get_config_path())
+            config = SimulationConfig.model_validate_json(
+                config_path.read_text(encoding="utf-8")
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            message = f"Could not load configuration for preview: {exc}"
+            status = editor.get("status")
+            if status is not None:
+                status.setText(message)
+            print(f"❌ {message}", file=sys.stderr)
+            return 1
+        return self.show_or_update(
+            config,
+            resolved_config_path=config_path,
+            with_particles=False,
+        )
 
     def _generate_particles_from_editor(self) -> int:
         editor = self._json_editor

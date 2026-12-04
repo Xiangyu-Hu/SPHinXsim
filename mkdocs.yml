@@ -44,13 +44,14 @@ theme:
     - content.code.copy
     - search.highlight
 
+  font:
+    text: Roboto
+    code: Roboto Mono
+
   palette:
     - scheme: default
       primary: blue
       accent: indigo
-font:
-  text: Roboto
-  code: Roboto Mono
 
 markdown_extensions:
   - admonition

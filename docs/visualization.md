@@ -107,7 +107,10 @@ for each body, auxiliary shape and oriented box. Hiding an item also hides its
 associated in-scene annotations. Construction-only inputs are initially hidden
 when a final body uses them; they remain available in the dock. Plain PyVista
 windows provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls.
+interactive controls. When particle snapshots are displayed instead of the
+geometry, shape entries are omitted from the dock along with the hidden shapes.
+Their visibility choices are retained and return when the geometry is shown
+again; particle visibility is controlled separately from the particle legend.
 
 Refreshing the same configuration in the persistent window preserves camera and
 visibility choices by stable shape/region name. New items receive defaults;
@@ -184,8 +187,16 @@ Both the Qt-backed shell Preview (**Simulation Properties** dock) and [AI Workbe
 
 In the shell Preview dock, two action menus sit above the tree:
 
-* **Simulation ▾**: **Generate particles**, **Initialize simulation**, **Continue to run**, **Replay animation**.
+* **Simulation ▾**: **Preview** displays the configuration geometry;
+  **Generate particles** builds and displays particles; **Initialize
+  simulation** builds and initializes the retained solver state; **Continue to
+  run** starts that initialized simulation.
 * **Render ▾**: **Render with Cycles…**, **Render fluid surface with Cycles…**, **Export Cycles scene bundle…** (capturing the live camera, hidden bodies, clip planes, active `Color by` field, palette, and rescale range).
+
+Replay is controlled separately from the Simulation menu. Once simulation
+snapshots are available, the replay toolbar appears paused; it does not start
+playing automatically. Use **Play / Pause**, the step buttons, the loop toggle,
+or the step slider to choose whether and how to replay.
 
 ### Right-Click Context Menu
 
@@ -217,12 +228,19 @@ In the Qt-backed shell Preview or Workbench canvas, right-click (without draggin
 * **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
 * **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
+* **Threshold view...**: Select a numeric scalar field and inclusive minimum/maximum values to show only particles in that range. The filter applies to this body only and composes with clipping. Select **Clear threshold** in the same menu to restore all particles.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
   * Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. **Current range** uses finite values pooled across those bodies.
 * **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
   * Choose **Arrow color → By magnitude** (sharing the variable's legend when available) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
   * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
+
+Right-click a particle in the viewport (not the legend or color bar) to open a
+value list for the picked point. It includes the body, `OriginalID` when
+available, position, and numeric scalar or 2D/3D vector point-data values. This
+is a direct particle pick, not an interpolation; displayed values correspond
+to the currently visible particle data, including any active threshold or clip.
 
 ### Particle Scaling Metadata
 

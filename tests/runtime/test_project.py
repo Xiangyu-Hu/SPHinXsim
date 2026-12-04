@@ -48,6 +48,24 @@ class ProjectInputTests(unittest.TestCase):
             self.assertEqual(hosted["solver_parameters"]["end_time"], 2)
             self.assertEqual(hosted["solver_parameters"]["output_interval"], .25)
 
+    def test_frozen_legacy_configuration_uses_current_schema_without_mutating_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            current, _ = load_project(self.project(root), root)
+            path = root / "fixed-ship.json"
+            payload = json.loads(path.read_bytes())
+            generation = payload["particle_generation"]
+            payload["particle_generation"] = {"settings": generation, "build_and_run": True}
+            original = json.dumps(payload).encode()
+            path.write_bytes(original)
+            snapshot = self.project_from_files(root)
+            config, _ = load_project(snapshot, root)
+            self.assertEqual(config, current)
+            self.assertEqual(path.read_bytes(), original)
+            path.write_bytes(original.replace(b"true", b"null", 1))
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                load_project(snapshot, root)
+
     def test_native_polygon_data_file_is_inventoried_and_modified_bytes_are_rejected(self):
         from sphinxsim.operations import Operations
         with tempfile.TemporaryDirectory() as temporary:

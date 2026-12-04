@@ -282,7 +282,7 @@ UNITS = {
 }
 QUANTITIES = {
     "particle_spacing": "length", "radius": "length", "half_height": "length", "half_size": "length", "center": "length",
-    "lower_bound": "length", "upper_bound": "length", "translation": "length", "expansion": "length",
+    "lower_bound": "length", "upper_bound": "length", "translation": "length", "expansion": "length", "thickness": "length",
     "end_time": "time", "output_interval": "time", "density": "density", "pressure": "pressure",
     "youngs_modulus": "pressure", "hardening_modulus": "pressure", "yield_stress": "pressure", "cohesion": "pressure",
     "viscosity": "viscosity", "gravity": "acceleration", "velocity": "velocity", "target_velocity": "velocity",

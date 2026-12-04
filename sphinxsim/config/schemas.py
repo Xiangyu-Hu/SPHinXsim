@@ -261,9 +261,8 @@ class ShapeConfig(BaseModel):
     transform: Optional[TransformConfig] = None
 
     original: Optional[str] = None
-    expansion: Optional[float] = Field(default=None, gt=0)
-    thickness: Optional[float] = Field(default=None)
-    thickness: Optional[str] = Field(default=None, min_length=1)
+    expansion: Optional[float] = Field(default=None, gt=0, description="expanded_box only: enlarge a box by this length on each side; not a general surface-normal offset")
+    thickness: float | Literal["boundary"] | None = Field(default=None, description="extrude_shape only: signed surface-normal offset (positive outward, negative inward), or boundary for four particle spacings; preview displays the original reference surface")
 
     sub_shapes: Optional[List[str]] = None
     operations: Optional[List[GeometricOperationType]] = None
@@ -276,6 +275,15 @@ class ShapeConfig(BaseModel):
     file_name: Optional[str] = None
     translation: Optional[List[float]] = Field(default=None, min_length=3, max_length=3)
     scale: Optional[float] = Field(default=None, gt=0)
+
+    @field_validator("thickness", mode="before")
+    @classmethod
+    def _validate_thickness(cls, value):
+        if value is None or value == "boundary":
+            return value
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("thickness must be a finite number or boundary")
+        return value
 
     @model_validator(mode="after")
     def _validate_type_fields(self) -> "ShapeConfig":

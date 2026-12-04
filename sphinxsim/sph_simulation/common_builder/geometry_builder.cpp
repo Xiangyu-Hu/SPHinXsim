@@ -1,4 +1,5 @@
 #include "geometry_builder.hpp"
+#include "geometry_surface.h"
 
 #include "complex_geometry.h"
 #include "io_environment.h"
@@ -115,6 +116,8 @@ void GeometryBuilder::createGeometries(EntityManager &config_manager, const json
         }
     }
 
+    fs::remove(fs::path(IO::getEnvironment().OutputFolder()) / "geometry-surfaces.json");
+    GeometrySurfaceExporter surface_exporter;
     UnsignedInt shape_count = 0;
     for (const auto &geo : config.at("shapes"))
     {
@@ -126,8 +129,11 @@ void GeometryBuilder::createGeometries(EntityManager &config_manager, const json
         {
             system_domain_config = parseSystemDomainConfig(shape_bounds, scaling_config, config);
         }
+        surface_exporter.add(*shape, geo, scaling_config, system_domain_config);
         shape_count++;
     }
+
+    surface_exporter.publish();
 
     if (config.contains("oriented_boxes"))
     {
@@ -445,7 +451,7 @@ Shape *GeometryBuilder::addShape(
         Shape &base_shape = config_manager.getEntity<Shape>(original_name);
 
         Real thickness = 0.0;
-        if (config.at("thickness").is_number_float())
+        if (config.at("thickness").is_number())
         {
             thickness = scaling_config.jsonToReal(config.at("thickness"), "Length");
         }
@@ -464,6 +470,12 @@ Shape *GeometryBuilder::addShape(
                     "GeometryBuilder::addShape: unsupported thickness type for extrude_shape: " + thickness_name);
             }
         }
+        else
+        {
+            throw std::runtime_error("extrude_shape thickness must be a finite number or boundary");
+        }
+        if (!std::isfinite(thickness))
+            throw std::runtime_error("extrude_shape thickness must be finite");
         return config_manager.emplaceEntity<ExtrudeShape>(name, base_shape, thickness, name);
     }
 

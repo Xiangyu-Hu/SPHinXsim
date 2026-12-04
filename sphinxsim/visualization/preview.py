@@ -326,11 +326,18 @@ class ConfigVisualizer:
         config_path: Path | None = None,
         off_screen: bool = False,
         output_root: Path | None = None,
+        visibility: dict[str, bool] | None = None,
     ) -> None:
         self.config = config
         self.project_root = Path(project_root)
         self.config_path = Path(config_path) if config_path is not None else None
         self.off_screen = off_screen
+        self.visibility = visibility if visibility is not None else {}
+        self._visibility_items: dict[str, str] = {}
+        self._visibility_actors: list[tuple[Any, tuple[str, ...]]] = []
+        self._surface_representations: dict[str, Any] = {}
+        self.particle_visibility = None
+        self._particle_actors: dict[str, Any] = {}
         self.output_root = Path(output_root) if output_root is not None else None
 
         self._vtp_dir: Path | None = None
@@ -409,6 +416,72 @@ class ConfigVisualizer:
     def annotation_label_actors(self) -> list[dict[str, Any]]:
         """Label actors created by the latest preview population pass."""
         return list(self._annotation_label_actors)
+
+    def _register_visibility(self, actor: Any, *keys: str) -> None:
+        if actor is not None and keys:
+            self._visibility_actors.append((actor, keys))
+            actor.SetVisibility(all(self.visibility.get(key, True) for key in keys))
+
+    def replace_visibility_actor(self, previous: Any, actor: Any, *keys: str) -> None:
+        self._visibility_actors = [(item, group) for item, group in self._visibility_actors if item is not previous]
+        self._register_visibility(actor, *keys)
+
+    def register_particle_actor(self, body_name: str, actor: Any) -> None:
+        self.replace_visibility_actor(self._particle_actors.get(body_name), actor, f"shape:{body_name}")
+        self._particle_actors[body_name] = actor
+
+    def set_visibility(self, key: str, visible: bool) -> None:
+        """Change display only; the configuration and particle state are untouched."""
+        self.visibility[key] = bool(visible)
+        for actor, keys in self._visibility_actors:
+            if key not in keys:
+                continue
+            actor.SetVisibility(all(self.visibility.get(item, True) for item in keys))
+        if self.particle_visibility is not None and key.startswith("shape:"):
+            self.particle_visibility.refresh_body_visibility(key.removeprefix("shape:"))
+
+    def install_visibility_controls(self, plotter: Any) -> None:
+        """Use a scrollable native dock in Qt, and checkboxes in a plain VTK window."""
+        window = getattr(plotter, "app_window", None)
+        if window is not None:
+            from qtpy import QtCore, QtWidgets
+            dock = window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
+            if dock is None:
+                dock = QtWidgets.QDockWidget("Visibility", window)
+                dock.setObjectName("sphinxsim-visibility")
+                window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
+            editor = window.findChild(QtWidgets.QDockWidget, "sphinxsim-json-editor")
+            if editor is not None:
+                dock.setStyleSheet(editor.styleSheet())
+            previous_tree = dock.widget()
+            tree = QtWidgets.QTreeWidget(dock)
+            tree.setHeaderHidden(True)
+            tree.setAlternatingRowColors(True)
+            editor_tree = window.findChild(QtWidgets.QTreeWidget, "sphinxsim-json-editor-tree")
+            if editor_tree is not None:
+                tree.setStyleSheet(editor_tree.styleSheet())
+            for key, label in self._visibility_items.items():
+                item = QtWidgets.QTreeWidgetItem(tree, [label])
+                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, key)
+                representation = self._surface_representations.get(key.removeprefix("shape:"), {}) if key.startswith("shape:") else {}
+                if representation.get("message"):
+                    item.setToolTip(0, representation["message"])
+                item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.visibility[key] else QtCore.Qt.CheckState.Unchecked)
+            def changed(item, _column):
+                self.set_visibility(item.data(0, QtCore.Qt.ItemDataRole.UserRole), item.checkState(0) == QtCore.Qt.CheckState.Checked)
+                plotter.render()
+            tree.itemChanged.connect(changed)
+            dock.setWidget(tree)
+            if previous_tree is not None:
+                previous_tree.deleteLater()
+            return
+        for index, (key, label) in enumerate(self._visibility_items.items()):
+            def changed(value, key=key):
+                self.set_visibility(key, value)
+                plotter.render()
+            y = 12 + index * 28
+            plotter.add_checkbox_button_widget(changed, value=self.visibility[key], position=(12, y), size=20)
+            plotter.add_text(label, position=(40, y + 2), font_size=9, color=PREVIEW_TEXT_COLOUR)
 
     @property
     def preview_element_actors(self) -> dict[str, dict[str, list[Any]]]:
@@ -533,6 +606,7 @@ class ConfigVisualizer:
         if screenshot_path is not None:
             plotter.screenshot(str(screenshot_path))
         else:
+            self.install_visibility_controls(plotter)
             plotter.show()
 
     # ------------------------------------------------------------------
@@ -910,6 +984,13 @@ class ConfigVisualizer:
         config = self.config
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
+        self._visibility_actors = []
+        self._particle_actors = {}
+        self._surface_representations = {}
+        if vtp_dir is not None:
+            metadata = vtp_dir / "geometry-surfaces.json"
+            if metadata.exists():
+                self._surface_representations = json.loads(metadata.read_text())
         self._preview_visualization_actors = {}
         self._missing_shape_geometry = []
         hide_shapes = bool(latest_particle_vtps)
@@ -923,6 +1004,7 @@ class ConfigVisualizer:
             config_path: tuple[str | int, ...] | None = None,
             background_color: Any = None,
             background_opacity: float | None = None,
+            visibility_keys: tuple[str, ...] = (),
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1014,9 +1096,10 @@ class ConfigVisualizer:
             }
             actor = plotter.add_point_labels(
                 normalized_points, text_values,
-                point_size=0, font_size=font_size, text_color=text_color,
+                show_points=False, point_size=0, font_size=font_size, text_color=text_color,
                 always_visible=True, **label_options,
             )
+            self._register_visibility(actor, *visibility_keys)
             if actor is not None:
                 self._annotation_label_actors.append(
                     {
@@ -1025,6 +1108,7 @@ class ConfigVisualizer:
                         "points": normalized_points,
                         "labels": text_values,
                         "text_color": text_color,
+                        "visibility_keys": visibility_keys,
                         "label_options": label_options,
                         "config_path": (
                             ".".join(str(part) for part in config_path)
@@ -1039,6 +1123,33 @@ class ConfigVisualizer:
         body_names.update(b.name for b in config.fluid_bodies)
         body_names.update(b.name for b in config.solid_bodies)
         body_names.update(b.name for b in config.continuum_bodies)
+
+        # All shapes remain recoverable in the controls, including construction inputs.
+        referenced = set()
+        for shape in config.geometries.shapes:
+            referenced.update(shape.sub_shapes or [])
+            if shape.original:
+                referenced.add(shape.original)
+        self._visibility_items = {}
+        for shape in config.geometries.shapes:
+            key = f"shape:{shape.name}"
+            label = ("Body: " if shape.name in body_names else "Shape: ") + shape.name
+            representation = self._surface_representations.get(shape.name, {})
+            if representation.get("representation") == "unsupported":
+                label += " (surface unavailable)"
+            elif representation.get("empty"):
+                label += " (empty geometry)"
+            elif representation.get("representation") == "reference":
+                label += " (reference surface)"
+            self._visibility_items[key] = label
+            self.visibility.setdefault(key, shape.name in body_names or shape.name not in referenced)
+        for ob in config.geometries.oriented_boxes:
+            key = f"box:{ob.name}"
+            self._visibility_items[key] = "Region: " + ob.name
+            self.visibility.setdefault(key, True)
+        for key in list(self.visibility):
+            if key not in self._visibility_items:
+                del self.visibility[key]
 
         rendered_shapes: set[str] = set()
 
@@ -1073,10 +1184,6 @@ class ConfigVisualizer:
             for shape_index, shape in enumerate(config.geometries.shapes):
                 if shape.type.value == "default":
                     continue
-                if shape.type.value in {"extrude_shape", "complex_shape"}:
-                    # These are represented by their constituent sub-shapes.
-                    continue
-
                 mesh = self._load_shape_mesh(shape, vtp_dir, config)
                 if mesh is None:
                     continue
@@ -1094,6 +1201,20 @@ class ConfigVisualizer:
                     style=style,
                     label=shape.name,
                 )
+                self._register_visibility(actor, f"shape:{shape.name}")
+                representation = self._surface_representations.get(shape.name, {})
+                if representation.get("representation") == "reference":
+                    label = f"{shape.name}: construction reference\nOffset not applied; inspect particles"
+                    if "thickness" in representation:
+                        thickness = representation["thickness"]
+                        direction = "Outward" if thickness > 0 else "Inward" if thickness < 0 else "Zero"
+                        label = (f"{shape.name}: original reference surface\n"
+                                 f"{direction} offset {abs(thickness):g} [length units]\n"
+                                 "Applied during particle generation")
+                    _add_annotation_label([mesh.center], [label], font_size=9,
+                                          text_color=PREVIEW_TEXT_COLOUR,
+                                          config_path=("geometries", "shapes", shape_index),
+                                          visibility_keys=(f"shape:{shape.name}",))
                 self._register_visualization_actor(
                     ("geometries", "shapes", shape_index), actor
                 )
@@ -1129,7 +1250,7 @@ class ConfigVisualizer:
         for body_key in ("fluid_bodies", "solid_bodies", "continuum_bodies"):
             for body_index, body in enumerate(getattr(config, body_key)):
                 body_shape = shape_lookup.get(body.name)
-                if body_shape is None or body_shape.type.value != "complex_shape":
+                if body_shape is None or body_shape.type.value != "complex_shape" or body.name in rendered_shapes:
                     continue
                 body_path = (body_key, body_index)
                 registered_actor_ids: set[int] = set()
@@ -1174,6 +1295,7 @@ class ConfigVisualizer:
                             (body_key, body_index), actor
                         )
 
+            self.register_particle_actor(body_name, actor)
             _update_scene_bounds(particle_mesh)
             occupied_points.append(
                 (
@@ -1200,6 +1322,7 @@ class ConfigVisualizer:
                 line_width=2,
                 label=ob.name,
             )
+            self._register_visibility(actor, f"box:{ob.name}")
             self._register_visualization_actor(
                 ("geometries", "oriented_boxes", box_index), actor
             )
@@ -1211,6 +1334,7 @@ class ConfigVisualizer:
                 [label_text],
                 font_size=7,
                 text_color=(0.45, 0.25, 0.0),
+                visibility_keys=(f"box:{ob.name}",),
                 config_path=("geometries", "oriented_boxes", box_index),
             )
             occupied_points.append(
@@ -1244,6 +1368,7 @@ class ConfigVisualizer:
                         line_width=3,
                         label=f"Constraint: {constraint.body_name}",
                     )
+                    self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
                     self._register_visualization_actor(
                         ("body_constraints", constraint_index), actor
                     )
@@ -1252,6 +1377,7 @@ class ConfigVisualizer:
                         [label_text],
                         font_size=7,
                         text_color=(0.55, 0.20, 0.0),
+                        visibility_keys=(f"box:{ob.name}", f"shape:{constraint.body_name}"),
                         config_path=("body_constraints", constraint_index),
                     )
             else:
@@ -1265,6 +1391,7 @@ class ConfigVisualizer:
                             [label_text],
                             font_size=7,
                             text_color=(0.55, 0.20, 0.0),
+                            visibility_keys=(f"shape:{constraint.body_name}",),
                             config_path=("body_constraints", constraint_index),
                         )
 
@@ -1340,6 +1467,13 @@ class ConfigVisualizer:
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
             )
+
+        diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"
+                       for name, entry in self._surface_representations.items()
+                       if entry.get("representation") == "unsupported" and name in body_names]
+        if diagnostics:
+            plotter.add_text("Surface preview unavailable:\n" + "\n".join(diagnostics),
+                             position="upper_left", font_size=9, color="orange")
 
         # --- Legend ---
         legend_entries = _legend_entries_for_config(config, set(particle_vtps))
@@ -1421,6 +1555,7 @@ class ConfigVisualizer:
                 color=colour,
                 opacity=0.85,
             )
+            self._register_visibility(actor, f"box:{ob.name}")
             self._register_visualization_actor(
                 ("geometries", "oriented_boxes", box_index), actor
             )
@@ -1633,6 +1768,9 @@ class ConfigVisualizer:
         config: "SimulationConfig",
     ) -> Any | None:
         """Load the mesh for *shape* — VTP first, C++ bounds second."""
+        representation = self._surface_representations.get(shape.name, {})
+        if representation.get("representation") == "unsupported" or representation.get("empty"):
+            return None
         if shape.type.value == "default":
             return None
 
@@ -1645,6 +1783,8 @@ class ConfigVisualizer:
                 except Exception:
                     pass
 
+        if shape.type.value in ("extrude_shape", "complex_shape"):
+            return None  # Bounds cannot substitute for a derived surface.
         if self._shape_bounds_cache is not None and shape.name in self._shape_bounds_cache:
             lower, upper = self._shape_bounds_cache[shape.name]
             return _bounds_to_box(list(lower), list(upper))

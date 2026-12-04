@@ -228,6 +228,7 @@ class ParticleVisibility:
         self.scene_key: Any = None
         self.config: Any = None
         self.hidden: set[str] = set()
+        self.shape_visibility: dict[str, bool] = {}
         self.bodies: set[str] = set()
         self.actors: dict[str, Any] = {}
         self.legend: Any = None
@@ -262,6 +263,7 @@ class ParticleVisibility:
         self._vector_warnings: set[tuple[str, str]] = set()
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
+        self.shape_visibility = {}
         self._clear_scalar_bars()
         self._clear_vector_actors()
         if key != self.scene_key:
@@ -327,7 +329,7 @@ class ParticleVisibility:
             1.0 if body in self.opaque_bodies else _PARTICLE_DEFAULT_OPACITY
         )
         if is_new_actor:
-            actor.SetVisibility(body not in self.hidden)
+            actor.SetVisibility(self._particles_visible(body))
         self._refresh_particle_mesh(body)
         if body in self.sphere_splats:
             try:
@@ -765,7 +767,7 @@ class ParticleVisibility:
                 and actor is not None
                 and bool(actor.GetVisibility())
             )
-        return body not in self.hidden
+        return self._particles_visible(body)
 
     def _remove_vector_actor(self, body: str) -> None:
         actor = self.vector_actors.pop(body, None)
@@ -1270,7 +1272,7 @@ class ParticleVisibility:
 
         mapper.SetInputData(glyph_poly)
         mapper.Modified()
-        actor.SetVisibility(True)
+        actor.SetVisibility(self.shape_visibility.get(f"shape:{body}", True))
         actor.GetProperty().SetOpacity(1.0)
 
         colour_mode = self.vector_colour_modes.get(body, _DEFAULT_VECTOR_COLOUR_MODE)
@@ -1282,7 +1284,7 @@ class ParticleVisibility:
         else:
             shares_particle_bar = (
                 self.colouring.get(body) == field
-                and body not in self.hidden
+                and self._particles_visible(body)
                 and body in self.scalar_bars
             )
             if shares_particle_bar:
@@ -1315,9 +1317,15 @@ class ParticleVisibility:
             self.hidden.discard(body)
         else:
             self.hidden.add(body)
+        self.refresh_body_visibility(body)
+
+    def _particles_visible(self, body: str) -> bool:
+        return self.shape_visibility.get(f"shape:{body}", True) and body not in self.hidden
+
+    def refresh_body_visibility(self, body: str) -> None:
         actor = self.actors.get(body)
         if actor is not None:
-            actor.SetVisibility(visible)
+            actor.SetVisibility(self._particles_visible(body))
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
         else:
@@ -1339,7 +1347,7 @@ class ParticleVisibility:
         if self.legend is not None:
             for index, body in enumerate(sorted(self.bodies)):
                 colour = _body_colour(body, self.config)
-                scale = 0.75 if body in self.hidden else 1.0
+                scale = 1.0 if self._particles_visible(body) else 0.75
                 self.legend.SetEntryColor(index, *(component * scale for component in colour))
 
     def body_at(self, x: float, y: float) -> str | None:

@@ -87,6 +87,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.plotter: Any | None = None
         self.last_signature: str | None = None
         self._using_background_plotter = False
+        self._preview_visibility: dict[str, bool] = {}
+        self._preview_visualizer: Any | None = None
+        self._preview_path: Path | None = None
         self._preview_spatial_dim: int | None = None
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
@@ -159,6 +162,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_relaxation = False
         self._particle_time_display = None
         self._json_editor = None
+        self._preview_visualizer = None
         self._particle_visibility = None
         self._particle_menu_filter = None
         self._particle_scene_path = None
@@ -1165,13 +1169,15 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 font_size=int(font_size),
                 text_color=text_color,
                 always_visible=True,
-                **entry.get("label_options", {}),
+                show_points=False, **entry.get("label_options", {}),
             )
         except Exception:
             return actor
 
         if new_actor is not None:
             new_actor.SetVisibility(visible)
+        if self._preview_visualizer is not None and entry.get("visibility_keys"):
+            self._preview_visualizer.replace_visibility_actor(actor, new_actor, *entry["visibility_keys"])
         entry["actor"] = new_actor
         return new_actor
 
@@ -1690,11 +1696,15 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         from sphinxsim.visualization.preview import ConfigVisualizer
 
+        if self._preview_path != resolved_config_path:
+            self._preview_visibility = {}
+        self._preview_path = resolved_config_path
         visualizer = ConfigVisualizer(
             config,
             PROJECT_ROOT,
             config_path=resolved_config_path,
             off_screen=False,
+            visibility=self._preview_visibility,
         )
 
         ndim = visualizer._spatial_dim()
@@ -1811,6 +1821,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if draw_sidebar is not None:
                 draw_sidebar(self.plotter)
             visualizer._populate_plotter(self.plotter, vtp_dir, latest_particle_vtps)
+            self._preview_visualizer = visualizer
+            visualizer.install_visibility_controls(self.plotter)
             if self._particle_visibility is not None:
                 config_signature = json.dumps(
                     config.model_dump(exclude_none=True), sort_keys=True
@@ -1826,6 +1838,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._particle_visibility.set_scene(
                     ("preview", self._particle_scene_generation), config, visualizer.legend_actor
                 )
+                self._particle_visibility.shape_visibility = self._preview_visibility
+                visualizer.particle_visibility = self._particle_visibility
                 for body_name in sorted(latest_particle_vtps):
                     actor = self.plotter.renderer.actors.get(f"particle-preview-{body_name}")
                     if actor is not None:

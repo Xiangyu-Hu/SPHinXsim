@@ -1,0 +1,23 @@
+{
+  "simulation_type": "fluid_dynamics",
+  "geometries": {
+    "global_resolution": {"particle_spacing": 0.1},
+    "shapes": [
+      {"name": "Outer", "type": "bounding_box", "lower_bound": [-2.0, -2.0, -2.0], "upper_bound": [2.0, 2.0, 2.0]},
+      {"name": "Inner", "type": "bounding_box", "lower_bound": [-1.5, -1.5, -1.5], "upper_bound": [1.5, 1.5, 1.5]},
+      {"name": "Wall", "type": "complex_shape", "sub_shapes": ["Outer", "Inner"], "operations": ["union", "subtraction"]},
+      {"name": "Liquid", "type": "bounding_box", "lower_bound": [-1.0, -1.0, -1.0], "upper_bound": [1.0, 1.0, 0.0]}
+    ],
+    "oriented_boxes": [
+      {"name": "InspectionRegion", "type": "region", "half_size": [0.2, 1.0, 1.0], "transform": {"translation": [2.4, 0.0, 0.0], "rotation_angle": 0.0, "rotation_axis": [0.0, 0.0, 1.0]}}
+    ]
+  },
+  "particle_generation": {
+    "bodies": [{"name": "Liquid"}, {"name": "Wall", "solid_body": {}}],
+    "relaxation_parameters": {"total_iterations": 1}
+  },
+  "fluid_bodies": [{"name": "Liquid", "material": {"type": "weakly_compressible_fluid", "density": 1000.0}}],
+  "solid_bodies": [{"name": "Wall", "material": {"type": "rigid_body"}}],
+  "gravity": [0.0, 0.0, -9.81],
+  "solver_parameters": {"end_time": 0.002, "output_interval": 0.001, "fluid_dynamics": {"acoustic_cfl": 0.6, "advection_cfl": 0.25}}
+}

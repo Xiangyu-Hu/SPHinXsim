@@ -50,10 +50,89 @@ In the Qt-backed shell Preview and desktop session:
 * Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). *(These annotation-to-tree links are not currently connected in the Workbench.)*
 * Right-clicking an annotation opens **Show annotation** to toggle its visibility. Drag a label to reposition it within the projected bounds of its annotated object. Visibility and position are retained when the same preview is rebuilt.
 
-### Two-Tier Geometry Strategy
+## Composite surfaces and offset references
+
+The visibility list distinguishes reference surfaces, empty geometry and
+unavailable surfaces, including auxiliary shapes. Hover an unavailable item to
+read its native diagnostic; an enabled checkbox alone does not mean a surface
+could be drawn.
+
+`complex_shape` exports the final filled region in 2D and the final boundary
+mesh in 3D for ordered union/subtraction of disjoint or strictly contained
+components. Internal union faces are omitted; subtraction cavities have inward
+facing boundary triangles. The 2D path reuses the native polygon operations and
+hole-aware triangulator. The 3D path selects component mesh boundaries without
+volumetric sampling or a mandatory C++ VTK dependency.
+
+Partially intersecting, touching, coincident, open or inconsistently oriented
+3D component surfaces are not supported by this exporter. Relation checks have
+bounded work; unsupported or over-budget surfaces produce a diagnostic rather
+than a misleading mesh. Display failure does not change the solver geometry or
+cancel particle generation. This is not a general CAD validator or repair tool.
+
+`extrude_shape` means a surface offset, not directional CAD extrusion. Its
+preview shows the **original reference surface**, with the resolved offset
+thickness and direction. The original shape name remains stable. Positive
+thickness expands, negative thickness contracts, and `"boundary"` resolves to
+four particle spacings. Finite integer and floating-point thickness values are
+accepted; numeric strings, booleans and arbitrary strings are rejected.
+The configuration compiler also accepts explicit length quantities such as
+`{"value": 10, "unit": "cm"}` for thickness. `expanded_box` instead enlarges
+a box on each side and must not be substituted for a general normal offset.
+
+Actual offset geometry still comes from the existing level-set particle
+generation/relaxation algorithm. A composite depending on an offset also displays
+an explicitly labelled construction reference; for example,
+`extrude(STL) - STL` is not presented as a resolved wall mesh. Use particle preview
+to inspect the actual wall. This change does not accelerate level-set generation.
+
+The build writes `geometry-surfaces.json` beside the `Shape<Name>.vtp` files.
+Entries use `representation: "actual"`, `"reference"` or `"unsupported"`, with
+an optional diagnostic `message`, offset `original`/`thickness`, or `empty: true`
+for a resolved empty region. Coordinates and thickness use the existing physical
+length scaling. Copy this metadata together with the VTPs when consuming native
+geometry outside the preview; a VTP filename alone cannot certify a final offset
+surface. `actual` describes the input mesh representation, not a guarantee of
+physical accuracy or an exact analytic curved surface.
+
+Runtime geometry export preserves these optional fields. Reference surfaces are
+excluded from solid-penetration checks and reported as unavailable for that
+check. Legacy output without the metadata remains readable under its previous
+contract; it does not become newly certified by the absence of a reference flag.
+
+### Visibility
+
+The persistent Qt preview has a **Visibility** dock with an individual checkbox
+for each body, auxiliary shape and oriented box. Hiding an item also hides its
+associated in-scene annotations. Construction-only inputs are initially hidden
+when a final body uses them; they remain available in the dock. Plain PyVista
+windows provide per-item checkboxes instead. Screenshot mode does not add these
+interactive controls.
+
+Refreshing the same configuration in the persistent window preserves camera and
+visibility choices by stable shape/region name. New items receive defaults;
+loading another configuration starts fresh choices. Visibility does not edit the
+configuration, regenerate particles or affect computation. In particle mode,
+body checkboxes control their particles without resurrecting hidden geometry.
+Live particle updates preserve those choices as actors are replaced.
+
+### Reproducible hollow-container example
+
+```bash
+sphinxsim preview examples/surface_visualization/hollow-box.json
+sphinxsim preview examples/surface_visualization/hollow-box.json --screenshot hollow-box.png
+```
+
+The example subtracts an explicitly defined inner box from an outer box. Its
+hollow surface is independent of offset references. In the persistent window,
+hide `Liquid` to inspect the cavity and toggle `InspectionRegion` to verify that
+the region and its label disappear together. Use `--with-particles` separately to
+inspect particle distribution; it can take longer than geometry preview.
+
+### Native geometry sources
 
 1. **VTP geometry (preferred)**: Passes the configuration to `SPHSimulation.buildGeometries()`, which writes `Shape<Name>.vtp` files under `.build-temp/preview_geometry/output/` for exact meshes (rotations, multipolygons, STL/OBJ meshes).
-2. **Bounds fallback**: For shapes that do not emit VTP meshes (notably boolean `complex_shape` compositions), the visualizer queries `getShapeBounds()` from C++ and renders axis-aligned bounds for constituent sub-shapes.
+2. **Bounds fallback**: Primitive shapes without a VTP can use the C++ bounds. Derived shapes require a native surface.
 
 | Shape Type | VTP Written by C++? |
 | --- | --- |
@@ -62,7 +141,7 @@ In the Qt-backed shell Preview and desktop session:
 | `expanded_box` | Yes |
 | `multipolygon` (2D) | Yes |
 | `triangle_mesh` (3D) | Yes |
-| `complex_shape` | No (sub-shapes rendered via bounds) |
+| `complex_shape` | Yes for supported disjoint or strictly contained components |
 
 If geometry generation fails or a shape produces neither a VTP mesh nor bounds, `preview` exits with an explicit error instead of displaying a misleading partial scene.
 

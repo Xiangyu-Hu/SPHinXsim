@@ -1,7 +1,7 @@
 """Qt editor boundary tests plus opt-in real rendering and process tests.
 
 The editor tests use a real QMainWindow and native property editor with a
-renderer facade except for the opt-in real-label rendering test.
+renderer facade. Opt-in tests below exercise real native rendering and process boundaries.
 """
 import base64
 import json
@@ -484,6 +484,9 @@ def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatc
     actor = Actor()
 
     class Visualizer:
+        def install_visibility_controls(self, plotter):
+            pass
+
         def __init__(self, *args, **kwargs):
             self.preview_element_actors = {"gravity": {"annotation": [actor]}}
 
@@ -988,6 +991,35 @@ def test_human_edits_invalidate_old_commands_and_native_save_really_persists(edi
     assert json.loads(path.read_text())["geometries"]["global_resolution"]["particle_spacing"] == .07
 
 
+def test_native_offset_editor_saves_numbers_and_boundary_without_overwriting_invalid_input(editor):
+    app, runtime, session, path = editor
+    payload = json.loads(path.read_text())
+    shapes = payload["geometries"]["shapes"]
+    shapes.append({"name": "Offset", "type": "extrude_shape", "original": shapes[0]["name"], "thickness": "boundary"})
+    config = SimulationConfig(**payload)
+    session.save(path, config)
+    runtime._json_editor["refresh"](config, path, False)
+    for text, expected in [("-0.2", -.2), ("boundary", "boundary"), ("true", "boundary")]:
+        tree = runtime._json_editor["tree"]
+        iterator = QtWidgets.QTreeWidgetItemIterator(tree)
+        field = None
+        while iterator.value():
+            item = iterator.value()
+            if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == f"geometries.shapes.{len(shapes) - 1}.thickness":
+                tree.scrollToItem(item)
+                field = tree.itemWidget(item, 1)
+                break
+            iterator += 1
+        assert field is not None
+        field.setFocus()
+        QtTest.QTest.keySequence(field, QtGui.QKeySequence.StandardKey.SelectAll)
+        QtTest.QTest.keyClicks(field, text)
+        QtTest.QTest.keySequence(field, QtGui.QKeySequence.StandardKey.Save)
+        app.processEvents()
+        assert json.loads(path.read_text())["geometries"]["shapes"][-1]["thickness"] == expected
+    assert runtime._json_editor["is_dirty"]()
+
+
 def test_stopping_an_automation_does_not_cancel_jobs_or_prevent_human_editing(editor):
     _, runtime, session, path = editor
     observed = session.status()
@@ -1086,3 +1118,104 @@ def test_real_native_desktop_process_renders_verified_geometry_and_captures_png(
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh(tmp_path, monkeypatch):
+    if os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1":
+        pytest.skip("Set SPHINXSIM_DESKTOP_TESTS=1 with a working Qt/OpenGL display")
+    pytest.importorskip("pyvista")
+    pytest.importorskip("PySide6")
+    from qtpy import QtCore, QtTest, QtWidgets
+    import numpy as np
+    from sphinxsim import cli
+    from sphinxsim.bindings.loader import load_sphinxsys_core_nd
+    load_sphinxsys_core_nd(2)
+    from sphinxsim.config.schemas import SimulationConfig
+    monkeypatch.setattr(cli, "PROJECT_ROOT", tmp_path)
+    payload = json.loads((Path(__file__).parents[2] / "examples/surface_visualization/hollow-box.json").read_text())
+    for shape in payload["geometries"]["shapes"]:
+        for bound in ("lower_bound", "upper_bound"):
+            if bound in shape:
+                shape[bound] = shape[bound][:2]
+    region = payload["geometries"]["oriented_boxes"][0]
+    region["half_size"] = region["half_size"][:2]
+    region["transform"]["translation"] = region["transform"]["translation"][:2]
+    region["transform"].pop("rotation_axis")
+    payload["gravity"] = [0., -9.81]
+    payload["geometries"]["shapes"] += [
+        {"name": "Crossing", "type": "bounding_box", "lower_bound": [1., 1.], "upper_bound": [3., 3.]},
+        {"name": "Unavailable", "type": "complex_shape", "sub_shapes": ["Outer", "Crossing"], "operations": ["union", "subtraction"]},
+        {"name": "Empty", "type": "complex_shape", "sub_shapes": ["Inner", "Outer"], "operations": ["union", "subtraction"]},
+        {"name": "Offset", "type": "extrude_shape", "original": "Outer", "thickness": .1},
+    ]
+    config = SimulationConfig(**payload)
+    path = tmp_path / "config.json"
+    saved = config.model_dump_json(exclude_none=True)
+    path.write_text(saved)
+    runtime = cli._ShellPreviewRuntime()
+    try:
+        assert runtime.show_or_update(config, resolved_config_path=path, with_particles=False) == 0
+        plotter = runtime.plotter
+        visualizer = runtime._preview_visualizer
+        app = QtWidgets.QApplication.instance()
+        app.processEvents()
+        tree = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility").widget()
+        rows = {tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole): tree.topLevelItem(i)
+                for i in range(tree.topLevelItemCount())}
+        # A visible auxiliary shape must explain why no mesh is drawn, rather
+        # than making unsupported output indistinguishable from an empty result.
+        assert "surface unavailable" in rows["shape:Unavailable"].text(0)
+        assert "Intersecting or touching" in rows["shape:Unavailable"].toolTip(0)
+        assert "empty geometry" in rows["shape:Empty"].text(0)
+        assert "reference surface" in rows["shape:Offset"].text(0)
+
+        def toggle(key):
+            dock = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
+            tree = dock.widget()
+            row = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount())
+                       if tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole) == key)
+            tree.scrollToItem(row)
+            tree.setCurrentItem(row)
+            tree.setFocus()
+            QtTest.QTest.keyClick(tree, QtCore.Qt.Key.Key_Space)
+            app.processEvents()
+
+        key = "box:InspectionRegion"
+        toggle(key)
+        actors = [actor for actor, keys in visualizer._visibility_actors if key in keys]
+        assert len(actors) >= 2  # Region surface and its annotation disappear together.
+        assert not any(actor.GetVisibility() for actor in actors)
+        toggle("shape:Wall")
+        wall_actors = [actor for actor, keys in visualizer._visibility_actors if "shape:Wall" in keys]
+        assert wall_actors and not any(actor.GetVisibility() for actor in wall_actors)
+        plotter.camera.azimuth += 25
+        camera = np.array(list(plotter.camera_position))
+        assert runtime.show_or_update(config, resolved_config_path=path, with_particles=False, force=True) == 0
+        refreshed = runtime._preview_visualizer
+        for hidden in (key, "shape:Wall"):
+            assert not any(actor.GetVisibility() for actor, keys in refreshed._visibility_actors if hidden in keys)
+        np.testing.assert_allclose(list(plotter.camera_position), camera)
+        assert path.read_text() == saved
+        toggle(key)
+        assert all(actor.GetVisibility() for actor, keys in refreshed._visibility_actors if key in keys)
+        assert not any(actor.GetVisibility() for actor, keys in refreshed._visibility_actors if "shape:Wall" in keys)
+        # The desktop's verified-job path must consume the same representation
+        # metadata and visibility choices as a direct shell preview.
+        session = Session(tmp_path, "config.json", runtime)
+        observed = session.status()
+        session.handle({"operation": "preview", "instance_id": observed["instance_id"], "version": observed["version"],
+                        "expected_hash": observed["saved_hash"], "automation_id": "surface-test", "submission_id": str(uuid.uuid4())})
+        deadline = time.monotonic() + 30
+        while session.manifest is None and time.monotonic() < deadline:
+            session.refresh_result()
+            app.processEvents()
+            time.sleep(.05)
+        assert session.manifest is not None, session.jobs.status(session.reference["job_id"])
+        verified = runtime._preview_visualizer
+        assert verified._surface_representations["Wall"]["representation"] == "actual"
+        np.testing.assert_allclose(list(plotter.camera_position), camera)
+        assert not any(actor.GetVisibility() for actor, keys in verified._visibility_actors if "shape:Wall" in keys)
+        toggle("shape:Wall")
+        assert all(actor.GetVisibility() for actor, keys in verified._visibility_actors if "shape:Wall" in keys)
+    finally:
+        runtime.close()

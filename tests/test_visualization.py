@@ -1271,7 +1271,7 @@ class TestPreviewViewMode:
         from sphinxsim.visualization.preview import ConfigVisualizer
 
         viz = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
-        plotter = MagicMock()
+        plotter = MagicMock(app_window=None)
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace(Plotter=lambda **kwargs: plotter))
         monkeypatch.setattr(viz, "_spatial_dim", lambda: ndim)
         monkeypatch.setattr(viz, "_try_build_geometries", lambda *args, **kwargs: None)
@@ -2482,7 +2482,8 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         plotter.add_mesh.assert_not_called()
 
-    def test_shell_live_and_replay_frames_keep_particle_visibility(self, tmp_path, fluid_config):
+    @pytest.mark.parametrize("hidden_by", ["particle menu", "body visibility"])
+    def test_shell_live_and_replay_frames_keep_particle_visibility(self, tmp_path, fluid_config, hidden_by):
         from sphinxsim import cli as cli_mod
         from sphinxsim.visualization.particle_visibility import ParticleVisibility
 
@@ -2491,7 +2492,10 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         plotter.add_mesh.side_effect = actors
         visibility = ParticleVisibility(plotter)
         visibility.set_scene("run", fluid_config)
-        visibility.hidden.add("WaterBody")
+        if hidden_by == "particle menu":
+            visibility.hidden.add("WaterBody")
+        else:
+            visibility.shape_visibility["shape:WaterBody"] = False
         runtime = cli_mod._ShellPreviewRuntime()
         runtime.plotter = plotter
         runtime._particle_visibility = visibility
@@ -2795,6 +2799,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
                 return None
 
+            def install_visibility_controls(self, plotter):
+                return None
+
             def _configure_default_view(self, plotter, ndim):
                 return None
 
@@ -2870,6 +2877,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                 pass
 
         class FakeVisualizer:
+            def install_visibility_controls(self, plotter):
+                pass
+
             used_cpp_bounds = False
             legend_actor = None
 
@@ -2940,13 +2950,16 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         class FakeVisualizer:
             used_cpp_bounds = False
 
-            def __init__(self, _config, _project_root, *, config_path, off_screen):
+            def __init__(self, _config, _project_root, *, config_path, off_screen, visibility):
                 visualizer_paths.append(config_path)
 
             def _spatial_dim(self):
                 return 2
 
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
+                return None
+
+            def install_visibility_controls(self, plotter):
                 return None
 
             def _configure_default_view(self, plotter, ndim):
@@ -2998,6 +3011,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         new_config.write_text("{}", encoding="utf-8")
 
         class FakeVisualizer:
+            def install_visibility_controls(self, plotter):
+                pass
+
             legend_actor = None
 
             def __init__(self, *_args, **_kwargs):
@@ -3110,6 +3126,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                 return 2
 
             def _populate_plotter(self, plotter, vtp_dir, latest_particle_vtps):
+                return None
+
+            def install_visibility_controls(self, plotter):
                 return None
 
             def _configure_default_view(self, plotter, ndim):
@@ -3517,6 +3536,7 @@ class TestScreenshot:
         cfg = SimulationConfig(**_minimal_fluid_config())
 
         class WidgetlessPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, mesh, **kwargs):
@@ -3673,6 +3693,7 @@ class TestScreenshot:
         show_calls: list[int] = []
 
         class ShowMockPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, mesh, **kwargs):
@@ -3743,6 +3764,7 @@ class TestScreenshot:
         cfg = SimulationConfig(**_minimal_fluid_config())
 
         class CacheRefreshPlotter:
+            app_window = None
             window_size = (800, 600)
 
             def add_mesh(self, *args, **kwargs):
@@ -4450,7 +4472,7 @@ class TestOrientedBoxArrowGlyphs:
         class _TrackingPlotter(_FakePlotter):
             def add_mesh(self, mesh, **kwargs):
                 super().add_mesh(mesh, **kwargs)
-                return SimpleNamespace(mesh=mesh, kwargs=kwargs)
+                return SimpleNamespace(mesh=mesh, kwargs=kwargs, SetVisibility=MagicMock())
 
         plotter = _TrackingPlotter()
         with patch.dict(sys.modules, {"pyvista": _FakePyVista}):

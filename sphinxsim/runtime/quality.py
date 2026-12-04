@@ -64,6 +64,10 @@ class Quality:
         from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
         locators = []
         for item in self.geometry:
+            if item.get("representation") in ("reference", "unsupported"):
+                if item["id"] in self.solid:
+                    self.unavailable.add("solid_penetration: surface is " + item["representation"] + ": " + item["id"])
+                continue
             if item["id"] not in self.solid or "indices" not in item:
                 continue
             points = np.fromfile(self.directory / item["positions"]["file"], dtype="<f4").reshape(-1, 3)

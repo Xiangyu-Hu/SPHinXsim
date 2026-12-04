@@ -29,7 +29,10 @@ def delete_value_at_path(payload: Any, path: tuple[Any, ...]) -> None:
     del value_at_path(payload, path[:-1])[path[-1]]
 
 
-def parse_field_value(original: Any, raw: Any) -> Any:
+def parse_field_value(original: Any, raw: Any, path: tuple = ()) -> Any:
+    if len(path) == 4 and path[:2] == ("geometries", "shapes") and path[-1] == "thickness":
+        text = str(raw).strip()
+        return "boundary" if text == "boundary" else json.loads(text)
     if isinstance(original, bool):
         return bool(raw)
     if isinstance(original, int):

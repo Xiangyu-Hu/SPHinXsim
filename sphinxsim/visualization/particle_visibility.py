@@ -245,6 +245,8 @@ class ParticleVisibility:
         self.inverted_clip_bodies: set[str] = set()
         self._point_mappers: dict[str, tuple[Any, Any]] = {}
         self._particle_meshes: dict[str, Any] = {}
+        self.thresholds: dict[str, tuple[str, float, float]] = {}
+        self._threshold_warnings: set[tuple[str, str]] = set()
         self.scalar_bars: dict[str, Any] = {}
         self.scalar_bar_keys: dict[str, VariableKey] = {}
         self.scalar_bar_titles: dict[VariableKey, Any] = {}
@@ -290,6 +292,8 @@ class ParticleVisibility:
             self.clip_origins.clear()
             self.clip_normals.clear()
             self.inverted_clip_bodies.clear()
+            self.thresholds.clear()
+            self._threshold_warnings.clear()
             self._point_mappers.clear()
             self._particle_meshes.clear()
             self._colour_warnings.clear()
@@ -476,12 +480,33 @@ class ParticleVisibility:
 
     def _filtered_particle_mesh(self, body: str) -> Any:
         mesh = self._particle_meshes.get(body)
-        if mesh is None or body not in self.clipped_bodies:
+        threshold = self.thresholds.get(body)
+        if mesh is None or (body not in self.clipped_bodies and threshold is None):
             return mesh
         points = np.asarray(mesh.points, dtype=float)
-        origin, normal, inverted = self.clip_plane_settings(body)
-        signed_distance = (points - np.asarray(origin)) @ np.asarray(normal)
-        keep = signed_distance >= 0 if inverted else signed_distance <= 0
+        keep = np.ones(len(points), dtype=bool)
+        if body in self.clipped_bodies:
+            origin, normal, inverted = self.clip_plane_settings(body)
+            signed_distance = (points - np.asarray(origin)) @ np.asarray(normal)
+            keep &= signed_distance >= 0 if inverted else signed_distance <= 0
+        if threshold is not None:
+            field, low, high = threshold
+            source_values = mesh.point_data.get(field)
+            if source_values is None:
+                self._warn_missing_threshold_field(body, field)
+            else:
+                values = np.asarray(source_values)
+                if (
+                    values.ndim == 1
+                    and len(values) == len(points)
+                    and np.issubdtype(values.dtype, np.number)
+                    and not np.issubdtype(values.dtype, np.complexfloating)
+                ):
+                    values = values.astype(float)
+                    keep &= np.isfinite(values) & (values >= low) & (values <= high)
+                    self._threshold_warnings.discard((body, field))
+                else:
+                    self._warn_missing_threshold_field(body, field)
         import pyvista as pv
 
         filtered = pv.PolyData(points[keep])
@@ -490,6 +515,64 @@ class ParticleVisibility:
         for name, values in mesh.field_data.items():
             filtered.field_data[name] = np.asarray(values)
         return filtered
+
+    def thresholdable_fields(self, body: str) -> dict[str, tuple[float, float]]:
+        """Return finite min/max values for numeric scalar particle arrays."""
+        mesh = self._particle_meshes.get(body)
+        if mesh is None:
+            return {}
+        fields: dict[str, tuple[float, float]] = {}
+        for name, values in mesh.point_data.items():
+            if name.startswith(("_sphinxsim_colour_", "_sphinxsim_vector_")):
+                continue
+            array = np.asarray(values)
+            if (
+                array.ndim != 1
+                or not np.issubdtype(array.dtype, np.number)
+                or np.issubdtype(array.dtype, np.complexfloating)
+            ):
+                continue
+            finite = array[np.isfinite(array)]
+            if finite.size:
+                fields[name] = (float(np.min(finite)), float(np.max(finite)))
+        return dict(sorted(fields.items()))
+
+    def _warn_missing_threshold_field(self, body: str, field: str) -> None:
+        warning = (body, field)
+        if warning not in self._threshold_warnings:
+            logger.warning(
+                "Particle threshold field %r is unavailable for %s; showing available particles",
+                field,
+                body,
+            )
+            self._threshold_warnings.add(warning)
+
+    def set_threshold(
+        self, body: str, field: str, minimum: float, maximum: float
+    ) -> None:
+        fields = self.thresholdable_fields(body)
+        if body not in self.bodies or field not in fields:
+            raise ValueError(f"Scalar particle field {field!r} is unavailable for {body!r}")
+        try:
+            low, high = float(minimum), float(maximum)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Particle threshold bounds must be numeric") from exc
+        if not np.isfinite(low) or not np.isfinite(high):
+            raise ValueError("Particle threshold bounds must be finite")
+        if low > high:
+            raise ValueError("Particle threshold minimum must not exceed its maximum")
+        self.thresholds[body] = (field, low, high)
+        self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def clear_threshold(self, body: str) -> None:
+        self.thresholds.pop(body, None)
+        self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
 
     def _refresh_particle_mesh(self, body: str) -> None:
         entry = self._point_mappers.get(body)
@@ -2040,6 +2123,84 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     QtWidgets.QMessageBox.warning(widget, "Particle clipping", str(exc))
 
             configure_action.triggered.connect(configure_clip_plane)
+            threshold_fields = controller.thresholdable_fields(body)
+            threshold_action = self.menu.addAction("Threshold view...")
+            threshold_action.setObjectName("sphinxsim-particle-threshold")
+            threshold_action.setEnabled(bool(threshold_fields))
+
+            def configure_threshold() -> None:
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                fields = controller.thresholdable_fields(body)
+                if not fields:
+                    return
+                current = controller.thresholds.get(body)
+                dialog = QtWidgets.QDialog(widget)
+                dialog.setObjectName("sphinxsim-particle-threshold-dialog")
+                dialog.setWindowTitle(f"Threshold particles: {body}")
+                layout = QtWidgets.QFormLayout(dialog)
+                field_choice = QtWidgets.QComboBox(dialog)
+                field_choice.setObjectName("sphinxsim-particle-threshold-field")
+                for name in fields:
+                    field_choice.addItem(name)
+                if current is not None and current[0] in fields:
+                    field_choice.setCurrentText(current[0])
+
+                minimum = QtWidgets.QDoubleSpinBox(dialog)
+                minimum.setObjectName("sphinxsim-particle-threshold-minimum")
+                minimum.setDecimals(12)
+                minimum.setRange(-1e100, 1e100)
+                maximum = QtWidgets.QDoubleSpinBox(dialog)
+                maximum.setObjectName("sphinxsim-particle-threshold-maximum")
+                maximum.setDecimals(12)
+                maximum.setRange(-1e100, 1e100)
+
+                def set_bounds(field: str) -> None:
+                    low, high = fields[field]
+                    if current is not None and current[0] == field:
+                        low, high = current[1], current[2]
+                    minimum.setValue(low)
+                    maximum.setValue(high)
+
+                field_choice.currentTextChanged.connect(set_bounds)
+                set_bounds(field_choice.currentText())
+                layout.addRow("Scalar field", field_choice)
+                layout.addRow("Minimum (inclusive)", minimum)
+                layout.addRow("Maximum (inclusive)", maximum)
+                buttons = QtWidgets.QDialogButtonBox(
+                    QtWidgets.QDialogButtonBox.StandardButton.Ok
+                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+                    parent=dialog,
+                )
+                buttons.accepted.connect(dialog.accept)
+                buttons.rejected.connect(dialog.reject)
+                layout.addRow(buttons)
+                from sphinxsim.json_editor.editor import _set_windows_dark_title_bar
+
+                _set_windows_dark_title_bar(dialog)
+                if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                    return
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                try:
+                    controller.set_threshold(
+                        body,
+                        field_choice.currentText(),
+                        minimum.value(),
+                        maximum.value(),
+                    )
+                except ValueError as exc:
+                    QtWidgets.QMessageBox.warning(widget, "Particle threshold", str(exc))
+
+            threshold_action.triggered.connect(configure_threshold)
+            if body in controller.thresholds:
+                clear_threshold = self.menu.addAction("Clear threshold")
+                clear_threshold.setObjectName("sphinxsim-particle-threshold-clear")
+                clear_threshold.triggered.connect(
+                    lambda: controller.clear_threshold(body)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
             representation = self.menu.addMenu("Representation")
             representation.setObjectName("sphinxsim-particle-representation")
             representation_group = QtGui.QActionGroup(representation)

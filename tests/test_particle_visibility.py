@@ -84,6 +84,62 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
             app.processEvents()
             assert event_filter.menu.isVisible()
             assert event_filter.menu.parentWidget() is window
+            if show_menu == event_filter._show_menu:
+                threshold = next(
+                    (
+                        action
+                        for action in event_filter.menu.actions()
+                        if action.objectName() == "sphinxsim-particle-threshold"
+                    ),
+                    None,
+                )
+                assert threshold is not None and threshold.isEnabled()
+                dialog_state = {}
+
+                def inspect_threshold_dialog():
+                    dialog = app.activeModalWidget()
+                    assert dialog is not None
+                    field = dialog.findChild(
+                        QtWidgets.QComboBox, "sphinxsim-particle-threshold-field"
+                    )
+                    minimum = dialog.findChild(
+                        QtWidgets.QDoubleSpinBox, "sphinxsim-particle-threshold-minimum"
+                    )
+                    maximum = dialog.findChild(
+                        QtWidgets.QDoubleSpinBox, "sphinxsim-particle-threshold-maximum"
+                    )
+                    assert field is not None and field.currentText() == "Temperature"
+                    assert minimum is not None and maximum is not None
+                    minimum.setValue(5.0)
+                    maximum.setValue(10.0)
+                    dialog_state["bounds"] = (minimum.value(), maximum.value())
+                    dialog.accept()
+
+                QtCore.QTimer.singleShot(0, inspect_threshold_dialog)
+                threshold.trigger()
+                assert dialog_state["bounds"] == (5.0, 10.0)
+                assert controller.thresholds["GranularBody"] == (
+                    "Temperature",
+                    5.0,
+                    10.0,
+                )
+                assert actor.GetMapper().GetInput().GetNumberOfPoints() == 6
+                event_filter.menu.close()
+                event_filter._show_menu(
+                    "GranularBody", position, controller.scene_key
+                )
+                clear_threshold = next(
+                    (
+                        action
+                        for action in event_filter.menu.actions()
+                        if action.objectName() == "sphinxsim-particle-threshold-clear"
+                    ),
+                    None,
+                )
+                assert clear_threshold is not None
+                clear_threshold.trigger()
+                assert "GranularBody" not in controller.thresholds
+                assert actor.GetMapper().GetInput().GetNumberOfPoints() == mesh.n_points
             event_filter.menu.close()
             app.processEvents()
         assert not any("must be a top level window" in message for message in messages)

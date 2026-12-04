@@ -471,6 +471,49 @@ def test_particle_splat_selection_survives_live_and_replay(fluid_config, tmp_pat
         plotter.close()
 
 
+def test_particle_threshold_filters_scalar_range_and_clears(fluid_config):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    mesh = pv.PolyData(
+        np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], dtype=float)
+    )
+    mesh.point_data["Pressure"] = [0.0, 1.0, 2.0, 3.0]
+    mesh.point_data["Velocity"] = [
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [2.0, 0.0],
+        [3.0, 0.0],
+    ]
+    plotter = pv.Plotter(off_screen=True)
+    controller = ParticleVisibility(plotter)
+    controller.set_scene("threshold-run", fluid_config)
+    try:
+        actor = plotter.add_mesh(mesh, name="particle-preview-WaterBody", style="points")
+        controller.add_actor("WaterBody", actor, mesh, initialized=True)
+
+        assert controller.thresholdable_fields("WaterBody") == {"Pressure": (0.0, 3.0)}
+        controller.set_threshold("WaterBody", "Pressure", 1.0, 2.0)
+        filtered = actor.GetMapper().GetInput()
+        assert filtered.GetNumberOfPoints() == 2
+        assert np.asarray(filtered.points)[:, 0].tolist() == [1.0, 2.0]
+        assert np.asarray(filtered.point_data["Pressure"]).tolist() == [1.0, 2.0]
+
+        controller.set_clip_plane("WaterBody", (1.5, 0.0, 0.0), (1.0, 0.0, 0.0))
+        controller.set_clipping("WaterBody", True)
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 1
+        controller.set_clipping("WaterBody", False)
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 2
+
+        controller.clear_threshold("WaterBody")
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 4
+        with pytest.raises(ValueError, match="minimum must not exceed"):
+            controller.set_threshold("WaterBody", "Pressure", 3.0, 1.0)
+    finally:
+        plotter.close()
+
+
 @requires_desktop
 def test_particle_rescale_ranges_persist_across_frames_and_reset_with_scene(fluid_config):
     np = pytest.importorskip("numpy")

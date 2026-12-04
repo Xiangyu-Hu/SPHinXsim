@@ -60,6 +60,7 @@ void SimulationBuilder::buildFluidBodies(
     {
         const std::string name = fb.at("name").get<std::string>();
         SPHBodyConfig &body_config = config_manager.getEntity<SPHBodyConfig>(name);
+        body_config.has_gravity_ = fb.value("has_gravity", true);
         fluid_bodies_config.push_back(&body_config);
 
         Shape &fluid_shape = config_manager.getEntity<Shape>(name);
@@ -93,6 +94,7 @@ void SimulationBuilder::buildContinuumBodies(
     {
         const std::string name = cb.at("name").get<std::string>();
         SPHBodyConfig &body_config = config_manager.getEntity<SPHBodyConfig>(name);
+        body_config.has_gravity_ = cb.value("has_gravity", true);
         continuum_bodies_config.push_back(&body_config);
 
         Shape &shape = config_manager.getEntity<Shape>(name);
@@ -131,6 +133,7 @@ void SimulationBuilder::buildSolidBodies(
     {
         const std::string name = sb.at("name").get<std::string>();
         auto &body_config = config_manager.getEntity<SPHBodyConfig>(name);
+        body_config.has_gravity_ = sb.value("has_gravity", false);
         solid_bodies_config.push_back(&body_config);
         body_config.setStatic();
 
@@ -258,31 +261,37 @@ void SimulationBuilder::buildExternalForceIfPresent(
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     gravity_config.gravity_ = Gravity(scaling_config.jsonToVecd(config_gravity, "Acceleration"));
 
-    auto &fluid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("FluidBodiesConfig");
-    for (const auto &fb : fluid_bodies_config)
+    const auto &fluid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("FluidBodiesConfig");
+    for (const auto *fb : fluid_bodies_config)
     {
+        if (!fb->has_gravity_)
+            continue;
+
         auto &fluid_body = sph_system.getBodyByName<FluidBody>(fb->name_);
         gravity_force.add(&main_methods.template addStateDynamics<GravityForceCK<Gravity>>(
             fluid_body, gravity_config.gravity_));
     }
 
-    auto &continuum_bodies_config = config_manager.getEntity<SPHBodiesConfig>("ContinuumBodiesConfig");
-    for (const auto &cb : continuum_bodies_config)
+    const auto &continuum_bodies_config = config_manager.getEntity<SPHBodiesConfig>("ContinuumBodiesConfig");
+    for (const auto *cb : continuum_bodies_config)
     {
+        if (!cb->has_gravity_)
+            continue;
+
         auto &continuum_body = sph_system.getBodyByName<RealBody>(cb->name_);
         gravity_force.add(&main_methods.template addStateDynamics<GravityForceCK<Gravity>>(
             continuum_body, gravity_config.gravity_));
     }
 
-    if (config_gravity.contains("enabled_solid_bodies"))
+    const auto &solid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("SolidBodiesConfig");
+    for (const auto *sb : solid_bodies_config)
     {
-        for (const auto &sb : config_gravity.at("enabled_solid_bodies"))
-        {
-            std::string name = sb.at("body_name").get<std::string>();
-            auto &solid_body = sph_system.getBodyByName<SolidBody>(name);
-            gravity_force.add(&main_methods.template addStateDynamics<GravityForceCK<Gravity>>(
-                solid_body, gravity_config.gravity_));
-        }
+        if (!sb->has_gravity_)
+            continue;
+
+        auto &solid_body = sph_system.getBodyByName<SolidBody>(sb->name_);
+        gravity_force.add(&main_methods.template addStateDynamics<GravityForceCK<Gravity>>(
+            solid_body, gravity_config.gravity_));
     }
 
     if (gravity_force.hasDynamics())

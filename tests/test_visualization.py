@@ -1993,7 +1993,7 @@ class TestShellPreview:
         assert runtime._pending_simulation is None
         assert not runtime_config_path.exists()
 
-    def test_shell_runtime_starts_replay_when_simulation_finishes(self, tmp_path):
+    def test_shell_runtime_shows_replay_controls_when_simulation_finishes(self, tmp_path):
         from sphinxsim import cli as cli_mod
 
         worker = threading.Thread(target=lambda: None)
@@ -2020,8 +2020,56 @@ class TestShellPreview:
             runtime._refresh_live_particles()
 
         refresh_particle_actors.assert_called_once()
-        replay_animation.assert_called_once_with()
+        replay_animation.assert_called_once_with(_autoplay=False)
         assert runtime._live_run_thread is None
+
+    def test_shell_replay_controls_wait_for_user_to_start_playback(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        class FakeTimer:
+            created = 0
+
+            def __init__(self):
+                type(self).created += 1
+                self.timeout = MagicMock()
+
+            def setInterval(self, _interval):
+                pass
+
+            def start(self):
+                pass
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._using_background_plotter = True
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        (tmp_path / "WaterBody_1.vtp").touch()
+        timer = FakeTimer
+        ensure_toolbar = MagicMock()
+
+        with patch.dict(
+            sys.modules,
+            {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTimer=timer))},
+        ), patch.object(runtime, "_ensure_replay_toolbar", ensure_toolbar):
+            assert runtime.replay_animation(_autoplay=False) == 0
+
+            ensure_toolbar.assert_called_once_with()
+            assert runtime._replay_frames == [
+                (1.0, {"WaterBody": tmp_path / "WaterBody_1.vtp"})
+            ]
+            assert not runtime._live_replay_mode
+            assert runtime._live_playback_queue == []
+            assert runtime._live_refresh_timer is None
+            assert FakeTimer.created == 0
+
+            assert runtime.replay_play() == 0
+
+        assert runtime._live_replay_mode
+        assert runtime._live_playback_queue == runtime._replay_frames
+        assert runtime._live_refresh_timer is not None
+        assert FakeTimer.created == 1
 
     def test_shell_initialization_displays_real_body_state_without_running(self, tmp_path):
         from sphinxsim import cli as cli_mod

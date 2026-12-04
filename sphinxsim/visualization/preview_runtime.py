@@ -836,7 +836,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._stop_live_refresh()
                 self._live_run_thread = None
                 if self._animation_run_completed:
-                    self.replay_animation()
+                    self.replay_animation(_autoplay=False)
             return
 
         if self._live_replay_mode and not self._live_playback_queue:
@@ -881,8 +881,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         timer.start()
         self._live_refresh_timer = timer
 
-    def replay_animation(self, *, relaxation: bool = False, _automatic: bool = False) -> int:
-        """Open replay controls and play simulation or relaxation snapshots at up to 25 FPS."""
+    def replay_animation(
+        self,
+        *,
+        relaxation: bool = False,
+        _automatic: bool = False,
+        _autoplay: bool = True,
+    ) -> int:
+        """Load simulation or relaxation snapshots and optionally play them at up to 25 FPS."""
         def unavailable(message: str) -> int:
             prefix = "⚠️ Relaxation playback unavailable:" if _automatic else "❌"
             print(f"{prefix} {message}", file=sys.stderr)
@@ -957,10 +963,17 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_frames = frames
         self._replay_relaxation = relaxation
         self._replay_index = -1
-        self._live_playback_queue = list(frames)
-        self._live_replay_mode = True
+        self._live_playback_queue = list(frames) if _autoplay else []
+        self._live_replay_mode = _autoplay
         if not _automatic:
             self._ensure_replay_toolbar()
+        if not _autoplay:
+            self._sync_replay_toolbar_ui()
+            print(
+                f"ℹ️ Loaded {len(frames)} particle frames. "
+                "Press Play to start replay."
+            )
+            return 0
         timer = QtCore.QTimer()
         timer.setInterval(round(1000 / _LIVE_PREVIEW_MAX_FPS))
         timer.timeout.connect(self._refresh_live_particles)

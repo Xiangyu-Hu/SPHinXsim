@@ -1470,7 +1470,13 @@ class TestPreviewGeneratedParticles:
     def test_populate_plotter_hides_shapes_when_particles_present(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        viz = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visibility = {"shape:WaterBody": False, "shape:Obsolete": False}
+        viz = ConfigVisualizer(
+            fluid_config,
+            tmp_path,
+            off_screen=True,
+            visibility=visibility,
+        )
         fake_latest = {
             "WaterBody": tmp_path / "WaterBody_0010.vtp",
         }
@@ -1528,6 +1534,12 @@ class TestPreviewGeneratedParticles:
             if call.get("label") == "WaterBody Particles"
         ]
         assert len(particle_mesh_calls) == 1
+        assert viz._visibility_items == {"box:Inlet": "Region: Inlet"}
+        assert visibility == {
+            "shape:WaterBody": False,
+            "shape:WallBoundary": True,
+            "box:Inlet": True,
+        }
 
 
 # ---------------------------------------------------------------------------

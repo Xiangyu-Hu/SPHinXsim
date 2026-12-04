@@ -1161,8 +1161,10 @@ class ConfigVisualizer:
             if shape.original:
                 referenced.add(shape.original)
         self._visibility_items = {}
+        valid_visibility_keys = set()
         for shape in config.geometries.shapes:
             key = f"shape:{shape.name}"
+            valid_visibility_keys.add(key)
             label = ("Body: " if shape.name in body_names else "Shape: ") + shape.name
             representation = self._surface_representations.get(shape.name, {})
             if representation.get("representation") == "unsupported":
@@ -1171,14 +1173,16 @@ class ConfigVisualizer:
                 label += " (empty geometry)"
             elif representation.get("representation") == "reference":
                 label += " (reference surface)"
-            self._visibility_items[key] = label
+            if not hide_shapes:
+                self._visibility_items[key] = label
             self.visibility.setdefault(key, shape.name in body_names or shape.name not in referenced)
         for ob in config.geometries.oriented_boxes:
             key = f"box:{ob.name}"
+            valid_visibility_keys.add(key)
             self._visibility_items[key] = "Region: " + ob.name
             self.visibility.setdefault(key, True)
         for key in list(self.visibility):
-            if key not in self._visibility_items:
+            if key not in valid_visibility_keys:
                 del self.visibility[key]
 
         rendered_shapes: set[str] = set()

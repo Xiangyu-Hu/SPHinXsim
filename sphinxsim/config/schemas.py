@@ -606,6 +606,48 @@ class EnergyRecordingConfig(BaseModel):
     gravity: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
 
 
+class ReducedQuantityRecordingConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1)
+    body: str = Field(..., min_length=1)
+    target: Literal["body", "particle_region", "cell_region"] = "body"
+    oriented_box: Optional[str] = Field(default=None, min_length=1)
+    quantity: Literal[
+        "TotalKineticEnergy",
+        "TotalMechanicalEnergy",
+        "AverageReal",
+        "AverageVecd",
+        "UpperFrontInAxisDirection",
+    ]
+    variable: Optional[str] = Field(default=None, min_length=1)
+    gravity: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
+    axis: Optional[int] = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _quantity_arguments(self) -> "ReducedQuantityRecordingConfig":
+        requires_variable = self.quantity in {
+            "AverageReal",
+            "AverageVecd",
+        }
+        requires_region = self.target in {"particle_region", "cell_region"}
+        if requires_region and self.oriented_box is None:
+            raise ValueError(f"{self.target} reduced quantity target requires oriented_box")
+        if not requires_region and self.oriented_box is not None:
+            raise ValueError("oriented_box is only supported for particle_region or cell_region targets")
+        if self.quantity in {"TotalKineticEnergy", "TotalMechanicalEnergy"} and requires_region:
+            raise ValueError("energy reduced quantities currently require target='body'")
+        if requires_variable and self.variable is None:
+            raise ValueError(f"{self.quantity} reduced quantity requires variable")
+        if not requires_variable and self.variable is not None:
+            raise ValueError(f"{self.quantity} reduced quantity does not accept variable")
+        if self.gravity is not None and self.quantity != "TotalMechanicalEnergy":
+            raise ValueError("gravity is only supported for TotalMechanicalEnergy")
+        if self.axis is not None and self.quantity != "UpperFrontInAxisDirection":
+            raise ValueError("axis is only supported for UpperFrontInAxisDirection")
+        return self
+
+
 class ViscosityConfig(BaseModel):
     Reynolds_number: float = Field(..., gt=0)
 
@@ -1129,6 +1171,7 @@ class SimulationConfig(BaseModel):
     initial_conditions: List[InitialConditionConfig] = Field(default_factory=list)
     extra_state_recording: List[ExtraStateRecordingConfig] = Field(default_factory=list)
     energy_recording: List[EnergyRecordingConfig] = Field(default_factory=list)
+    reduced_quantity_recording: List[ReducedQuantityRecordingConfig] = Field(default_factory=list)
 
     solver_parameters: SolverParametersConfig
     restart: Optional[RestartConfig] = None
@@ -1405,6 +1448,26 @@ class SimulationConfig(BaseModel):
         # Body-constraint references
         real_body_names = {body.name for body in self.continuum_bodies} | {body.name for body in self.solid_bodies}
         solid_body_by_name = {body.name: body for body in self.solid_bodies}
+        recording_body_names = fluid_names | real_body_names
+        quantity_recordings = [*self.energy_recording, *self.reduced_quantity_recording]
+        recording_names = [recording.name for recording in quantity_recordings]
+        if len(recording_names) != len(set(recording_names)):
+            raise ValueError("energy_recording and reduced_quantity_recording names must be unique")
+        for recording in quantity_recordings:
+            if recording.body not in recording_body_names:
+                raise ValueError(
+                    f"recording body '{recording.body}' must reference an existing simulation body"
+                )
+            if (
+                isinstance(recording, ReducedQuantityRecordingConfig)
+                and recording.oriented_box is not None
+                and recording.oriented_box not in oriented_box_names
+            ):
+                raise ValueError(
+                    f"reduced quantity recording oriented_box '{recording.oriented_box}' "
+                    "must reference an existing oriented box"
+                )
+
         for constraint in self.body_constraints:
             if constraint.body_name not in real_body_names:
                 raise ValueError("body_constraints body_name must reference an existing continuum/solid body")
@@ -1435,6 +1498,17 @@ class SimulationConfig(BaseModel):
             dim = len(self.geometries.system_domain.lower_bound)
             if self.gravity is not None and len(self.gravity) != dim:
                 raise ValueError("gravity dimensionality must match geometries.system_domain")
+            for recording in quantity_recordings:
+                if recording.gravity is not None and len(recording.gravity) != dim:
+                    raise ValueError("recording gravity dimensionality must match geometries.system_domain")
+                if (
+                    isinstance(recording, ReducedQuantityRecordingConfig)
+                    and recording.axis is not None
+                    and recording.axis >= dim
+                ):
+                    raise ValueError(
+                        "reduced quantity recording axis must be within geometries.system_domain dimensionality"
+                    )
             for observer in self.observers:
                 for p in observer.positions:
                     if len(p) != dim:

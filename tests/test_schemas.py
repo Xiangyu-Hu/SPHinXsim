@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from sphinxsim.config.schemas import (
     DomainConfig, LogLevel, MultiPolygonEntryConfig, PrimitiveConfig,
-    RelaxationBodyConfig, SimulationConfig,
+    ReducedQuantityRecordingConfig, RelaxationBodyConfig, SimulationConfig,
 )
 
 
@@ -201,6 +201,115 @@ def _make_minimal_continuum_config(**overrides) -> SimulationConfig:
     }
     data.update(overrides)
     return SimulationConfig(**data)
+
+
+@pytest.mark.parametrize(
+    ("quantity", "variable"),
+    [
+        ("TotalKineticEnergy", None),
+        ("TotalMechanicalEnergy", None),
+        ("AverageReal", "Pressure"),
+        ("AverageVecd", "Velocity"),
+    ],
+)
+def test_reduced_quantity_recording_accepts_registered_quantities(quantity, variable):
+    config = ReducedQuantityRecordingConfig(
+        name="RecordedValue",
+        body="WaterBody",
+        quantity=quantity,
+        variable=variable,
+    )
+
+    assert config.quantity == quantity
+    assert config.variable == variable
+
+
+@pytest.mark.parametrize(
+    ("quantity", "payload", "message"),
+    [
+        ("AverageReal", {}, "requires variable"),
+        ("AverageVecd", {"variable": "Velocity", "gravity": [0.0, -9.81]},
+         "gravity is only supported"),
+        ("TotalKineticEnergy", {"variable": "Pressure"}, "does not accept variable"),
+        ("UnknownReducer", {}, "Input should be"),
+    ],
+)
+def test_reduced_quantity_recording_rejects_invalid_arguments(quantity, payload, message):
+    with pytest.raises(ValidationError, match=message):
+        ReducedQuantityRecordingConfig(
+            name="RecordedValue",
+            body="WaterBody",
+            quantity=quantity,
+            **payload,
+        )
+
+
+def test_reduced_quantity_recording_accepts_front_axis_and_rejects_unrelated_axis():
+    config = ReducedQuantityRecordingConfig(
+        name="FreeSurfaceHeight",
+        body="WaterBody",
+        target="cell_region",
+        oriented_box="Probe",
+        quantity="UpperFrontInAxisDirection",
+        axis=1,
+    )
+    assert config.axis == 1
+
+    with pytest.raises(ValidationError, match="axis is only supported"):
+        ReducedQuantityRecordingConfig(
+            name="MeanPressure",
+            body="WaterBody",
+            quantity="AverageReal",
+            variable="Pressure",
+            axis=1,
+        )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"target": "particle_region"},
+        {"target": "cell_region", "oriented_box": "Probe", "quantity": "TotalKineticEnergy"},
+        {"target": "body", "oriented_box": "Probe"},
+    ],
+)
+def test_reduced_quantity_recording_rejects_invalid_region_target(payload):
+    with pytest.raises(ValidationError):
+        config = {
+            "name": "ProbeMean",
+            "body": "WaterBody",
+            "quantity": "AverageReal",
+            "variable": "Pressure",
+        }
+        config.update(payload)
+        ReducedQuantityRecordingConfig(**config)
+
+
+def test_simulation_config_accepts_reduced_quantity_recording_and_validates_body():
+    config = _make_minimal_fluid_config(
+        reduced_quantity_recording=[
+            {
+                "name": "MeanPressure",
+                "body": "WaterBody",
+                "quantity": "AverageReal",
+                "variable": "Pressure",
+            }
+        ]
+    )
+
+    assert config.reduced_quantity_recording[0].quantity == "AverageReal"
+
+    data = config.model_dump(mode="json", exclude_none=True)
+    data["reduced_quantity_recording"][0]["target"] = "cell_region"
+    data["reduced_quantity_recording"][0]["oriented_box"] = "MissingBox"
+    with pytest.raises(ValidationError, match="oriented_box 'MissingBox'"):
+        SimulationConfig.model_validate(data)
+
+    data["reduced_quantity_recording"][0].pop("target")
+    data["reduced_quantity_recording"][0].pop("oriented_box")
+    data["reduced_quantity_recording"][0]["body"] = "MissingBody"
+    with pytest.raises(ValidationError, match="recording body 'MissingBody'"):
+        SimulationConfig.model_validate(data)
 
 
 class TestDomainConfig:

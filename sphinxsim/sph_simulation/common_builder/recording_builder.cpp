@@ -1,7 +1,9 @@
 #include "recording_builder.hpp"
 
 #include "base_body.hpp"
+#include "base_body_part.h"
 #include "base_particles.hpp"
+#include "complex_geometry.h"
 #include "external_force.h"
 #include "general_reduce_ck.hpp"
 #include "io_base.hpp"
@@ -190,10 +192,36 @@ void RecordingBuilder::buildObservationIfPresent(
     }
 }
 //=================================================================================================//
-void RecordingBuilder::buildEnergyRecordingIfPresent(
+template <class LocalReduceMethodType, typename... Args>
+static auto &addScaledReducedQuantityRecorder(
+    MainMethods &main_methods, Real physical_scaling_ref, Args &&...args)
+{
+    return main_methods.template addIODynamics<
+        ScaledReducedQuantityRecording, LocalReduceMethodType>(
+        physical_scaling_ref, std::forward<Args>(args)...);
+}
+//=================================================================================================//
+template <class LocalReduceMethodType, typename... Args>
+static auto &addNamedScaledReducedQuantityRecorder(
+    MainMethods &main_methods, Real physical_scaling_ref,
+    const std::string &recording_name, Args &&...args)
+{
+    auto &recorder = main_methods.template addIODynamics<
+        ScaledReducedQuantityRecording, LocalReduceMethodType>(
+        physical_scaling_ref, std::forward<Args>(args)...);
+    recorder.setRecordingName(recording_name);
+    return recorder;
+}
+//=================================================================================================//
+void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {
-    if (!config.contains("energy_recording"))
+    const bool has_energy_recordings =
+        config.contains("energy_recording") && !config.at("energy_recording").empty();
+    const bool has_reduced_quantity_recordings =
+        config.contains("reduced_quantity_recording") &&
+        !config.at("reduced_quantity_recording").empty();
+    if (!has_energy_recordings && !has_reduced_quantity_recordings)
     {
         return;
     }
@@ -204,43 +232,161 @@ void RecordingBuilder::buildEnergyRecordingIfPresent(
     auto &time_stepper = sim.getSPHSolver().getTimeStepper();
 
     auto &energy_io = main_methods.addIODynamicsGroup(sph_system);
-    bool has_entries = false;
-
-    for (const auto &entry : config.at("energy_recording"))
+    auto add_mechanical_energy = [&](
+                                     const json &entry, const std::string &name,
+                                     RealBody &body, bool use_recording_name)
     {
-        std::string name = entry.at("name").get<std::string>();
-        std::string body_name = entry.at("body").get<std::string>();
-        std::string quantity = entry.value("quantity", std::string("TotalMechanicalEnergy"));
-        RealBody &body = sph_system.getBodyByName<RealBody>(body_name);
-
         Vecd gravity_vector = Vecd::Zero();
         if (entry.contains("gravity"))
         {
             gravity_vector = scaling_config.jsonToVecd(entry.at("gravity"), "Acceleration");
         }
         Gravity *gravity = config_manager.emplaceEntity<Gravity>(name + "_Gravity", gravity_vector);
+        auto &recorder = use_recording_name
+                             ? addNamedScaledReducedQuantityRecorder<TotalMechanicalEnergyCK>(
+                                   main_methods, scaling_config.getScalingRef("Energy"),
+                                   name, body, *gravity)
+                             : addScaledReducedQuantityRecorder<TotalMechanicalEnergyCK>(
+                                   main_methods, scaling_config.getScalingRef("Energy"), body, *gravity);
+        energy_io.add(&recorder);
+    };
 
-        if (quantity == "TotalMechanicalEnergy")
+    if (has_energy_recordings)
+    {
+        for (const auto &entry : config.at("energy_recording"))
         {
-            // Converts the reduced quantity (computed from internally-scaled
-            // Mass/Velocity/Acceleration) back to physical Joules.
-            Real energy_scaling_ref = scaling_config.getScalingRef("Energy");
-            auto &recorder = main_methods.template addIODynamics<
-                ScaledReducedQuantityRecording, TotalMechanicalEnergyCK>(
-                energy_scaling_ref, body, *gravity);
-            energy_io.add(&recorder);
-            has_entries = true;
-        }
-        else
-        {
-            throw std::runtime_error(
-                "RecordingBuilder::buildEnergyRecordingIfPresent: unsupported quantity: " + quantity);
+            std::string name = entry.at("name").get<std::string>();
+            std::string body_name = entry.at("body").get<std::string>();
+            std::string quantity = entry.value("quantity", std::string("TotalMechanicalEnergy"));
+            if (quantity != "TotalMechanicalEnergy")
+                throw std::runtime_error(
+                    "RecordingBuilder::buildReducedQuantityRecordingIfPresent: unsupported quantity: " + quantity);
+            RealBody &body = sph_system.getBodyByName<RealBody>(body_name);
+            add_mechanical_energy(entry, name, body, false);
         }
     }
 
-    if (!has_entries)
+    if (has_reduced_quantity_recordings)
     {
-        return;
+        for (const auto &entry : config.at("reduced_quantity_recording"))
+        {
+            std::string name = entry.at("name").get<std::string>();
+            std::string body_name = entry.at("body").get<std::string>();
+            std::string quantity = entry.at("quantity").get<std::string>();
+            RealBody &body = sph_system.getBodyByName<RealBody>(body_name);
+
+            if (quantity == "TotalKineticEnergy")
+            {
+                auto &recorder = addNamedScaledReducedQuantityRecorder<TotalKineticEnergyCK>(
+                    main_methods, scaling_config.getScalingRef("Energy"), name, body);
+                energy_io.add(&recorder);
+            }
+            else if (quantity == "TotalMechanicalEnergy")
+            {
+                add_mechanical_energy(entry, name, body, true);
+            }
+            else if (
+                quantity == "AverageReal" || quantity == "AverageVecd")
+            {
+                std::string variable = entry.at("variable").get<std::string>();
+                Real variable_scaling_ref = scaling_config.getScalingRef(variable, false);
+                auto add_average_recorder = [&](auto &identifier)
+                {
+                    using Identifier = std::decay_t<decltype(identifier)>;
+                    if (quantity == "AverageReal")
+                    {
+                        auto &recorder =
+                            addNamedScaledReducedQuantityRecorder<
+                                QuantityAverage<Real, Identifier>>(
+                                main_methods, variable_scaling_ref, name, identifier, variable);
+                        energy_io.add(&recorder);
+                    }
+                    else
+                    {
+                        auto &recorder =
+                            addNamedScaledReducedQuantityRecorder<
+                                QuantityAverage<Vecd, Identifier>>(
+                                main_methods, variable_scaling_ref, name, identifier, variable);
+                        energy_io.add(&recorder);
+                    }
+                };
+
+                const std::string target = entry.value("target", std::string("body"));
+                if (target == "body")
+                {
+                    add_average_recorder(body);
+                }
+                else
+                {
+                    OrientedBox &oriented_box = config_manager.getEntity<OrientedBox>(
+                        entry.at("oriented_box").get<std::string>());
+                    if (target == "particle_region")
+                    {
+                        auto &body_part =
+                            body.addBodyPart<OrientedBoxByParticle>(oriented_box);
+                        add_average_recorder(body_part);
+                    }
+                    else if (target == "cell_region")
+                    {
+                        auto &body_part = body.addBodyPart<OrientedBoxByCell>(oriented_box);
+                        add_average_recorder(body_part);
+                    }
+                    else
+                    {
+                        throw std::runtime_error(
+                            "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
+                            "unsupported target: " + target);
+                    }
+                }
+            }
+            else if (quantity == "UpperFrontInAxisDirection")
+            {
+                const int axis = entry.value("axis", lastAxis);
+                const Real position_scaling_ref = scaling_config.getScalingRef("Position");
+                auto add_front_recorder = [&](auto &identifier)
+                {
+                    using Identifier = std::decay_t<decltype(identifier)>;
+                    auto &recorder =
+                        addNamedScaledReducedQuantityRecorder<
+                            UpperFrontInAxisDirectionCK<Identifier>>(
+                            main_methods, position_scaling_ref, name, identifier, name, axis);
+                    energy_io.add(&recorder);
+                };
+
+                const std::string target = entry.value("target", std::string("body"));
+                if (target == "body")
+                {
+                    add_front_recorder(body);
+                }
+                else
+                {
+                    OrientedBox &oriented_box = config_manager.getEntity<OrientedBox>(
+                        entry.at("oriented_box").get<std::string>());
+                    if (target == "particle_region")
+                    {
+                        auto &body_part =
+                            body.addBodyPart<OrientedBoxByParticle>(oriented_box);
+                        add_front_recorder(body_part);
+                    }
+                    else if (target == "cell_region")
+                    {
+                        auto &body_part = body.addBodyPart<OrientedBoxByCell>(oriented_box);
+                        add_front_recorder(body_part);
+                    }
+                    else
+                    {
+                        throw std::runtime_error(
+                            "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
+                            "unsupported target: " + target);
+                    }
+                }
+            }
+            else
+            {
+                throw std::runtime_error(
+                    "RecordingBuilder::buildReducedQuantityRecordingIfPresent: unsupported quantity: " + quantity);
+            }
+        }
     }
 
     auto &initialization_pipeline = sim.getInitializationPipeline();

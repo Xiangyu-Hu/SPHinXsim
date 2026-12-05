@@ -30,6 +30,12 @@ class ScaledReducedQuantityRecording : public ReducedQuantityRecording<Execution
         : Base(identifier, std::forward<Args>(args)...),
           physical_scaling_ref_(physical_scaling_ref) {}
 
+    void setRecordingName(const std::string &recording_name)
+    {
+        this->quantity_name_ = recording_name;
+        this->setFullPath(recording_name);
+    }
+
     virtual void writeToFile(size_t iteration_step = 0) override
     {
         if (!this->header_written_)
@@ -43,7 +49,7 @@ class ScaledReducedQuantityRecording : public ReducedQuantityRecording<Execution
             this->header_written_ = true;
         }
         std::ofstream out_file(this->filefullpath_output_.c_str(), std::ios::app);
-        out_file << this->sv_physical_time_->getValue() << "   ";
+        out_file << this->sv_physical_time_->getValueWithScalingRef() << "   ";
         this->reduced_quantity_ = this->reduce_method_.exec() * physical_scaling_ref_;
         this->plt_engine_.writeAQuantity(out_file, this->reduced_quantity_);
         out_file << "\n";

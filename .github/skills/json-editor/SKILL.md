@@ -51,13 +51,12 @@ and round-tripping behavior, or code that integrates with the editor.
 - Bind callbacks from application-wide Qt signals through a `QObject` receiver
   parented to the target widget; direct Python closures can outlive the editor
   and access deleted Qt wrappers.
-- Preview bindings use `set_preview_elements` with canonical dot-separated
-  paths mapped to annotation and visualization actor lists. Shell Preview and
-  the desktop session rebind after scene rebuilds; do not keep stale actors.
-  Visibility actions are display-only and enabled only for bound actors.
+- Keep per-actor annotation and visualization visibility out of the JSON
+  editor's tree context menu. Use the preview's Visibility context menu for
+  bodies, shapes, oriented boxes, and their associated annotations.
 - Annotation hover and click links are installed by the preview runtime; clicking
   reveals the linked tree entry. The Workbench does not currently bind these
-  annotation or visualization links to its separate canvas.
+  annotation links to its separate canvas.
 
 ## Workflow
 

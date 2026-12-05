@@ -237,32 +237,12 @@ def test_annotation_reveal_expands_selects_and_filters_json_path(editor):
     assert filter_box.text() == ""
 
 
-def test_json_context_menu_toggles_matching_preview_elements(editor):
+def test_json_context_menu_omits_preview_visibility_actions(editor):
     app, runtime, _, _ = editor
     app.processEvents()
     hooks = runtime._json_editor
     tree = hooks["tree"]
 
-    class Actor:
-        def __init__(self):
-            self.visible = True
-
-        def GetVisibility(self):
-            return self.visible
-
-        def SetVisibility(self, visible):
-            self.visible = bool(visible)
-
-    annotation = Actor()
-    visualization = Actor()
-    hooks["set_preview_elements"](
-        {
-            "gravity": {
-                "annotation": [annotation],
-                "visualization": [visualization],
-            }
-        }
-    )
     gravity_item = next(
         item for item in _tree_items(tree)
         if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "gravity"
@@ -273,23 +253,19 @@ def test_json_context_menu_toggles_matching_preview_elements(editor):
     )
     app.processEvents()
 
-    annotation_action = tree.findChild(
+    context_menu = tree.findChild(
+        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
+    )
+    assert context_menu is not None
+    assert context_menu.findChild(
         QtGui.QAction, "sphinxsim-json-editor-show-annotation"
-    )
-    visualization_action = tree.findChild(
+    ) is None
+    assert context_menu.findChild(
         QtGui.QAction, "sphinxsim-json-editor-show-visualization"
-    )
-    assert annotation_action.isEnabled() and annotation_action.isChecked()
-    assert visualization_action.isEnabled() and visualization_action.isChecked()
-
-    annotation_action.trigger()
-    app.processEvents()
-    assert not annotation.visible
-    assert visualization.visible
-
-    visualization_action.trigger()
-    app.processEvents()
-    assert not visualization.visible
+    ) is None
+    assert context_menu.findChild(
+        QtGui.QAction, "sphinxsim-json-editor-value-copy"
+    ) is not None
 
     spacing_item = next(
         item for item in _tree_items(tree)
@@ -300,18 +276,14 @@ def test_json_context_menu_toggles_matching_preview_elements(editor):
         tree.visualItemRect(spacing_item).center()
     )
     app.processEvents()
-    assert not annotation_action.isEnabled()
-    assert not visualization_action.isEnabled()
-    tree.findChild(
-        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
-    ).hide()
+    context_menu.hide()
 
 
 @pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",
 )
-def test_annotation_toggle_tracks_real_label_during_hover(editor):
+def test_preview_click_reveals_shape_and_box_with_annotation_hover_drag(editor):
     pv = pytest.importorskip("pyvista")
     vtk = pytest.importorskip("vtk")
     app, runtime, _, _ = editor
@@ -338,7 +310,12 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             self.observers[event](self, event)
 
     interactor = Interactor()
-    plotter.add_mesh(pv.Box(bounds=(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)), opacity=0.05)
+    shape_actor = plotter.add_mesh(
+        pv.Box(bounds=(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)), opacity=0.05
+    )
+    oriented_box_actor = plotter.add_mesh(
+        pv.Box(bounds=(1.5, 2.5, -0.5, 0.5, -0.5, 0.5)), opacity=0.5
+    )
     runtime.plotter = QtWidgets.QWidget()
     runtime.plotter.resize(400, 400)
     runtime.plotter.renderer = plotter.renderer
@@ -365,9 +342,12 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
         }
         visualizer = SimpleNamespace(
             annotation_label_actors=[entry],
-            preview_element_actors={"gravity": {"annotation": [actor]}},
+            preview_pick_paths={
+                shape_actor.GetAddressAsString(""): "geometries.shapes.0",
+                oriented_box_actor.GetAddressAsString(""):
+                    "geometries.oriented_boxes.0",
+            },
         )
-        hooks["set_preview_elements"](visualizer.preview_element_actors)
         runtime._install_annotation_hover(visualizer)
         assert entry["actor"] is actor
         assert any(value is actor for value in plotter.renderer.actors.values())
@@ -387,9 +367,7 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
         tree.scrollToItem(gravity_item)
         tree.customContextMenuRequested.emit(tree.visualItemRect(gravity_item).center())
         app.processEvents()
-        action = hooks["preview_actions"]["annotation"]
-        assert action.isEnabled() and action.isChecked()
-        shown_image = plotter.screenshot(return_img=True)
+        assert "preview_actions" not in hooks
         def widget_position(display_position):
             width, height = plotter.render_window.GetSize()
             return QtCore.QPoint(
@@ -404,52 +382,65 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             pos=annotation_position,
         )
         app.processEvents()
-        context_action = next(
-            item
-            for item in runtime._annotation_context_menu.actions()
-            if item.objectName() == "sphinxsim-annotation-visibility"
-        )
-        assert context_action.isChecked()
-        context_action.trigger()
-        app.processEvents()
-        assert not actor.GetVisibility()
-        assert runtime._annotation_ui_state["gravity"]["visible"] is False
-        hidden_image = plotter.screenshot(return_img=True)
-        assert (shown_image != hidden_image).any()
+        assert actor.GetVisibility()
+        assert not hasattr(runtime, "_annotation_context_menu")
 
         revealed = []
-        hooks["reveal_path"] = revealed.append
-        interactor.trigger("MouseMoveEvent")
-        QtTest.QTest.mouseClick(
-            runtime.plotter,
-            QtCore.Qt.MouseButton.LeftButton,
-            pos=annotation_position,
-        )
-        assert not actor.GetVisibility()
-        assert revealed == []
+        reveal_editor_path = hooks["reveal_path"]
 
-        QtTest.QTest.mouseClick(
-            runtime.plotter,
-            QtCore.Qt.MouseButton.RightButton,
-            pos=annotation_position,
-        )
-        app.processEvents()
-        context_action = next(
-            item
-            for item in runtime._annotation_context_menu.actions()
-            if item.objectName() == "sphinxsim-annotation-visibility"
-        )
-        context_action.trigger()
-        app.processEvents()
-        assert actor.GetVisibility()
-        assert (plotter.screenshot(return_img=True) != hidden_image).any()
+        def reveal_path(path):
+            revealed.append(path)
+            if path == "geometries.shapes.0":
+                shape_item = next(
+                    item
+                    for item in _tree_items(tree)
+                    if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == path
+                )
+                shape_item.parent().setExpanded(False)
+                assert not shape_item.parent().isExpanded()
+                assert reveal_editor_path(path)
+                assert shape_item.parent().isExpanded()
+
+        hooks["reveal_path"] = reveal_path
         interactor.trigger("MouseMoveEvent")
         QtTest.QTest.mouseClick(
             runtime.plotter,
             QtCore.Qt.MouseButton.LeftButton,
             pos=annotation_position,
         )
+        assert actor.GetVisibility()
         assert revealed == ["gravity"]
+
+        def click_preview_actor(target_actor, config_path):
+            picker = vtk.vtkPropPicker()
+            width, height = plotter.render_window.GetSize()
+            position = next(
+                (
+                    QtCore.QPoint(x, height - y)
+                    for y in range(10, height, 10)
+                    for x in range(10, width, 10)
+                    if (
+                        picker.Pick(x, y, 0, plotter.renderer)
+                        and picker.GetActor() is not None
+                        and picker.GetActor().GetAddressAsString("")
+                        == target_actor.GetAddressAsString("")
+                        and (
+                            QtCore.QPoint(x, height - y) - annotation_position
+                        ).manhattanLength() > 30
+                    )
+                ),
+                None,
+            )
+            assert position is not None, f"Could not find clickable actor for {config_path}"
+            QtTest.QTest.mouseClick(
+                runtime.plotter,
+                QtCore.Qt.MouseButton.LeftButton,
+                pos=position,
+            )
+            assert revealed[-1] == config_path
+
+        click_preview_actor(shape_actor, "geometries.shapes.0")
+        click_preview_actor(oriented_box_actor, "geometries.oriented_boxes.0")
 
         coordinate.SetValue(0.0, 0.0, 0.0)
         drag_start = coordinate.GetComputedDisplayValue(plotter.renderer)
@@ -481,7 +472,9 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
         plotter.close()
 
 
-def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatch):
+def test_desktop_result_keeps_annotation_without_editor_visibility_toggle(
+    editor, tmp_path, monkeypatch
+):
     pytest.importorskip("pyvista")
     app, runtime, session, path = editor
     work = tmp_path / "job"
@@ -514,7 +507,7 @@ def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatc
             pass
 
         def __init__(self, *args, **kwargs):
-            self.preview_element_actors = {"gravity": {"annotation": [actor]}}
+            pass
 
         def _populate_plotter(self, *args):
             pass
@@ -538,10 +531,8 @@ def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatc
     hooks = runtime._json_editor
     assert hooks["reveal_path"]("gravity")
     app.processEvents()
-    action = hooks["preview_actions"]["annotation"]
-    assert action.isEnabled() and action.isChecked()
-    action.trigger()
-    assert not actor.visible
+    assert "preview_actions" not in hooks
+    assert actor.visible
 
 
 def test_list_context_menu_adds_to_the_right_clicked_list(editor):
@@ -1151,7 +1142,7 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         pytest.skip("Set SPHINXSIM_DESKTOP_TESTS=1 with a working Qt/OpenGL display")
     pytest.importorskip("pyvista")
     pytest.importorskip("PySide6")
-    from qtpy import QtCore, QtTest, QtWidgets
+    from qtpy import QtCore, QtGui, QtTest, QtWidgets
     import numpy as np
     from sphinxsim import cli
     from sphinxsim.bindings.loader import load_sphinxsys_core_nd
@@ -1185,25 +1176,33 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         visualizer = runtime._preview_visualizer
         app = QtWidgets.QApplication.instance()
         app.processEvents()
-        tree = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility").widget()
-        rows = {tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole): tree.topLevelItem(i)
-                for i in range(tree.topLevelItemCount())}
+        assert plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility") is None
         # A visible auxiliary shape must explain why no mesh is drawn, rather
         # than making unsupported output indistinguishable from an empty result.
-        assert "surface unavailable" in rows["shape:Unavailable"].text(0)
-        assert "Intersecting or touching" in rows["shape:Unavailable"].toolTip(0)
-        assert "empty geometry" in rows["shape:Empty"].text(0)
-        assert "reference surface" in rows["shape:Offset"].text(0)
+        assert "surface unavailable" in visualizer._visibility_items["shape:Unavailable"]
 
         def toggle(key):
-            dock = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
-            tree = dock.widget()
-            row = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount())
-                       if tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole) == key)
-            tree.scrollToItem(row)
-            tree.setCurrentItem(row)
-            tree.setFocus()
-            QtTest.QTest.keyClick(tree, QtCore.Qt.Key.Key_Space)
+            event_filter = runtime._preview_visualizer._visibility_filter
+            position = next(
+                (
+                    QtCore.QPoint(x, y)
+                    for y in range(20, plotter.height(), 80)
+                    for x in range(20, plotter.width(), 80)
+                    if event_filter._view_is_empty(QtCore.QPoint(x, y))
+                ),
+                None,
+            )
+            assert position is not None, "Could not find an empty point in the preview"
+            QtTest.QTest.mouseClick(
+                plotter, QtCore.Qt.MouseButton.RightButton, pos=position
+            )
+            app.processEvents()
+            menu = event_filter.menu
+            assert menu is not None and menu.isVisible()
+            assert menu.parentWidget() is plotter.app_window
+            action = menu.findChild(QtGui.QAction, "sphinxsim-visibility-" + key)
+            assert action is not None
+            action.trigger()
             app.processEvents()
 
         key = "box:InspectionRegion"

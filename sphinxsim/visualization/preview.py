@@ -335,6 +335,7 @@ class ConfigVisualizer:
         self.visibility = visibility if visibility is not None else {}
         self._visibility_items: dict[str, str] = {}
         self._visibility_actors: list[tuple[Any, tuple[str, ...]]] = []
+        self._visibility_filter: Any | None = None
         self._annotation_visibility: dict[int, bool] = {}
         self._surface_representations: dict[str, Any] = {}
         self.particle_visibility = None
@@ -345,7 +346,7 @@ class ConfigVisualizer:
         self._shape_bounds_cache: dict[str, Any] | None = None
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
-        self._preview_visualization_actors: dict[str, list[Any]] = {}
+        self._preview_pick_paths: dict[str, str] = {}
         self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
@@ -423,6 +424,20 @@ class ConfigVisualizer:
             self._visibility_actors.append((actor, keys))
             self._apply_actor_visibility(actor, keys)
 
+    @property
+    def preview_pick_paths(self) -> dict[str, str]:
+        """Return rendered shape and oriented-box actor addresses and config paths."""
+        return dict(self._preview_pick_paths)
+
+    def _register_preview_pick_target(
+        self, actor: Any, config_path: tuple[str | int, ...]
+    ) -> None:
+        get_address = getattr(actor, "GetAddressAsString", None)
+        if callable(get_address):
+            self._preview_pick_paths[get_address("")] = ".".join(
+                str(part) for part in config_path
+            )
+
     def _apply_actor_visibility(self, actor: Any, keys: tuple[str, ...]) -> None:
         actor.SetVisibility(
             self._annotation_visibility.get(id(actor), True)
@@ -460,39 +475,111 @@ class ConfigVisualizer:
             self.particle_visibility.refresh_body_visibility(key.removeprefix("shape:"))
 
     def install_visibility_controls(self, plotter: Any) -> None:
-        """Use a scrollable native dock in Qt, and checkboxes in a plain VTK window."""
-        window = getattr(plotter, "app_window", None)
-        if window is not None:
+        """Install per-item visibility toggles in a view context menu."""
+        try:
             from qtpy import QtCore, QtWidgets
-            dock = window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
-            if dock is None:
-                dock = QtWidgets.QDockWidget("Visibility", window)
-                dock.setObjectName("sphinxsim-visibility")
-                window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
-            editor = window.findChild(QtWidgets.QDockWidget, "sphinxsim-json-editor")
-            if editor is not None:
-                dock.setStyleSheet(editor.styleSheet())
-            previous_tree = dock.widget()
-            tree = QtWidgets.QTreeWidget(dock)
-            tree.setHeaderHidden(True)
-            tree.setAlternatingRowColors(True)
-            editor_tree = window.findChild(QtWidgets.QTreeWidget, "sphinxsim-json-editor-tree")
-            if editor_tree is not None:
-                tree.setStyleSheet(editor_tree.styleSheet())
-            for key, label in self._visibility_items.items():
-                item = QtWidgets.QTreeWidgetItem(tree, [label])
-                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, key)
-                representation = self._surface_representations.get(key.removeprefix("shape:"), {}) if key.startswith("shape:") else {}
-                if representation.get("message"):
-                    item.setToolTip(0, representation["message"])
-                item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.visibility[key] else QtCore.Qt.CheckState.Unchecked)
-            def changed(item, _column):
-                self.set_visibility(item.data(0, QtCore.Qt.ItemDataRole.UserRole), item.checkState(0) == QtCore.Qt.CheckState.Checked)
-                plotter.render()
-            tree.itemChanged.connect(changed)
-            dock.setWidget(tree)
-            if previous_tree is not None:
-                previous_tree.deleteLater()
+        except ImportError:
+            QtCore = QtWidgets = None
+        if QtWidgets is not None and isinstance(plotter, QtWidgets.QWidget):
+            widget = plotter
+
+            class VisibilityMenuFilter(QtCore.QObject):
+                def __init__(filter_self) -> None:
+                    super().__init__(widget)
+                    filter_self.pressed = None
+                    filter_self.menu = None
+
+                def _view_is_empty(filter_self, position: Any) -> bool:
+                    from sphinxsim.visualization.particle_visibility import widget_display_coords
+
+                    coords = widget_display_coords(
+                        widget, getattr(plotter, "render_window", None), position
+                    )
+                    renderers = getattr(plotter, "renderers", None)
+                    if coords is None or renderers is None or len(renderers) == 0:
+                        return False
+                    particle_visibility = self.particle_visibility
+                    if particle_visibility is not None:
+                        x, y = coords
+                        if (
+                            particle_visibility.body_at(x, y) is not None
+                            or particle_visibility.scalar_bar_at(x, y) is not None
+                        ):
+                            return False
+                    from vtkmodules.vtkRenderingCore import vtkPropPicker
+
+                    picker = vtkPropPicker()
+                    picked = picker.Pick(*coords, 0, renderers[0])
+                    return not picked or picker.GetViewProp() is None
+
+                def _show_menu(filter_self, global_position: Any) -> None:
+                    if filter_self.menu is not None:
+                        filter_self.menu.close()
+                        filter_self.menu.deleteLater()
+                    menu = QtWidgets.QMenu(widget.window())
+                    menu.setObjectName("sphinxsim-visibility-context-menu")
+                    for key, label in self._visibility_items.items():
+                        action = menu.addAction(label)
+                        action.setObjectName("sphinxsim-visibility-" + key)
+                        action.setCheckable(True)
+                        action.setChecked(self.visibility.get(key, True))
+                        representation = (
+                            self._surface_representations.get(key.removeprefix("shape:"), {})
+                            if key.startswith("shape:")
+                            else {}
+                        )
+                        if representation.get("message"):
+                            action.setToolTip(representation["message"])
+
+                        def changed(visible: bool, item_key: str = key) -> None:
+                            self.set_visibility(item_key, visible)
+                            plotter.render()
+
+                        action.toggled.connect(changed)
+                    if not self._visibility_items:
+                        menu.deleteLater()
+                        return
+                    filter_self.menu = menu
+                    menu.popup(global_position)
+
+                def eventFilter(filter_self, watched: Any, event: Any) -> bool:
+                    event_type = event.type()
+                    if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                        if event.button() == QtCore.Qt.MouseButton.RightButton:
+                            is_empty = filter_self._view_is_empty(event.pos())
+                            filter_self.pressed = (event.pos(), is_empty) if is_empty else None
+                    elif (
+                        event_type == QtCore.QEvent.Type.MouseButtonRelease
+                        and event.button() == QtCore.Qt.MouseButton.RightButton
+                        and filter_self.pressed is not None
+                    ):
+                        position, was_empty = filter_self.pressed
+                        filter_self.pressed = None
+                        clicked = (
+                            was_empty
+                            and filter_self._view_is_empty(event.pos())
+                            and (event.pos() - position).manhattanLength()
+                            <= QtWidgets.QApplication.startDragDistance()
+                        )
+                        if clicked:
+                            global_position = widget.mapToGlobal(event.pos())
+                            QtCore.QTimer.singleShot(
+                                0,
+                                lambda: filter_self._show_menu(global_position),
+                            )
+                    return False
+
+            previous_filter = getattr(widget, "_sphinxsim_visibility_filter", None)
+            if previous_filter is not None:
+                widget.removeEventFilter(previous_filter)
+                previous_menu = getattr(previous_filter, "menu", None)
+                if previous_menu is not None:
+                    previous_menu.close()
+                    previous_menu.deleteLater()
+                previous_filter.deleteLater()
+            self._visibility_filter = VisibilityMenuFilter()
+            widget._sphinxsim_visibility_filter = self._visibility_filter
+            widget.installEventFilter(self._visibility_filter)
             return
         for index, (key, label) in enumerate(self._visibility_items.items()):
             def changed(value, key=key):
@@ -501,32 +588,6 @@ class ConfigVisualizer:
             y = 12 + index * 28
             plotter.add_checkbox_button_widget(changed, value=self.visibility[key], position=(12, y), size=20)
             plotter.add_text(label, position=(40, y + 2), font_size=9, color=PREVIEW_TEXT_COLOUR)
-
-    @property
-    def preview_element_actors(self) -> dict[str, dict[str, list[Any]]]:
-        """Return the preview actors grouped by their configuration paths."""
-        elements: dict[str, dict[str, list[Any]]] = {
-            path: {"visualization": list(actors)}
-            for path, actors in self._preview_visualization_actors.items()
-        }
-        for entry in self._annotation_label_actors:
-            path = entry.get("config_path")
-            actor = entry.get("actor")
-            if path and actor is not None:
-                elements.setdefault(path, {}).setdefault("annotation", []).append(actor)
-        return elements
-
-    def _register_visualization_actor(
-        self, config_path: str | tuple[str | int, ...], actor: Any
-    ) -> None:
-        if actor is None:
-            return
-        path = (
-            ".".join(str(part) for part in config_path)
-            if isinstance(config_path, tuple)
-            else config_path
-        )
-        self._preview_visualization_actors.setdefault(path, []).append(actor)
 
     def take_particle_simulation(self) -> tuple[Any, Path] | None:
         """Transfer a generated-particle simulation and its runtime config."""
@@ -1003,6 +1064,7 @@ class ConfigVisualizer:
         config = self.config
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
+        self._preview_pick_paths = {}
         self._visibility_actors = []
         self._annotation_visibility = {}
         self._particle_actors = {}
@@ -1011,7 +1073,6 @@ class ConfigVisualizer:
             metadata = vtp_dir / "geometry-surfaces.json"
             if metadata.exists():
                 self._surface_representations = json.loads(metadata.read_text())
-        self._preview_visualization_actors = {}
         self._missing_shape_geometry = []
         hide_shapes = bool(latest_particle_vtps)
 
@@ -1237,6 +1298,9 @@ class ConfigVisualizer:
                     label=shape.name,
                 )
                 self._register_visibility(actor, f"shape:{shape.name}")
+                self._register_preview_pick_target(
+                    actor, ("geometries", "shapes", shape_index)
+                )
                 representation = self._surface_representations.get(shape.name, {})
                 if representation.get("representation") == "reference":
                     label = f"{shape.name}: construction reference\nOffset not applied; inspect particles"
@@ -1250,19 +1314,6 @@ class ConfigVisualizer:
                                           text_color=PREVIEW_TEXT_COLOUR,
                                           config_path=("geometries", "shapes", shape_index),
                                           visibility_keys=(f"shape:{shape.name}",))
-                self._register_visualization_actor(
-                    ("geometries", "shapes", shape_index), actor
-                )
-                for body_key in (
-                    "fluid_bodies",
-                    "solid_bodies",
-                    "continuum_bodies",
-                ):
-                    for body_index, body in enumerate(getattr(config, body_key)):
-                        if body.name == shape.name:
-                            self._register_visualization_actor(
-                                (body_key, body_index), actor
-                            )
                 _update_scene_bounds(mesh)
                 try:
                     shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
@@ -1286,25 +1337,6 @@ class ConfigVisualizer:
             ]
             self._missing_shape_geometry = missing_shapes
 
-        for body_key in ("fluid_bodies", "solid_bodies", "continuum_bodies"):
-            for body_index, body in enumerate(getattr(config, body_key)):
-                body_shape = shape_lookup.get(body.name)
-                if body_shape is None or body_shape.type.value != "complex_shape" or body.name in rendered_shapes:
-                    continue
-                body_path = (body_key, body_index)
-                registered_actor_ids: set[int] = set()
-                for sub_shape_name in body_shape.sub_shapes:
-                    for shape_index, shape in enumerate(config.geometries.shapes):
-                        if shape.name != sub_shape_name:
-                            continue
-                        shape_path = f"geometries.shapes.{shape_index}"
-                        for actor in self._preview_visualization_actors.get(
-                            shape_path, []
-                        ):
-                            if id(actor) not in registered_actor_ids:
-                                self._register_visualization_actor(body_path, actor)
-                                registered_actor_ids.add(id(actor))
-
         # --- Overlay latest generated particles (one VTP per body) ---
         particle_vtps = latest_particle_vtps or {}
         for body_name in sorted(particle_vtps):
@@ -1323,17 +1355,6 @@ class ConfigVisualizer:
                 point_size=_PARTICLE_POINT_SIZE,
                 label=_particle_label(body_name),
             )
-            for body_key in (
-                "fluid_bodies",
-                "solid_bodies",
-                "continuum_bodies",
-            ):
-                for body_index, body in enumerate(getattr(config, body_key)):
-                    if body.name == body_name:
-                        self._register_visualization_actor(
-                            (body_key, body_index), actor
-                        )
-
             self.register_particle_actor(body_name, actor)
             _update_scene_bounds(particle_mesh)
             occupied_points.append(
@@ -1362,8 +1383,8 @@ class ConfigVisualizer:
                 label=ob.name,
             )
             self._register_visibility(actor, f"box:{ob.name}")
-            self._register_visualization_actor(
-                ("geometries", "oriented_boxes", box_index), actor
+            self._register_preview_pick_target(
+                actor, ("geometries", "oriented_boxes", box_index)
             )
             _update_scene_bounds(mesh)
             rendered_oriented_boxes.append((box_index, ob, mesh, colour))
@@ -1393,6 +1414,10 @@ class ConfigVisualizer:
         oriented_box_lookup = {
             ob.name: ob for ob in config.geometries.oriented_boxes
         }
+        oriented_box_indices = {
+            ob.name: index
+            for index, ob in enumerate(config.geometries.oriented_boxes)
+        }
         for constraint_index, constraint in enumerate(config.body_constraints):
             label_text = body_constraint_label(constraint)
 
@@ -1409,8 +1434,13 @@ class ConfigVisualizer:
                         label=f"Constraint: {constraint.body_name}",
                     )
                     self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
-                    self._register_visualization_actor(
-                        ("body_constraints", constraint_index), actor
+                    self._register_preview_pick_target(
+                        actor,
+                        (
+                            "geometries",
+                            "oriented_boxes",
+                            oriented_box_indices[ob.name],
+                        ),
                     )
                     _add_annotation_label(
                         [mesh.center],
@@ -1447,9 +1477,6 @@ class ConfigVisualizer:
                 opacity=0.10,
                 style="wireframe",
                 line_width=1,
-            )
-            self._register_visualization_actor(
-                ("geometries", "system_domain"), actor
             )
             _update_scene_bounds(domain_mesh)
 
@@ -1517,9 +1544,6 @@ class ConfigVisualizer:
                 point_size=10,
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
-            )
-            self._register_visualization_actor(
-                ("observers", observer_index - 1), actor
             )
             _add_annotation_label(
                 [points[0]],
@@ -1620,8 +1644,8 @@ class ConfigVisualizer:
                 opacity=0.85,
             )
             self._register_visibility(actor, f"box:{ob.name}")
-            self._register_visualization_actor(
-                ("geometries", "oriented_boxes", box_index), actor
+            self._register_preview_pick_target(
+                actor, ("geometries", "oriented_boxes", box_index)
             )
 
     def _add_gravity_arrow(
@@ -1708,8 +1732,6 @@ class ConfigVisualizer:
             line_width=4,
             label="Gravity",
         )
-        self._register_visualization_actor("gravity", actor)
-
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
         if ndim == 2:

@@ -120,27 +120,6 @@ def heat_config() -> SimulationConfig:
 # Annotations tests
 # ---------------------------------------------------------------------------
 
-def test_preview_element_actors_group_annotations_and_visualizations(
-    fluid_config, tmp_path
-):
-    from sphinxsim.visualization.preview import ConfigVisualizer
-
-    visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
-    annotation = object()
-    visualization = object()
-    visualizer._register_visualization_actor(("gravity",), visualization)
-    visualizer._annotation_label_actors = [
-        {"actor": annotation, "config_path": "gravity"}
-    ]
-
-    assert visualizer.preview_element_actors == {
-        "gravity": {
-            "visualization": [visualization],
-            "annotation": [annotation],
-        }
-    }
-
-
 def test_particle_scalar_bar_is_reused_when_coloured_frames_update(fluid_config):
     np = pytest.importorskip("numpy")
     pytest.importorskip("vtkmodules.vtkRenderingAnnotation")
@@ -3495,10 +3474,6 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         class Visualizer:
             annotation_label_actors = [entry]
 
-            @property
-            def preview_element_actors(self):
-                return {"gravity": {"annotation": [entry["actor"]]}}
-
         interactor = Interactor()
         runtime = _ShellPreviewRuntime()
         runtime._using_background_plotter = True
@@ -3508,25 +3483,18 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             remove_actor=lambda *args, **kwargs: None,
             add_point_labels=MagicMock(side_effect=lambda *args, **kwargs: Actor()),
         )
-        bindings = []
         revealed = []
-        runtime._json_editor = {
-            "set_preview_elements": bindings.append,
-            "reveal_path": revealed.append,
-        }
+        runtime._json_editor = {"reveal_path": revealed.append}
         visualizer = Visualizer()
         with patch.dict(sys.modules, {"vtk": SimpleNamespace(vtkCoordinate=Coordinate)}):
             runtime._install_annotation_hover(visualizer)
 
         for key, value in entry["label_options"].items():
             assert runtime.plotter.add_point_labels.call_args.kwargs[key] == value
-        runtime._json_editor["set_preview_elements"](visualizer.preview_element_actors)
-        assert bindings[-1]["gravity"]["annotation"] == [entry["actor"]]
         interactor.trigger("MouseMoveEvent")
         entry["actor"].SetVisibility(False)
         interactor.trigger("MouseMoveEvent")
         assert not entry["actor"].GetVisibility()
-        assert bindings[-1]["gravity"]["annotation"] == [entry["actor"]]
         assert revealed == []
 
     def test_annotation_visibility_and_position_persist_for_same_config(self):
@@ -4570,7 +4538,7 @@ class TestOrientedBoxArrowGlyphs:
         for call in (inlet_call, region_call, prim_call, large_call):
             assert 0.0 < call["mesh"]["scale"] < gravity_arrow["scale"]
 
-    def test_3d_oriented_box_arrows_follow_rodrigues_transform_and_register_actors(
+    def test_3d_oriented_box_arrows_follow_rodrigues_transform_and_visibility(
         self, tmp_path, monkeypatch
     ):
         import math
@@ -4633,7 +4601,13 @@ class TestOrientedBoxArrowGlyphs:
         class _TrackingPlotter(_FakePlotter):
             def add_mesh(self, mesh, **kwargs):
                 super().add_mesh(mesh, **kwargs)
-                return SimpleNamespace(mesh=mesh, kwargs=kwargs, SetVisibility=MagicMock())
+                actor = SimpleNamespace(
+                    mesh=mesh,
+                    kwargs=kwargs,
+                    SetVisibility=MagicMock(),
+                )
+                actor.GetAddressAsString = lambda _prefix: f"Addr={id(actor)}"
+                return actor
 
         plotter = _TrackingPlotter()
         with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
@@ -4659,8 +4633,20 @@ class TestOrientedBoxArrowGlyphs:
         assert region_arrow["scale"] == pytest.approx(0.8 * 0.2)
         assert surface_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.06))
         assert surface_arrow["scale"] < gravity_arrow["scale"]
-        assert len(viz.preview_element_actors["geometries.oriented_boxes.0"]["visualization"]) == 2
-        assert len(viz.preview_element_actors["geometries.oriented_boxes.1"]["visualization"]) == 2
+        pick_paths = list(viz.preview_pick_paths.values())
+        assert pick_paths.count("geometries.oriented_boxes.0") == 2
+        assert pick_paths.count("geometries.oriented_boxes.1") == 2
+        assert pick_paths.count("geometries.oriented_boxes.2") == 2
+        region_actors = [
+            actor for actor, keys in viz._visibility_actors
+            if "box:YawedRegion" in keys
+        ]
+        assert len(region_actors) == 2
+        viz.set_visibility("box:YawedRegion", False)
+        assert all(
+            actor.SetVisibility.call_args.args == (False,)
+            for actor in region_actors
+        )
 
 
 class TestReplayControlBarLogic:

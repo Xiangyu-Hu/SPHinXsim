@@ -838,6 +838,7 @@ class TestCLIGenerateCompletion:
 class TestShellCompletion:
     def test_completes_shell_commands(self):
         assert _shell_completion_matches("", "val") == ["validate"]
+        assert _shell_completion_matches("", "pl") == ["plot"]
 
     def test_completes_file_arguments(self, tmp_path, monkeypatch):
         (tmp_path / "config.json").touch()
@@ -849,6 +850,10 @@ class TestShellCompletion:
             "configs/",
         ]
         assert _shell_completion_matches("generate ", "con") == [
+            "config.json",
+            "configs/",
+        ]
+        assert _shell_completion_matches("plot --output-dir ", "con") == [
             "config.json",
             "configs/",
         ]

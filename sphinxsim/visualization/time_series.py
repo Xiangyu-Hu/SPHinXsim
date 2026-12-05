@@ -1,0 +1,96 @@
+"""Qt presentation for saved observer and reduced-quantity time series."""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from sphinxsim.results import AnalysisError, TimeSeriesFile, draw_dat_series
+
+
+def show_time_series_tab(
+    parent: Any,
+    series_files: Sequence[TimeSeriesFile],
+    tabs: Any | None = None,
+) -> Any:
+    """Create or refresh a full-size time-series tab beside the spatial preview."""
+    try:
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+        from matplotlib.figure import Figure
+        from qtpy import QtCore, QtWidgets
+    except ImportError as exc:
+        raise AnalysisError(
+            "Interactive time-series plots require the visualization extra and Qt."
+        ) from exc
+
+    if tabs is None:
+        horizontal_docks = [
+            (dock, dock.width())
+            for dock in parent.findChildren(QtWidgets.QDockWidget)
+            if not dock.isHidden()
+            and parent.dockWidgetArea(dock)
+            in (
+                QtCore.Qt.DockWidgetArea.LeftDockWidgetArea,
+                QtCore.Qt.DockWidgetArea.RightDockWidgetArea,
+            )
+        ]
+        spatial_view = parent.takeCentralWidget()
+        if spatial_view is None:
+            raise AnalysisError("The persistent preview has no spatial view to place in a tab.")
+
+        tabs = QtWidgets.QTabWidget(parent)
+        tabs.setObjectName("sphinxsim-preview-tabs")
+        tabs.setDocumentMode(True)
+        tabs.setStyleSheet(
+            "QTabWidget::pane { border: 0; background: #181a1f; }"
+            "QTabBar::tab { background: #24272d; color: #aeb5bf; "
+            "padding: 7px 14px; border: 0; }"
+            "QTabBar::tab:selected { background: #202329; color: #e6e8ec; "
+            "border-bottom: 2px solid #5794cf; }"
+            "QTabBar::tab:hover:!selected { background: #292d34; color: #d7dae0; }"
+        )
+        tabs.addTab(spatial_view, "3D Preview")
+
+        container = QtWidgets.QWidget(tabs)
+        container.setStyleSheet("background: #181a1f;")
+        layout = QtWidgets.QVBoxLayout(container)
+        layout.setContentsMargins(6, 6, 6, 6)
+        figure = Figure()
+        canvas = FigureCanvasQTAgg(figure)
+        canvas.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Expanding,
+        )
+        toolbar = NavigationToolbar2QT(canvas, container)
+        toolbar.setStyleSheet(
+            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #343a43; "
+            "spacing: 3px; }"
+            "QToolBar QToolButton { background: #202329; color: #c8ccd4; "
+            "border: 1px solid #343a43; border-radius: 3px; padding: 2px; }"
+            "QToolBar QToolButton:hover { background: #292d34; border-color: #454b55; }"
+            "QToolBar QToolButton:disabled { color: #68707a; border-color: #292d34; }"
+        )
+        layout.addWidget(toolbar)
+        layout.addWidget(canvas, 1)
+        tabs.addTab(container, "Time Series")
+        tabs._sphinxsim_figure = figure
+        tabs._sphinxsim_canvas = canvas
+        parent.setCentralWidget(tabs)
+        if horizontal_docks:
+            docks, widths = zip(*horizontal_docks)
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: parent.resizeDocks(
+                    list(docks),
+                    list(widths),
+                    QtCore.Qt.Orientation.Horizontal,
+                ),
+            )
+    else:
+        figure = tabs._sphinxsim_figure
+        canvas = tabs._sphinxsim_canvas
+
+    figure.set_size_inches(10, max(3.2, 3.2 * len(series_files)), forward=True)
+    draw_dat_series(figure, series_files)
+    canvas.draw_idle()
+    tabs.setCurrentIndex(1)
+    return tabs

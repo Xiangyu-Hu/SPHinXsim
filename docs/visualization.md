@@ -1,9 +1,10 @@
 # Visualization & Blender Cycles Rendering
 
-SPHinXsim provides two complementary visualization layers:
+SPHinXsim provides complementary visualization layers:
 
 1. **Interactive Qt/PyVista Preview & Inspector**: Pre-run geometry, boundary-condition annotations, particle generation/relaxation, live solver VTP streaming (`--watch`, `continue-to-run`), docked JSON property editing, and particle styling.
-2. **High-Quality Blender Cycles & Scene Bundles**: Isolated, path-traced scientific rendering (`--renderer cycles`) and portable `scene.json` + `.bin` bundle export (`--save-bundle`) that work across workstations and headless compute nodes.
+2. **Interactive Time-Series Analysis**: In the shell, `plot` opens saved observer and reduced-quantity `.dat` recordings in a full-size tab alongside the spatial preview, without mixing their time axis into the 3D scene.
+3. **High-Quality Blender Cycles & Scene Bundles**: Isolated, path-traced scientific rendering (`--renderer cycles`) and portable `scene.json` + `.bin` bundle export (`--save-bundle`) that work across workstations and headless compute nodes.
 
 ---
 
@@ -175,11 +176,14 @@ sphinxsim> preview --with-particles   # generates particles & replays _ite_ rela
 sphinxsim> initialize-simulation      # builds/initializes retained instance & shows t=0
 sphinxsim> continue-to-run            # runs solver & polls latest VTP per body every 75 ms
 sphinxsim> replay                     # replays simulation frames, including output from failed runs
+sphinxsim> plot                       # opens recorded .dat series beside the spatial view
 ```
 
 * `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command.
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
+* `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.
+* `results --plot-time-series [FILE]` remains the headless-friendly PNG export path. Both interactive plots and exported PNGs use a high-contrast dark theme and the `visualization` extra (`matplotlib`).
 
 ---
 

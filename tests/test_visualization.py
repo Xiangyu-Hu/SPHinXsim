@@ -4746,3 +4746,37 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
+
+
+def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtCore, QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.time_series import show_time_series_tab
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    window.resize(1400, 800)
+    window.setCentralWidget(QtWidgets.QWidget())
+    dock = QtWidgets.QDockWidget("Simulation Properties", window)
+    dock.setMinimumWidth(260)
+    dock.setWidget(QtWidgets.QWidget(dock))
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
+    window.show()
+    window.resizeDocks([dock], [360], QtCore.Qt.Orientation.Horizontal)
+    app.processEvents()
+    original_width = dock.width()
+
+    show_time_series_tab(
+        window,
+        [TimeSeriesFile("Observer", [0.0, 1.0], [("Pressure", [1.0, 2.0])])],
+    )
+    app.processEvents()
+    app.processEvents()
+
+    assert dock.isVisible()
+    assert dock.width() == original_width
+    window.close()

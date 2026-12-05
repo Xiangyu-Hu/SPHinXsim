@@ -1088,6 +1088,7 @@ _SHELL_COMMANDS = (
     "run",
     "preview",
     "results",
+    "plot",
     "capabilities",
     "compile",
     "geometry",
@@ -1135,7 +1136,7 @@ def _shell_completion_matches(prefix: str, text: str) -> list[str]:
         (command == "load" and len(words) == 1)
         or command == "generate"
         or (
-            command in {"preview", "results"}
+            command in {"preview", "results", "plot"}
             and any(flag in words for flag in ("--screenshot", "-s", "--save-bundle", "--save-blend", "--output-dir"))
         )
     ):
@@ -1242,7 +1243,8 @@ def cmd_shell(args: argparse.Namespace) -> int:
             "Commands: load FILE, generate DESCRIPTION FILE, "
             "update [--patch-mode] [--dry-run] [--strict true|false] INSTRUCTION, "
             "validate, run [--with-animation], preview [--with-particles] [--screenshot FILE], "
-                "initialize-simulation, continue-to-run, replay [--relaxation], explore QUESTION, exit"
+                "plot [--output-dir DIR], initialize-simulation, continue-to-run, "
+                "replay [--relaxation], explore QUESTION, exit"
     )
     print("Note: relative paths are resolved from the current directory first, then .build-temp/.")
 
@@ -1338,6 +1340,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("                                 - Inspect, wait on, or control a detached job (defaults to latest)")
             print("  results [--output-dir DIR] [--screenshot FILE] [--renderer vtk|cycles] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]")
             print("                                 - Summarize VTP frames, .dat series, and quality checks")
+            print("  plot [--output-dir DIR]         - Show recorded .dat series in a full-size preview tab")
             print("  capabilities / compile / geometry / project / agent ...")
             print("                                 - Direct access to native SPHinXsim CLI subcommands")
             print("  rl <init|info|check-env|reset|step|rollout|close> [--json]")
@@ -1931,6 +1934,30 @@ def cmd_shell(args: argparse.Namespace) -> int:
                     if explicit_root:
                         sub_args.extend(["--root", str(explicit_root)])
             _ = _safe_cli_call(sub_args)
+            continue
+
+        if cmd == "plot":
+            output_dir = active_output_dir or (
+                PROJECT_ROOT / ".build-temp" / "test_simulation"
+            )
+            parse_ok = True
+            idx = 1
+            while idx < len(parts):
+                if parts[idx] == "--output-dir" and idx + 1 < len(parts):
+                    output_dir = Path(parts[idx + 1]).resolve()
+                    idx += 2
+                else:
+                    parse_ok = False
+                    break
+            if not parse_ok:
+                print("Usage: plot [--output-dir DIR]", file=sys.stderr)
+                continue
+            try:
+                preview_runtime.show_time_series(output_dir)
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                print(f"❌ Could not display time-series plots: {exc}", file=sys.stderr)
+            else:
+                print(f"📈 Showing recorded time series from: {output_dir}")
             continue
 
         if cmd == "job":
@@ -2738,7 +2765,7 @@ def _parse_shell_ai_cli_style(text: str) -> list[str] | None:
     command = parts[0][1:]
     valid_commands = {
         "load", "templates", "init", "restore", "undo", "generate", "validate", "update", "run",
-        "preview", "results", "capabilities", "compile", "geometry", "project",
+        "preview", "results", "plot", "capabilities", "compile", "geometry", "project",
         "job", "agent", "rl", "ask", "initialize-simulation", "continue-to-run",
         "replay", "explore", "shell",
     }

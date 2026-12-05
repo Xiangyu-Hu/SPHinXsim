@@ -52,6 +52,7 @@ Design rule:
 ## Core files
 - `sphinxsim/visualization/preview.py`
 - `sphinxsim/visualization/preview_runtime.py`
+- `sphinxsim/visualization/time_series.py`
 - `sphinxsim/visualization/particle_visibility.py`
 - `sphinxsim/visualization/annotations.py`
 - `sphinxsim/visualization/cycles_export.py`
@@ -62,6 +63,20 @@ Design rule:
 - `tests/test_particle_visibility.py`
 - `tests/test_cycles_visualization.py`
 - `tests/runtime/test_desktop.py`
+
+### Time-series plots
+- Keep observer/reduced-quantity charts separate from the PyVista spatial scene;
+  present them in a full-size Qt tab rather than adding them as 3D actors or
+  narrowing the preview into a side panel.
+- Share `.dat` parsing and figure population with `sphinxsim/results.py`. Use
+  explicit `FigureCanvasQTAgg` and `FigureCanvasAgg` canvases for interactive
+  and file output respectively; do not switch Matplotlib's global backend in
+  the persistent shell process.
+- Keep figure, axes, ticks, grid, legend, line colors and the Qt tab/toolbar styled as
+  one high-contrast dark theme.
+- Keep the JSON editor dock visible when full-size preview tabs are active.
+  Replacing the central widget can change Qt's dock sizing; preserve visible
+  horizontal dock widths and restore them after the new tab layout is applied.
 
 ### Preview responsibilities
 - `preview.py` owns `ConfigVisualizer`: geometry preparation, plotter

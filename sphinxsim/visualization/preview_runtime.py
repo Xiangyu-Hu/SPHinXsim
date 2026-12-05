@@ -91,6 +91,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._preview_visualizer: Any | None = None
         self._preview_path: Path | None = None
         self._preview_spatial_dim: int | None = None
+        self._time_series_tabs: Any | None = None
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
         self._annotation_interaction_filter: Any | None = None
@@ -169,6 +170,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._particle_menu_filter = None
         self._particle_scene_path = None
         self._particle_scene_config_signature = None
+        self._time_series_tabs = None
         self.last_signature = None
         self._using_background_plotter = False
         self._last_vtp_dir = None
@@ -204,6 +206,59 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             except Exception:
                 pass
         self._reset_preview_state()
+
+    def show_time_series(self, output_dir: str | Path) -> None:
+        """Display saved observer/reduced-quantity series in the persistent Qt window."""
+        from sphinxsim.results import (
+            AnalysisError,
+            read_dat_series,
+            resolve_run_data_dir,
+        )
+
+        data_dir = resolve_run_data_dir(output_dir)
+        series_files = read_dat_series(data_dir)
+
+        try:
+            from qtpy import QtWidgets
+        except ImportError as exc:
+            raise AnalysisError(
+                "Interactive time-series plots require the visualization extra and Qt."
+            ) from exc
+
+        if self.plotter is None:
+            try:
+                from pyvistaqt import BackgroundPlotter
+            except ImportError as exc:
+                raise AnalysisError(
+                    "Interactive time-series plots require pyvistaqt; install sphinxsim[visualization]."
+                ) from exc
+            self.plotter = BackgroundPlotter(
+                title="SPHinXsim - Configuration Preview",
+                show=True,
+                shape=(1, 1),
+                border=False,
+                window_size=(1400, 800),
+                update_app_icon=False,
+            )
+            self._using_background_plotter = True
+            self._watch_preview_window_close()
+
+        if not self._using_background_plotter:
+            raise AnalysisError(
+                "Interactive time-series plots require the Qt-backed persistent preview."
+            )
+
+        app_window = getattr(self.plotter, "app_window", None)
+        if not isinstance(app_window, QtWidgets.QMainWindow):
+            raise AnalysisError("The persistent preview window cannot host a time-series tab.")
+
+        from sphinxsim.visualization.time_series import show_time_series_tab
+
+        self._time_series_tabs = show_time_series_tab(
+            app_window,
+            series_files,
+            self._time_series_tabs,
+        )
 
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""

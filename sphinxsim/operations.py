@@ -98,8 +98,9 @@ TOOLS = {
     "search_docs": ("Search offline SPHinXsim documentation, tutorials, tool contracts, and reference templates by keyword.", schema({
         "query": {"type": "string", "minLength": 1, "maxLength": 512},
         "limit": {"type": "integer", "minimum": 1, "maximum": 10}}, ["query"])),
-    "results_summary": ("Summarize VTP frames, observer/energy .dat series, and saved-output quality checks for an output directory, with optional VTK or Blender Cycles rendering/bundle export.", schema({
+    "results_summary": ("Summarize VTP frames, observer/energy .dat series, and saved-output quality checks for an output directory, with optional time-series plotting, VTK or Blender Cycles rendering, and bundle export.", schema({
         "config_file": PATH, "output_dir": PATH, "screenshot": PATH,
+        "plot_time_series": PATH,
         "color_by": {"type": "string", "minLength": 1, "maxLength": 128},
         "frame": {"type": "string", "minLength": 1, "maxLength": 32},
         "renderer": {"enum": ["vtk", "cycles"]},

@@ -138,6 +138,14 @@ def _execute(args):
         }
         if args.screenshot:
             payload["screenshot"] = Path(args.screenshot).resolve().relative_to(root).as_posix()
+        plot_time_series = getattr(args, "plot_time_series", None)
+        if plot_time_series is not None:
+            plot_path = (
+                Path(args.output_dir).resolve() / "time_series.png"
+                if plot_time_series == "auto"
+                else Path(plot_time_series).resolve()
+            )
+            payload["plot_time_series"] = plot_path.relative_to(root).as_posix()
         if args.color_by:
             payload["color_by"] = args.color_by
         if getattr(args, "frame", None):

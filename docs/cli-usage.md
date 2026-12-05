@@ -49,7 +49,7 @@ sphinxsim> init 2d/dambreak config.json
 sphinxsim> preview --watch
 sphinxsim> ask "set end_time to 2.0 s and validate"
 sphinxsim> run --output-dir runs/dam_01
-sphinxsim> results --output-dir runs/dam_01 --color-by Pressure
+sphinxsim> results --output-dir runs/dam_01 --plot-time-series --color-by Pressure
 sphinxsim> undo
 sphinxsim> exit
 ```
@@ -108,7 +108,7 @@ Provider selection (`mock`, `ollama`, `openai`, `nvidia_nim`) is controlled via 
 | Command | Summary & Key Options |
 | --- | --- |
 | `sphinxsim preview [FILE] [options]` | Render an interactive 3D geometry/BC preview, watch disk edits, generate particles, or export screenshots / Cycles bundles. |
-| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally render VTK or Blender Cycles images/sequences or export Cycles bundles. |
+| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally plot recorded series, render VTK or Blender Cycles images/sequences, or export Cycles bundles. |
 
 Common rendering options shared by `preview` and `results`:
 
@@ -126,6 +126,7 @@ Common rendering options shared by `preview` and `results`:
 Additional `preview` flags: `--with-particles`, `--off-screen`, `--watch`, `--watch-output-dir DIR`.
 
 Additional `results` flags: `--color-by FIELD`, `--frame {latest,first,all,N}`, `--json`.
+* `--plot-time-series [FILE]`: Plot every recognized recorded `.dat` file, with one subplot per file and separate lines for its columns. Without `FILE`, saves `time_series.png` in the output directory. Requires the `visualization` extra (`matplotlib`).
 
 See [Visualization & Cycles](visualization.md) for full GUI and rendering details.
 

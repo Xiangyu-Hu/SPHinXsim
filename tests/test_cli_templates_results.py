@@ -159,6 +159,43 @@ def test_results_summarizes_vtp_dat_and_quality(tmp_path, capsys):
     assert "FluidObserver_Pressure.dat" in human
     assert "WaterBody" in human
 
+    plot_path = out_dir / "time_series.png"
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+    ]) == 0
+    human = capsys.readouterr().out
+    assert f"Time-series plot saved to: {plot_path}" in human
+    assert plot_path.is_file() and plot_path.stat().st_size > 0
+
+    structured_plot_path = out_dir / "time_series.png"
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+        "--root",
+        str(tmp_path),
+        "--json",
+    ]) == 0
+    structured = json.loads(capsys.readouterr().out)
+    assert structured["ok"] is True
+    assert structured["data"]["time_series_plot"]["file"] == str(structured_plot_path)
+
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+        str(out_dir / "time_series.pdf"),
+    ]) == 1
+    assert "must use a .png extension" in capsys.readouterr().err
+
 
 @requires_desktop
 def test_results_screenshot_with_color_by(tmp_path, capsys):

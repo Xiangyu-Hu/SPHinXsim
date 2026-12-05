@@ -47,7 +47,14 @@ sphinxsim geometry recipe.json -o project/models/candidate --json
 sphinxsim results project/config.json --output-dir project/run_01 --root /workspace --json
 sphinxsim results project/config.json --output-dir project/run_01 \
   --save-bundle project/cycles_bundle --color-by Velocity --root /workspace --json
+sphinxsim results project/config.json --output-dir project/run_01 \
+  --plot-time-series project/time_series.png --root /workspace --json
 ```
+
+`results_summary` can create the same time-series chart by setting
+`plot_time_series` to a workspace-relative PNG path. It plots the `.dat` files
+declared by the simulation configuration; no parallel chart configuration is
+needed. Agent workflows can request this through the same results operation.
 
 ### Unit Compilation (`compile`)
 

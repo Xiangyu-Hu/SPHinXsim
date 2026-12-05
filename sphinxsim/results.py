@@ -1,9 +1,11 @@
 """Shared, GUI-independent streaming access to SPHinXsim particle results."""
 from __future__ import annotations
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 from pathlib import Path
+import shlex
 from typing import Any, Sequence
 import xml.etree.ElementTree as ET
 import xml.sax
@@ -407,8 +409,6 @@ def _inspect_vtp_point_fields(path: Path) -> list[str]:
 
 def summarize_dat_series(data_dir: str | Path) -> list[dict[str, Any]]:
     """Summarize observer and reduced-quantity ``.dat`` time-series files in *data_dir*."""
-    import shlex
-
     directory = Path(data_dir)
     if not directory.is_dir():
         return []
@@ -486,6 +486,98 @@ def summarize_dat_series(data_dir: str | Path) -> list[dict[str, Any]]:
         except OSError:
             continue
     return summaries
+
+
+def plot_dat_series(data_dir: str | Path, output_path: str | Path) -> dict[str, Any]:
+    """Render saved observer/reduced-quantity .dat files to one PNG with a subplot per file."""
+    directory = Path(data_dir)
+    if not directory.is_dir():
+        raise AnalysisError(f"Simulation output directory does not exist: {directory}")
+
+    try:
+        import matplotlib
+    except ImportError as exc:
+        raise AnalysisError(
+            "Time-series plotting requires matplotlib; install sphinxsim[visualization]"
+        ) from exc
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    series_files: list[tuple[Path, list[str], list[float], list[list[float]]]] = []
+    for dat_path in sorted(directory.glob("*.dat")):
+        try:
+            with dat_path.open("r", encoding="utf-8", errors="replace") as handle:
+                header_line = next((line.strip() for line in handle if line.strip()), "")
+                if not header_line:
+                    continue
+                try:
+                    headers = shlex.split(header_line)
+                except ValueError:
+                    headers = [token.strip('"') for token in header_line.split()]
+                if len(headers) < 2 or headers[0].lower() not in {"run_time", "time"}:
+                    continue
+
+                times: list[float] = []
+                values = [[] for _ in headers[1:]]
+                for raw_line in handle:
+                    parts = raw_line.split()
+                    if len(parts) < len(headers):
+                        continue
+                    try:
+                        row = [float(token) for token in parts[:len(headers)]]
+                    except ValueError:
+                        continue
+                    if not all(math.isfinite(value) for value in row):
+                        continue
+                    times.append(row[0])
+                    for column, value in zip(values, row[1:]):
+                        column.append(value)
+                if times:
+                    series_files.append((dat_path, headers[1:], times, values))
+        except OSError as exc:
+            raise AnalysisError(f"Could not read time-series file {dat_path}: {exc}") from exc
+
+    if not series_files:
+        raise AnalysisError(f"No non-empty .dat time series found in {directory}")
+
+    destination = Path(output_path).resolve()
+    if destination.suffix.lower() != ".png":
+        raise AnalysisError("Time-series plot output path must use a .png extension")
+
+    figure, axes = plt.subplots(
+        len(series_files),
+        1,
+        figsize=(10, max(3.2, 3.2 * len(series_files))),
+        sharex=True,
+        squeeze=False,
+    )
+    try:
+        for axis, (dat_path, headers, times, columns) in zip(axes[:, 0], series_files):
+            for header, column in zip(headers, columns):
+                axis.plot(times, column, label=header)
+            axis.set_title(dat_path.name)
+            axis.set_ylabel("Value")
+            axis.grid(True, alpha=0.3)
+            axis.legend(loc="best")
+        axes[-1, 0].set_xlabel("Run time")
+        figure.tight_layout()
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        figure.savefig(destination, dpi=150)
+    except OSError as exc:
+        raise AnalysisError(f"Could not write time-series plot: {exc}") from exc
+    finally:
+        plt.close(figure)
+
+    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+    return {
+        "file": str(destination),
+        "bytes": destination.stat().st_size,
+        "sha256": digest,
+        "files": [dat_path.name for dat_path, _, _, _ in series_files],
+        "series_count": sum(len(headers) for _, headers, _, _ in series_files),
+    }
 
 
 def summarize_run_results(

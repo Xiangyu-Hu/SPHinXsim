@@ -1,0 +1,1814 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-ready multi-physics SPH simulation platform for SPHinXsys">
+      
+      
+      
+      
+        <link rel="prev" href="../agent-rl/">
+      
+      
+        <link rel="next" href="../mcp/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../images/logo-16x16.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Native Agent & Desktop Execution - SPHinXsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#native-agent-desktop-execution" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="SPHinXsim" class="md-header__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            SPHinXsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Native Agent & Desktop Execution
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../cli-usage/" class="md-tabs__link">
+          
+  
+  
+  CLI & Visualization
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../learning/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../ai-overview/" class="md-tabs__link">
+          
+  
+  
+  AI, Agents & RL
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../theoretical-background/" class="md-tabs__link">
+          
+  
+  
+  Theoretical Background
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="SPHinXsim" class="md-nav__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    SPHinXsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-macos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    macOS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Visualization
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI & Visualization
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli-usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Shell Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization & Cycles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/two-phase-dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Two-Phase Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/filling-tank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a Tank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/heat-transfer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heat Transfer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/milling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Milling (Continuum & Damage)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI, Agents & RL
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI, Agents & RL
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Ecosystem Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Workbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-cae/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AgentCAE Workflows & Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-rl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gymnasium RL Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native Agent & Desktop Execution
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native Agent & Desktop Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-action-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and action authority
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-cad" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and CAD
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration and CAD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unit-compilation-compile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit Compilation (compile)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-only-cad-geometry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data-Only CAD (geometry)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#persistent-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Persistent execution
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Persistent execution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#external-scheduler-execution-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        External Scheduler Execution (--request)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#native-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native desktop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results-and-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results and limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP Server & Tool Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../llm-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Providers & Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Theoretical Background
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Theoretical Background
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-physical-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-sph-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SPH Methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-action-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and action authority
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-cad" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and CAD
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration and CAD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unit-compilation-compile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit Compilation (compile)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-only-cad-geometry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data-Only CAD (geometry)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#persistent-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Persistent execution
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Persistent execution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#external-scheduler-execution-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        External Scheduler Execution (--request)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#native-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native desktop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results-and-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results and limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="native-agent-desktop-execution">Native Agent &amp; Desktop Execution</h1>
+<p>SPHinXsim uses the same <code>sphinxsim</code> CLI and <code>sphinxsim.operations</code> contract for both human operators and external autonomous agents. The official stdio MCP server exposes the exact same operations—no separate agent runtime, cloud control plane, or container image is required.</p>
+<p>Related guides:</p>
+<ul>
+<li><a href="../ai-overview/">AI Ecosystem Overview</a></li>
+<li><a href="../mcp/">MCP Server &amp; Tool Reference</a></li>
+<li><a href="../workbench/">AI Workbench</a></li>
+<li><a href="../agent-cae/">AgentCAE Workflows &amp; Calibration</a></li>
+<li><a href="../agent-rl/">Gymnasium RL Workflows</a></li>
+<li>Companion agent skill: <a href="https://github.com/Xiangyu-Hu/SPHinXsim/blob/main/.github/skills/sphinxsim/SKILL.md"><code>.github/skills/sphinxsim/SKILL.md</code></a> (install the full <code>sphinxsim</code> skill directory including <code>references/</code> through your client's skill mechanism; it guides experiment design and quality interpretation without granting access).</li>
+</ul>
+<hr />
+<h2 id="installation">Installation</h2>
+<p>Follow the <a href="../installation/">Installation Guide</a> to build the compiled native bindings and install the required extras (<code>cad</code>, <code>mcp</code>, <code>results</code>, <code>rl</code>, <code>visualization</code>, <code>chatbot</code>, <code>dev</code>). On Windows, omit the <code>cad</code> extra (see <a href="../installation-windows/">Windows Installation</a>).</p>
+<ul>
+<li><code>cad</code> installs CadQuery/OCCT and mesh validation dependencies (<code>sphinxsim geometry</code>).</li>
+<li><code>results</code> supplies VTK and mesh boolean support for headless result export and quality checks without Qt.</li>
+<li><code>mcp</code> provides the official MCP Python SDK (also included in base <code>sphinxsim</code>).</li>
+<li><code>visualization</code> supplies PyVista / PyVistaQt for interactive and off-screen rendering.</li>
+</ul>
+<p>Detached local jobs use native process supervision on POSIX and Windows (Windows workers use hidden console processes and process-identity checks for cancellation). Remote desktops, GPU isolation, authentication gateways, and containers belong to the deployment owner.</p>
+<hr />
+<h2 id="configuration-and-action-authority">Configuration and action authority</h2>
+<ul>
+<li><strong>Single source of truth</strong>: Native snake_case JSON (<code>SimulationConfig</code>) defines <em>what</em> to simulate; explicit CLI/MCP operations define <em>what to do</em>.</li>
+<li><strong>Non-destructive inspection</strong>: <code>validate</code>, <code>project</code>, <code>preview</code>, and <code>results</code> never rewrite your source JSON. <code>compile</code> returns a new native configuration with unit-conversion and normalization diagnostics for explicit review before applying.</li>
+<li><strong>Frozen project inventories</strong>: File references resolve within the owner-selected <code>--root</code> workspace. A frozen project includes the entry JSON and the complete admitted resource inventory (sizes and SHA-256 hashes). Raw file hashes and normalized configuration identities have distinct scopes and must not be substituted for one another.</li>
+<li><strong>Structured machine output</strong>: <code>--json</code> selects <code>{ "ok": true, "data": ... }</code> or structured JSON error output; native solver diagnostics go to stderr or bounded job logs.</li>
+</ul>
+<hr />
+<h2 id="configuration-and-cad">Configuration and CAD</h2>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>capabilities<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>templates<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>init<span class="w"> </span>2d/column_collapse<span class="w"> </span>project/config.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>validate<span class="w"> </span>project/config.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>compile<span class="w"> </span>specification.json<span class="w"> </span>-o<span class="w"> </span>reviewed-config.json<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>geometry<span class="w"> </span>recipe.json<span class="w"> </span>-o<span class="w"> </span>project/models/candidate<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>results<span class="w"> </span>project/config.json<span class="w"> </span>--output-dir<span class="w"> </span>project/run_01<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>results<span class="w"> </span>project/config.json<span class="w"> </span>--output-dir<span class="w"> </span>project/run_01<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--save-bundle<span class="w"> </span>project/cycles_bundle<span class="w"> </span>--color-by<span class="w"> </span>Velocity<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+</code></pre></div>
+<h3 id="unit-compilation-compile">Unit Compilation (<code>compile</code>)</h3>
+<p><code>compile</code> accepts <code>{ "version": 1, "configuration": &lt;native configuration&gt; }</code> where explicitly supported quantities may use unit objects such as <code>"particle_spacing": { "value": 25, "unit": "mm" }</code>. Compilation emits standard native numeric JSON and rejects combining explicit quantity units with <code>characteristic_dimensions</code> scaling.</p>
+<h3 id="data-only-cad-geometry">Data-Only CAD (<code>geometry</code>)</h3>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"mm"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"operations"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"body"</span><span class="p">,</span><span class="w"> </span><span class="nt">"op"</span><span class="p">:</span><span class="w"> </span><span class="s2">"box"</span><span class="p">,</span><span class="w"> </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">2000</span><span class="p">,</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span><span class="w"> </span><span class="mi">800</span><span class="p">]}}</span>
+<span class="w">  </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"output"</span><span class="p">:</span><span class="w"> </span><span class="s2">"body"</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>Query <code>capabilities.modeling</code> for supported sketches, extrusion, revolution, loft, sweep, booleans, and transforms. <code>geometry</code> accepts data only—never arbitrary Python or shell code—and outputs meter-based <code>model.stl</code>, <code>model.step</code>, <code>recipe.json</code>, and <code>cad-result.json</code> with bounds, volume, mesh checks, and SHA-256 hashes. CAD generation never defines materials, boundary conditions, or physical bodies; attach generated meshes explicitly in <code>SimulationConfig</code>.</p>
+<p>For long CAD runs, <code>geometry recipe.json --detach --root /workspace --json</code> returns a job reference immediately (MCP <code>geometry</code> defaults to detached; pass <code>detach: false</code> with a workspace-relative <code>output</code> for synchronous execution).</p>
+<hr />
+<h2 id="persistent-execution">Persistent execution</h2>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>project<span class="w"> </span>project/config.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>project/config.json<span class="w"> </span>--with-particles<span class="w"> </span>--detach<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>run<span class="w"> </span>project/config.json<span class="w"> </span>--detach<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>job<span class="w"> </span>status<span class="w"> </span>reference.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>job<span class="w"> </span><span class="nb">wait</span><span class="w"> </span>reference.json<span class="w"> </span>--timeout<span class="w"> </span><span class="m">120</span><span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>job<span class="w"> </span><span class="k">continue</span><span class="w"> </span>reference.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>job<span class="w"> </span>results<span class="w"> </span>reference.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>restore<span class="w"> </span>project/config.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span>--json
+</code></pre></div>
+<ul>
+<li><code>--json</code> / <code>--detach</code> select headless job publication for <code>run</code> and <code>preview</code> (incompatible GUI/job option combinations are rejected explicitly).</li>
+<li>Save the returned <code>data.reference</code> object (<code>{"job_id": "&lt;UUID&gt;", "request_sha256": "&lt;SHA-256&gt;"}</code>) as <code>reference.json</code>. All subsequent <code>job</code> commands require that complete reference.</li>
+<li>MCP <code>submit</code> requires the reviewed inventory from <code>project_inspect</code> and rejects modified inputs before execution. Pass a stable <code>submission_id</code> (<code>--submission-id UUID</code>) for idempotent retries; reusing an ID with different inputs or policy is rejected.</li>
+<li><code>preview --with-particles --detach</code> retains one frozen native particle instance until its lease expires (<code>--lease-seconds</code>, default <code>600</code>). <code>job continue</code> continues that retained instance idempotently once; expired leases require a fresh submission.</li>
+<li>Disconnecting or stopping an agent never cancels active calculations. Use <code>job cancel</code> to request cancellation via the live supervisor.</li>
+</ul>
+<h3 id="external-scheduler-execution-request">External Scheduler Execution (<code>--request</code>)</h3>
+<p>An external scheduler can run an already-frozen execution request directly:</p>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>run<span class="w"> </span>--request<span class="w"> </span>request.json<span class="w"> </span>--output<span class="w"> </span>/execution<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>--request<span class="w"> </span>particle-request.json<span class="w"> </span>--output<span class="w"> </span>/execution<span class="w"> </span>--json
+</code></pre></div>
+<p>The working directory must contain <code>project/</code> matching the frozen inventory (<code>execution</code> schema in <code>sphinxsim/runtime/schemas/contracts-v1.json</code>). Trusted Python hosts can also call <code>sphinxsim.cli.main(argv, publish_json=callback)</code> for atomic custom envelope publication before manifests/statuses become visible.</p>
+<hr />
+<h2 id="native-desktop">Native desktop</h2>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>desktop<span class="w"> </span>serve<span class="w"> </span>project/config.json<span class="w"> </span>--root<span class="w"> </span>/workspace<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reference-file<span class="w"> </span>/workspace/.native-desktop.json<span class="w"> </span>--locale<span class="w"> </span>en<span class="w"> </span>--theme<span class="w"> </span>dark
+</code></pre></div>
+<ul>
+<li>Starts the native Qt editor and simulation controls on an ephemeral loopback port; opening the window does not submit a computation.</li>
+<li>The owner-only <code>--reference-file</code> holds a short-lived authenticated connection token—treat it as a credential.</li>
+<li>CLI <code>sphinxsim desktop status request.json --desktop-reference ... --json</code> reads current state (<code>{}</code> is sufficient). Mutating commands (<code>apply</code>, <code>save</code>, <code>preview</code>, <code>particles</code>, <code>continue</code>, <code>cancel</code>, <code>result</code>, <code>edit</code>, <code>screenshot</code>, <code>stop</code>) must specify the observed <code>instance_id</code>, <code>version</code>, and <code>automation_id</code> (plus <code>expected_hash</code> for <code>apply</code>/<code>save</code>, and <code>submission_id</code> UUID for <code>preview</code>/<code>particles</code>).</li>
+<li>Human edits invalidate stale versions and preserve unsaved drafts on conflict. <code>desktop stop</code> fences only the named automation scope without canceling solver jobs or blocking human edits.</li>
+</ul>
+<hr />
+<h2 id="results-and-limits">Results and limits</h2>
+<p>Published manifests, buffers, and original VTP files are hash-verified before exposure. Only complete VTP snapshots are decoded, and incomplete runs remain inspectable with explicit partial status markers.</p>
+<ul>
+<li><code>results_inspect</code> returns bounded summaries and verified resource references (<code>sphinxsim://jobs/{job_id}/artifacts/{name}</code>) rather than dumping entire particle arrays into model context.</li>
+<li><code>results_summary</code> and <code>results_render</code> also support <code>renderer: "cycles"</code> (isolated <code>blender --background</code> subprocess) and <code>save_bundle</code> (portable <code>scene.json</code> + <code>.bin</code> Cycles bundle).</li>
+<li>Quality reports check finite values, time coverage, particle counts, domain bounds, and static solid penetration, explicitly stating tolerances and <code>not_evaluated</code> checks. Source routing, schema admission, successful execution, and physical accuracy remain distinct claims.</li>
+</ul>
+<hr />
+<h2 id="tests">Tests</h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># Linux and macOS</span>
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[dev,cad,mcp,results,visualization]'</span>
+pytest<span class="w"> </span>tests/<span class="w"> </span>-v
+ctest<span class="w"> </span>--test-dir<span class="w"> </span>build-integrated<span class="w"> </span>--output-on-failure<span class="w"> </span>-L<span class="w"> </span>simulation_class
+</code></pre></div>
+<p>Linux CI runs real OCCT, stdio MCP, native particle/continue/lease, J2 material-builder, and Xvfb Qt/VTK/PNG rendering tests (<code>SPHINXSIM_REQUIRE_NATIVE_TESTS=1</code>, <code>SPHINXSIM_DESKTOP_TESTS=1</code>). Windows, macOS, and Linux SYCL CI run the non-Xvfb test suites with <code>SPHINXSIM_LLM_PROVIDER=mock</code>. See <a href="../llm-testing/">LLM Providers &amp; Testing</a> for the complete test matrix.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

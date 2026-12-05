@@ -1,0 +1,2291 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-ready multi-physics SPH simulation platform for SPHinXsys">
+      
+      
+      
+      
+        <link rel="prev" href="../cli-usage/">
+      
+      
+        <link rel="next" href="../learning/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../images/logo-16x16.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Visualization & Cycles - SPHinXsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#visualization-blender-cycles-rendering" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="SPHinXsim" class="md-header__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            SPHinXsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Visualization & Cycles
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../cli-usage/" class="md-tabs__link">
+          
+  
+  
+  CLI & Visualization
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../learning/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-overview/" class="md-tabs__link">
+          
+  
+  
+  AI, Agents & RL
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../theoretical-background/" class="md-tabs__link">
+          
+  
+  
+  Theoretical Background
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="SPHinXsim" class="md-nav__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    SPHinXsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-macos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    macOS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Visualization
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI & Visualization
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli-usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Shell Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization & Cycles
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization & Cycles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pre-run-geometry-boundary-condition-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pre-Run Geometry &amp; Boundary-Condition Preview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Pre-Run Geometry &amp; Boundary-Condition Preview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#visual-elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visual Elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#composite-surfaces-and-offset-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Composite surfaces and offset references
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Composite surfaces and offset references">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#visibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducible-hollow-container-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducible hollow-container example
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-geometry-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native geometry sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#live-watching-interactive-shell-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live Watching &amp; Interactive Shell Controls
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Live Watching &amp; Interactive Shell Controls">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#disk-vtp-watching-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk &amp; VTP Watching (--watch)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shell-interactive-preview-replay-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shell Interactive Preview &amp; Replay Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#json-editor-menus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Editor Menus
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JSON Editor Menus">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#right-click-context-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Right-Click Context Menu
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tree-header-menu-undo-saving" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tree Header Menu, Undo &amp; Saving
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#particle-legend-context-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Particle Legend Context Menu
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Particle Legend Context Menu">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#particle-scaling-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Particle Scaling Metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#high-quality-ray-traced-rendering-with-blender-cycles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        High-Quality Ray-Traced Rendering with Blender Cycles
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="High-Quality Ray-Traced Rendering with Blender Cycles">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cli-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Examples
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cycles-visual-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cycles Visual Parity
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/two-phase-dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Two-Phase Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/filling-tank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a Tank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/heat-transfer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heat Transfer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/milling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Milling (Continuum & Damage)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI, Agents & RL
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI, Agents & RL
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Ecosystem Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Workbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-cae/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AgentCAE Workflows & Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-rl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gymnasium RL Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native Agent & Desktop Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP Server & Tool Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../llm-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Providers & Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Theoretical Background
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Theoretical Background
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-physical-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-sph-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SPH Methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pre-run-geometry-boundary-condition-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pre-Run Geometry &amp; Boundary-Condition Preview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Pre-Run Geometry &amp; Boundary-Condition Preview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#visual-elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visual Elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#composite-surfaces-and-offset-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Composite surfaces and offset references
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Composite surfaces and offset references">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#visibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducible-hollow-container-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducible hollow-container example
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-geometry-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native geometry sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#live-watching-interactive-shell-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live Watching &amp; Interactive Shell Controls
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Live Watching &amp; Interactive Shell Controls">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#disk-vtp-watching-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk &amp; VTP Watching (--watch)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shell-interactive-preview-replay-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shell Interactive Preview &amp; Replay Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#json-editor-menus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Editor Menus
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JSON Editor Menus">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#right-click-context-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Right-Click Context Menu
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tree-header-menu-undo-saving" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tree Header Menu, Undo &amp; Saving
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#particle-legend-context-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Particle Legend Context Menu
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Particle Legend Context Menu">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#particle-scaling-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Particle Scaling Metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#high-quality-ray-traced-rendering-with-blender-cycles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        High-Quality Ray-Traced Rendering with Blender Cycles
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="High-Quality Ray-Traced Rendering with Blender Cycles">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cli-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Examples
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cycles-visual-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cycles Visual Parity
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="visualization-blender-cycles-rendering">Visualization &amp; Blender Cycles Rendering</h1>
+<p>SPHinXsim provides two complementary visualization layers:</p>
+<ol>
+<li><strong>Interactive Qt/PyVista Preview &amp; Inspector</strong>: Pre-run geometry, boundary-condition annotations, particle generation/relaxation, live solver VTP streaming (<code>--watch</code>, <code>continue-to-run</code>), docked JSON property editing, and particle styling.</li>
+<li><strong>High-Quality Blender Cycles &amp; Scene Bundles</strong>: Isolated, path-traced scientific rendering (<code>--renderer cycles</code>) and portable <code>scene.json</code> + <code>.bin</code> bundle export (<code>--save-bundle</code>) that work across workstations and headless compute nodes.</li>
+</ol>
+<hr />
+<h2 id="requirements">Requirements</h2>
+<ul>
+<li><strong>Interactive preview &amp; VTK screenshots</strong>: Install the <code>visualization</code> extra (<code>pyvista</code>, <code>pyvistaqt</code>, <code>matplotlib</code>, <code>vtk</code>):
+  <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[visualization]"</span>
+</code></pre></div>
+  (<code>PySide6</code> and <code>qtpy</code> are installed with base <code>sphinxsim</code>.)</li>
+<li><strong>Headless results without Qt</strong>: Install the <code>results</code> extra (<code>vtk</code>, <code>manifold3d</code>).</li>
+<li><strong>Compiled C++ bindings (<code>_sphinxsys_core_2d</code> / <code>_sphinxsys_core_3d</code>)</strong>: Required for <code>buildGeometries()</code> and <code>generateParticles()</code>.</li>
+<li><strong>Blender Cycles rendering (<code>--renderer cycles</code>)</strong>: Install <a href="https://www.blender.org/">Blender</a> 3.6 LTS or 4.x+ and ensure <code>blender</code> is on <code>PATH</code> (or set <code>SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender</code>, or pass <code>--blender PATH</code>). GPU backends (<code>OPTIX</code>, <code>CUDA</code>, <code>HIP</code>, <code>ONEAPI</code>, <code>METAL</code>) and OpenImageDenoise (<code>OIDN</code>) are probed automatically with CPU fallback.</li>
+<li><strong>Portable Cycles bundle export (<code>--save-bundle DIR</code>)</strong>: Works with base <code>sphinxsim</code> alone—no Blender or PyVista installation required.</li>
+</ul>
+<hr />
+<h2 id="pre-run-geometry-boundary-condition-preview">Pre-Run Geometry &amp; Boundary-Condition Preview</h2>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>preview<span class="w"> </span>path/to/config.json
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>path/to/config.json<span class="w"> </span>--with-particles
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>path/to/config.json<span class="w"> </span>--screenshot<span class="w"> </span>preview.png
+</code></pre></div>
+<h3 id="visual-elements">Visual Elements</h3>
+<table>
+<thead>
+<tr>
+<th>Element</th>
+<th>Visual Style</th>
+<th>Default Color</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fluid body shapes</td>
+<td>Solid surface</td>
+<td>Blue</td>
+</tr>
+<tr>
+<td>Solid body shapes</td>
+<td>Solid surface</td>
+<td>Grey</td>
+</tr>
+<tr>
+<td>Continuum body shapes</td>
+<td>Solid surface</td>
+<td>Amber</td>
+</tr>
+<tr>
+<td>Other defined shapes</td>
+<td>Wireframe</td>
+<td>Green</td>
+</tr>
+<tr>
+<td>Inlet / outlet oriented boxes</td>
+<td>Wireframe + directional arrow glyphs</td>
+<td>Red</td>
+</tr>
+<tr>
+<td>Constraint region oriented boxes</td>
+<td>Wireframe</td>
+<td>Yellow</td>
+</tr>
+<tr>
+<td>System domain bounding box</td>
+<td>Wireframe</td>
+<td>White (10% opacity)</td>
+</tr>
+<tr>
+<td>Generated / solver particles</td>
+<td>Points (optional sphere splats)</td>
+<td>Per-body color or active field colormap</td>
+</tr>
+</tbody>
+</table>
+<p>Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when <code>gravity</code> is configured.</p>
+<p>In the Qt-backed shell Preview and desktop session:</p>
+<ul>
+<li>Hovering an annotation enlarges it.</li>
+<li>Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). <em>(These annotation-to-tree links are not currently connected in the Workbench.)</em></li>
+<li>Clicking a rendered shape or oriented box also reveals and selects its corresponding JSON entry, expanding collapsed ancestors as needed.</li>
+<li>Drag a label to reposition it within the projected bounds of its annotated object. Position is retained when the same preview is rebuilt. Labels associated with a body, shape, or region follow that item's toggle in the view's <strong>Visibility</strong> context menu. The JSON editor does not provide per-actor visibility controls.</li>
+</ul>
+<h2 id="composite-surfaces-and-offset-references">Composite surfaces and offset references</h2>
+<p>The visibility list distinguishes reference surfaces, empty geometry and
+unavailable surfaces, including auxiliary shapes. Hover an unavailable item to
+read its native diagnostic; an enabled checkbox alone does not mean a surface
+could be drawn.</p>
+<p><code>complex_shape</code> exports the final filled region in 2D and the final boundary
+mesh in 3D for ordered union/subtraction of disjoint or strictly contained
+components. Internal union faces are omitted; subtraction cavities have inward
+facing boundary triangles. The 2D path reuses the native polygon operations and
+hole-aware triangulator. The 3D path selects component mesh boundaries without
+volumetric sampling or a mandatory C++ VTK dependency.</p>
+<p>Partially intersecting, touching, coincident, open or inconsistently oriented
+3D component surfaces are not supported by this exporter. Relation checks have
+bounded work; unsupported or over-budget surfaces produce a diagnostic rather
+than a misleading mesh. Display failure does not change the solver geometry or
+cancel particle generation. This is not a general CAD validator or repair tool.</p>
+<p><code>extrude_shape</code> means a surface offset, not directional CAD extrusion. Its
+preview shows the <strong>original reference surface</strong>, with the resolved offset
+thickness and direction. The original shape name remains stable. Positive
+thickness expands, negative thickness contracts, and <code>"boundary"</code> resolves to
+four particle spacings. Finite integer and floating-point thickness values are
+accepted; numeric strings, booleans and arbitrary strings are rejected.
+The configuration compiler also accepts explicit length quantities such as
+<code>{"value": 10, "unit": "cm"}</code> for thickness. <code>expanded_box</code> instead enlarges
+a box on each side and must not be substituted for a general normal offset.</p>
+<p>Actual offset geometry still comes from the existing level-set particle
+generation/relaxation algorithm. A composite depending on an offset also displays
+an explicitly labelled construction reference; for example,
+<code>extrude(STL) - STL</code> is not presented as a resolved wall mesh. Use particle preview
+to inspect the actual wall. This change does not accelerate level-set generation.</p>
+<p>The build writes <code>geometry-surfaces.json</code> beside the <code>Shape&lt;Name&gt;.vtp</code> files.
+Entries use <code>representation: "actual"</code>, <code>"reference"</code> or <code>"unsupported"</code>, with
+an optional diagnostic <code>message</code>, offset <code>original</code>/<code>thickness</code>, or <code>empty: true</code>
+for a resolved empty region. Coordinates and thickness use the existing physical
+length scaling. Copy this metadata together with the VTPs when consuming native
+geometry outside the preview; a VTP filename alone cannot certify a final offset
+surface. <code>actual</code> describes the input mesh representation, not a guarantee of
+physical accuracy or an exact analytic curved surface.</p>
+<p>Runtime geometry export preserves these optional fields. Reference surfaces are
+excluded from solid-penetration checks and reported as unavailable for that
+check. Legacy output without the metadata remains readable under its previous
+contract; it does not become newly certified by the absence of a reference flag.</p>
+<h3 id="visibility">Visibility</h3>
+<p>In the persistent Qt preview, right-click an empty area of the view to open the
+<strong>Visibility</strong> context menu. It has an individual toggle for each body,
+auxiliary shape and oriented box. Hiding an item also hides its associated
+in-scene annotations. Construction-only inputs are initially hidden when a
+final body uses them; they remain available in the menu. Plain PyVista windows
+provide per-item checkboxes instead. Screenshot mode does not add these
+interactive controls. When particle snapshots are displayed instead of the
+geometry, shape entries are omitted from the menu along with the hidden shapes.
+Their visibility choices are retained and return when the geometry is shown
+again; particle visibility is controlled separately from the particle legend.</p>
+<p>Refreshing the same configuration in the persistent window preserves camera and
+visibility choices by stable shape/region name. New items receive defaults;
+loading another configuration starts fresh choices. Visibility does not edit the
+configuration, regenerate particles or affect computation. In particle mode,
+body checkboxes control their particles without resurrecting hidden geometry.
+Live particle updates preserve those choices as actors are replaced.</p>
+<h3 id="reproducible-hollow-container-example">Reproducible hollow-container example</h3>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>preview<span class="w"> </span>examples/surface_visualization/hollow-box.json
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>examples/surface_visualization/hollow-box.json<span class="w"> </span>--screenshot<span class="w"> </span>hollow-box.png
+</code></pre></div>
+<p>The example subtracts an explicitly defined inner box from an outer box. Its
+hollow surface is independent of offset references. In the persistent window,
+hide <code>Liquid</code> to inspect the cavity and toggle <code>InspectionRegion</code> to verify that
+the region and its label disappear together. Use <code>--with-particles</code> separately to
+inspect particle distribution; it can take longer than geometry preview.</p>
+<h3 id="native-geometry-sources">Native geometry sources</h3>
+<ol>
+<li><strong>VTP geometry (preferred)</strong>: Passes the configuration to <code>SPHSimulation.buildGeometries()</code>, which writes <code>Shape&lt;Name&gt;.vtp</code> files under <code>.build-temp/preview_geometry/output/</code> for exact meshes (rotations, multipolygons, STL/OBJ meshes).</li>
+<li><strong>Bounds fallback</strong>: Primitive shapes without a VTP can use the C++ bounds. Derived shapes require a native surface.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Shape Type</th>
+<th>VTP Written by C++?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bounding_box</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>box</code> (with transform/rotation)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>expanded_box</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>multipolygon</code> (2D)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>triangle_mesh</code> (3D)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>complex_shape</code></td>
+<td>Yes for supported disjoint or strictly contained components</td>
+</tr>
+</tbody>
+</table>
+<p>If geometry generation fails or a shape produces neither a VTP mesh nor bounds, <code>preview</code> exits with an explicit error instead of displaying a misleading partial scene.</p>
+<hr />
+<h2 id="live-watching-interactive-shell-controls">Live Watching &amp; Interactive Shell Controls</h2>
+<h3 id="disk-vtp-watching-watch">Disk &amp; VTP Watching (<code>--watch</code>)</h3>
+<div class="highlight"><pre><span></span><code>sphinxsim<span class="w"> </span>preview<span class="w"> </span>path/to/config.json<span class="w"> </span>--watch
+sphinxsim<span class="w"> </span>preview<span class="w"> </span>path/to/config.json<span class="w"> </span>--watch<span class="w"> </span>--watch-output-dir<span class="w"> </span>runs/run_01
+</code></pre></div>
+<ul>
+<li>External edits to <code>config.json</code> (from your IDE, <code>sphinxsim ask</code>, <code>update</code>, or <code>agent promote</code>) automatically reload the property tree and refresh the 3D scene whenever the editor has no unsaved local changes.</li>
+<li>If the editor has unsaved local edits, your draft is preserved and a status notice is shown.</li>
+<li>When <code>--watch-output-dir</code> is given (or when running <code>run --output-dir</code> / <code>run --detach</code> inside <code>sphinxsim shell</code> while <code>--watch</code> is active), new solver VTP frames stream onto the canvas automatically.</li>
+</ul>
+<h3 id="shell-interactive-preview-replay-lifecycle">Shell Interactive Preview &amp; Replay Lifecycle</h3>
+<p>Inside <code>sphinxsim shell</code>, <code>preview</code> opens a persistent Qt window and returns control to the prompt:</p>
+<div class="highlight"><pre><span></span><code>sphinxsim&gt; load case.json
+sphinxsim&gt; preview --with-particles   # generates particles &amp; replays _ite_ relaxation frames
+sphinxsim&gt; initialize-simulation      # builds/initializes retained instance &amp; shows t=0
+sphinxsim&gt; continue-to-run            # runs solver &amp; polls latest VTP per body every 75 ms
+sphinxsim&gt; replay                     # replays simulation frames, including output from failed runs
+</code></pre></div>
+<ul>
+<li><code>run --with-animation</code> runs <code>preview --with-particles</code>, <code>initialize-simulation</code>, and <code>continue-to-run</code> in one command.</li>
+<li><code>replay --relaxation</code> replays <code>_ite_</code> particle-relaxation frames while preserving the retained simulation instance before <code>initialize-simulation</code>.</li>
+<li><code>continue-to-run</code> always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).</li>
+</ul>
+<hr />
+<h2 id="json-editor-menus">JSON Editor Menus</h2>
+<p>Both the Qt-backed shell Preview (<strong>Simulation Properties</strong> dock) and <a href="../workbench/">AI Workbench</a> provide a searchable <strong>Setting / Value</strong> property tree.</p>
+<p>In the shell Preview dock, two action menus sit above the tree:</p>
+<ul>
+<li><strong>Simulation ▾</strong>: <strong>Preview</strong> displays the configuration geometry;
+  <strong>Generate particles</strong> builds and displays particles; <strong>Initialize
+  simulation</strong> builds and initializes the retained solver state; <strong>Continue to
+  run</strong> starts that initialized simulation.</li>
+<li><strong>Render ▾</strong>: <strong>Render with Cycles…</strong>, <strong>Render fluid surface with Cycles…</strong>, <strong>Export Cycles scene bundle…</strong> (capturing the live camera, hidden bodies, clip planes, active <code>Color by</code> field, palette, and rescale range).</li>
+</ul>
+<p>Replay is controlled separately from the Simulation menu. Once simulation
+snapshots are available, the replay toolbar appears paused; it does not start
+playing automatically. Use <strong>Play / Pause</strong>, the step buttons, the loop toggle,
+or the step slider to choose whether and how to replay.</p>
+<h3 id="right-click-context-menu">Right-Click Context Menu</h3>
+<p>Right-click any tree row for typed actions (unavailable items are dimmed):</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Copy value</strong></td>
+<td>Copy a field or object as JSON.</td>
+</tr>
+<tr>
+<td><strong>Paste value</strong></td>
+<td>Paste a compatible JSON value (or plain string for text fields); vector lengths are checked.</td>
+</tr>
+<tr>
+<td><strong>Add property</strong> / <strong>Remove property</strong></td>
+<td>Add an optional schema field or remove a non-required property.</td>
+</tr>
+<tr>
+<td><strong>Add</strong> / <strong>Add as</strong></td>
+<td>Append a list item (selecting variant type when polymorphic).</td>
+</tr>
+<tr>
+<td><strong>Duplicate</strong> / <strong>Remove</strong> / <strong>Move up</strong> / <strong>Move down</strong></td>
+<td>Manage list entries.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tree-header-menu-undo-saving">Tree Header Menu, Undo &amp; Saving</h3>
+<p>Click <strong>Setting ▾</strong> in the column header for <strong>Expand</strong>, <strong>Collapse</strong>, <strong>Revert</strong> (<code>Ctrl+Z</code>), and <strong>Reload</strong>.</p>
+<ul>
+<li><strong>Shell Preview</strong>: Press <code>Ctrl+S</code> to validate, save (preserving JSON layout, numeric spelling, and LF/CRLF endings), and rebuild the scene.</li>
+<li><strong>Workbench</strong>: Use <strong>Validate</strong>, <strong>Preview draft</strong> (visualizes valid unsaved edits), or <strong>Save + Preview</strong> (<code>Ctrl+S</code>).</li>
+</ul>
+<hr />
+<h2 id="particle-legend-context-menu">Particle Legend Context Menu</h2>
+<p>In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's <strong>Particles</strong> legend entry:</p>
+<ul>
+<li><strong>Show particles</strong>: Toggle visibility of that body's particle cloud without altering simulation outputs. A shared color legend remains visible while any matching visible body uses that variable.</li>
+<li><strong>Representation → Points / Sphere splats</strong>: Render shaded circular splats with radius <code>0.5 * body_particle_spacing</code>. For solid bodies, particle spacing accounts for <code>particle_generation.bodies[].solid_body.refinement_to_global</code>; if global spacing is unspecified, radius is estimated from bounds/count.</li>
+<li><strong>Transparency → Opaque (0%) / 5% transparent</strong>: Default is 5% transparent.</li>
+<li><strong>Clip particles → Enable clipping / Configure clip plane...</strong>: Configure an independent per-body clip plane (origin, normal via <strong>+X</strong> / <strong>+Y</strong> / <strong>+Z</strong>, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.</li>
+<li><strong>Threshold view...</strong>: Select a numeric scalar field and inclusive minimum/maximum values to show only particles in that range. The filter applies to this body only and composes with clipping. Select <strong>Clear threshold</strong> in the same menu to restore all particles.</li>
+<li><strong>Color by</strong>: Choose <strong>Body color</strong> or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.</li>
+<li>Right-click a visible color bar to pick <strong>Color preset</strong> (<strong>Blue to red</strong>, <strong>Viridis</strong>, <strong>Grayscale</strong>) or <strong>Rescale</strong> (<strong>Current range</strong> or <strong>Prescribed range</strong>).</li>
+<li>Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. <strong>Current range</strong> uses finite values pooled across those bodies.</li>
+<li><strong>Vector arrows</strong>: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. <code>Velocity</code>), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (<code>3×</code> by default).</li>
+<li>Choose <strong>Arrow color → By magnitude</strong> (sharing the variable's legend when available) or <strong>Solid color</strong>, and adjust max length multiplier or particle stride via <strong>Arrow settings...</strong>.</li>
+<li>Arrows follow per-body <strong>Clip particles</strong> and remain visible even when <strong>Show particles</strong> is unchecked.</li>
+</ul>
+<p>Right-click a particle in the viewport (not the legend or color bar) to open a
+value list for the picked point. It includes the body, <code>OriginalID</code> when
+available, position, and numeric scalar or 2D/3D vector point-data values. This
+is a direct particle pick, not an interpolation; displayed values correspond
+to the currently visible particle data, including any active threshold or clip.</p>
+<h3 id="particle-scaling-metadata">Particle Scaling Metadata</h3>
+<p>Particle VTP files written by SPHinXsim store <code>Float64</code> field-data values named <code>ScalingReference_&lt;variable&gt;</code> (plus <code>ScalingReference_Position</code>). By default, scalar attributes use <code>[-reference, reference]</code> and vector magnitudes use <code>[0, reference]</code>, where the largest available reference for the same field and type is shared across bodies. Fields without a scaling reference default to <code>[0, 1]</code>. Particle values inside VTP files remain in physical units.</p>
+<hr />
+<h2 id="high-quality-ray-traced-rendering-with-blender-cycles">High-Quality Ray-Traced Rendering with Blender Cycles</h2>
+<p>Both <code>sphinxsim results</code> and <code>sphinxsim preview</code> (as well as <code>results_summary</code> and <code>results_render</code> MCP tools and the shell <strong>Render ▾</strong> menu) support Blender Cycles via an isolated binary <strong>Scene Bundle</strong> (<code>scene.json</code> + content-addressed <code>.bin</code> buffers). Because <code>bpy</code> is never imported into the SPHinXsim process, there are no Python or native library conflicts.</p>
+<h3 id="cli-examples">CLI Examples</h3>
+<div class="highlight"><pre><span></span><code><span class="c1"># Ray-trace analytical particle spheres colored by Velocity magnitude</span>
+sphinxsim<span class="w"> </span>results<span class="w"> </span><span class="k">case</span>.json<span class="w"> </span>--output-dir<span class="w"> </span>runs/run_01<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--renderer<span class="w"> </span>cycles<span class="w"> </span>--screenshot<span class="w"> </span>velocity_cycles.png<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--color-by<span class="w"> </span>Velocity<span class="w"> </span>--samples<span class="w"> </span><span class="m">128</span><span class="w"> </span>--resolution<span class="w"> </span>1920x1080
+
+<span class="c1"># Smooth refractive fluid surface via Geometry Nodes + transparent alpha + .blend output</span>
+sphinxsim<span class="w"> </span>results<span class="w"> </span><span class="k">case</span>.json<span class="w"> </span>--output-dir<span class="w"> </span>runs/run_01<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--renderer<span class="w"> </span>cycles<span class="w"> </span>--fluid-surface<span class="w"> </span>--transparent-bg<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--screenshot<span class="w"> </span>dam_break_water.png<span class="w"> </span>--save-blend<span class="w"> </span>dam_break.blend
+
+<span class="c1"># Render all solver snapshots as an animation frame sequence</span>
+sphinxsim<span class="w"> </span>results<span class="w"> </span><span class="k">case</span>.json<span class="w"> </span>--output-dir<span class="w"> </span>runs/run_01<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--renderer<span class="w"> </span>cycles<span class="w"> </span>--frame<span class="w"> </span>all<span class="w"> </span>--screenshot<span class="w"> </span>renders/sequence
+
+<span class="c1"># Export a portable scene bundle on a headless cluster (no Blender required)</span>
+sphinxsim<span class="w"> </span>results<span class="w"> </span><span class="k">case</span>.json<span class="w"> </span>--output-dir<span class="w"> </span>runs/run_01<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--save-bundle<span class="w"> </span>./cycles_bundle<span class="w"> </span>--color-by<span class="w"> </span>Pressure
+</code></pre></div>
+<h3 id="cycles-visual-parity">Cycles Visual Parity</h3>
+<ul>
+<li><strong>Camera</strong>: Maps VTK <code>(camera_position, focal_point, view_up)</code> and vertical frustum (<code>sensor_fit="VERTICAL"</code>) 1-to-1 to Cycles (<code>ORTHO</code> for 2D, <code>PERSP</code> for 3D). While an interactive shell preview window is open, <code>preview --renderer cycles -s out.png</code> captures the live camera and clip/visibility state.</li>
+<li><strong>Particles &amp; Surfaces</strong>: Uses native Cycles <code>PointCloud</code> analytical BVH spheres (<code>radius = 0.5 * particle_spacing</code>, with <code>Mesh to Points</code> fallback on Blender 3.6 LTS) and <code>Attribute → Map Range → ColorRamp → Principled BSDF</code> shaders. With <code>--fluid-surface</code>, <code>fluid_bodies</code> use procedural <code>Points to Volume → Volume to Mesh</code> refractive water shaders.</li>
+<li><strong>Walls, Lighting &amp; HUD</strong>: Enclosing solid walls use translucent acrylic shaders so interior particles stay illuminated, paired with studio lighting, a ground shadow catcher, and a 2D Qt colorbar/timestamp HUD (<code>--no-overlay</code> to omit).</li>
+</ul>
+<hr />
+<h2 id="python-api">Python API</h2>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">sphinxsim.config.schemas</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimulationConfig</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">sphinxsim.visualization.preview</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConfigVisualizer</span>
+
+<span class="n">config_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"my_config.json"</span><span class="p">)</span>
+<span class="n">config</span> <span class="o">=</span> <span class="n">SimulationConfig</span><span class="p">(</span><span class="o">**</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">config_path</span><span class="o">.</span><span class="n">read_text</span><span class="p">()))</span>
+
+<span class="n">viz</span> <span class="o">=</span> <span class="n">ConfigVisualizer</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">project_root</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"."</span><span class="p">),</span> <span class="n">config_path</span><span class="o">=</span><span class="n">config_path</span><span class="p">)</span>
+<span class="n">viz</span><span class="o">.</span><span class="n">preview</span><span class="p">(</span><span class="n">title</span><span class="o">=</span><span class="s2">"My setup"</span><span class="p">)</span>               <span class="c1"># interactive window</span>
+<span class="n">viz</span><span class="o">.</span><span class="n">preview</span><span class="p">(</span><span class="n">screenshot_path</span><span class="o">=</span><span class="s2">"preview.png"</span><span class="p">)</span>  <span class="c1"># off-screen PNG</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="n">viz</span><span class="o">.</span><span class="n">used_cpp_geometry</span><span class="p">,</span> <span class="n">viz</span><span class="o">.</span><span class="n">used_cpp_bounds</span><span class="p">)</span>
+</code></pre></div>
+<p>Standalone label helpers in <code>sphinxsim.visualization.annotations</code> (<code>body_label</code>, <code>oriented_box_label</code>, <code>gravity_label</code>) can also be used without PyVista.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

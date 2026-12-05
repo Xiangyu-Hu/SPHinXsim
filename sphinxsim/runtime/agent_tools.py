@@ -117,10 +117,13 @@ def call(service, name, arguments):
     if name == "search_docs":
         return search_local_docs(arguments)
     if name == "results_summary":
-        from sphinxsim.results import render_run_results, summarize_run_results
+        from sphinxsim.results import plot_dat_series, render_run_results, summarize_run_results
         config_path = jobs.path(arguments["config_file"])
         output_dir = jobs.path(arguments["output_dir"])
         summary = summarize_run_results(config_path, output_dir)
+        if arguments.get("plot_time_series"):
+            plot_path = jobs.path(arguments["plot_time_series"], exists=False)
+            summary["time_series_plot"] = plot_dat_series(summary["data_dir"], plot_path)
         has_render_request = any(
             arguments.get(k) for k in ("screenshot", "save_bundle", "save_blend")
         )

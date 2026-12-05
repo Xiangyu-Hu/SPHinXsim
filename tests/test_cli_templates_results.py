@@ -159,6 +159,77 @@ def test_results_summarizes_vtp_dat_and_quality(tmp_path, capsys):
     assert "FluidObserver_Pressure.dat" in human
     assert "WaterBody" in human
 
+    plot_path = out_dir / "time_series.png"
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+    ]) == 0
+    human = capsys.readouterr().out
+    assert f"Time-series plot saved to: {plot_path}" in human
+    assert plot_path.is_file() and plot_path.stat().st_size > 0
+
+    structured_plot_path = out_dir / "time_series.png"
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+        "--root",
+        str(tmp_path),
+        "--json",
+    ]) == 0
+    structured = json.loads(capsys.readouterr().out)
+    assert structured["ok"] is True
+    assert structured["data"]["time_series_plot"]["file"] == str(structured_plot_path)
+
+    assert main([
+        "results",
+        str(case),
+        "--output-dir",
+        str(out_dir),
+        "--plot-time-series",
+        str(out_dir / "time_series.pdf"),
+    ]) == 1
+    assert "must use a .png extension" in capsys.readouterr().err
+
+
+def test_read_dat_series_keeps_finite_rows_and_draws_dark_theme(tmp_path):
+    from matplotlib.colors import to_hex
+    from matplotlib.figure import Figure
+
+    from sphinxsim.results import draw_dat_series, read_dat_series
+
+    data_dir = tmp_path / "output"
+    data_dir.mkdir()
+    (data_dir / "Observer.dat").write_text(
+        '"run_time" "Pressure_0" "Velocity_0"\n'
+        "0.0 1.0 4.0\n"
+        "0.1 2.0 nan\n"
+        "0.2 3.0 6.0\n",
+        encoding="utf-8",
+    )
+
+    [series_file] = read_dat_series(data_dir)
+    assert series_file.name == "Observer.dat"
+    assert series_file.times == [0.0, 0.2]
+    assert series_file.columns == [
+        ("Pressure_0", [1.0, 3.0]),
+        ("Velocity_0", [4.0, 6.0]),
+    ]
+
+    figure = Figure()
+    draw_dat_series(figure, [series_file])
+    axis = figure.axes[0]
+    assert figure.get_facecolor()[:3] == pytest.approx((24 / 255, 26 / 255, 31 / 255))
+    assert axis.get_facecolor()[:3] == pytest.approx((32 / 255, 35 / 255, 41 / 255))
+    assert to_hex(axis.get_legend().get_texts()[0].get_color()) == "#e6e8ec"
+    assert axis.lines[0].get_color() == "#66b3ff"
+    assert axis.lines[0].get_linewidth() == 1.0
+
 
 @requires_desktop
 def test_results_screenshot_with_color_by(tmp_path, capsys):

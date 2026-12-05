@@ -43,6 +43,17 @@
           }
         ]
       }
+    ],
+    "oriented_boxes": [
+      {
+        "name": "MiddleWaterHeightColumn",
+        "type": "region",
+        "half_size": [0.05, 2.683],
+        "transform": {
+          "translation": [2.683, 2.683],
+          "rotation_angle": 0.0
+        }
+      }
     ]
   },
   "particle_generation": {
@@ -85,6 +96,21 @@
         "real_type": "Pressure"
       },
       "positions": [[5.366, 0.2]]
+    }
+  ],
+  "reduced_quantity_recording": [
+    {
+      "name": "WaterMechanicalEnergy",
+      "body": "WaterBody",
+      "quantity": "TotalMechanicalEnergy"
+    },
+    {
+      "name": "WaterHeightAtDomainMiddle",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "MiddleWaterHeightColumn",
+      "quantity": "UpperFrontInAxisDirection",
+      "axis": 1
     }
   ],
   "extra_state_recording": [

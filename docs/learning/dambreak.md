@@ -54,6 +54,17 @@ Here is the 2D simulation configuration JSON:
           }
         ]
       }
+    ],
+    "oriented_boxes": [
+      {
+        "name": "MiddleWaterHeightColumn",
+        "type": "region",
+        "half_size": [0.05, 2.683],
+        "transform": {
+          "translation": [2.683, 2.683],
+          "rotation_angle": 0.0
+        }
+      }
     ]
   },
   "particle_generation": {
@@ -96,6 +107,22 @@ Here is the 2D simulation configuration JSON:
         "real_type": "Pressure"
       },
       "positions": [[5.366, 0.2]]
+    }
+  ],
+  "reduced_quantity_recording": [
+    {
+      "name": "WaterMechanicalEnergy",
+      "body": "WaterBody",
+      "quantity": "TotalMechanicalEnergy",
+      "gravity": [0.0, -1.0]
+    },
+    {
+      "name": "WaterHeightAtDomainMiddle",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "MiddleWaterHeightColumn",
+      "quantity": "UpperFrontInAxisDirection",
+      "axis": 1
     }
   ],
   "extra_state_recording": [
@@ -159,8 +186,7 @@ We first define the `global_resolution` for the simulation,
 which specifies the particle spacing used to discretize the geometries.
 
 Then we define the main geometric components of the simulation, which include the `shapes` and the `oriented_boxes`.
-In dambreak case, we only define the `shapes` for the simulation, which include the `WaterBody` and the `WallBoundary`.
-We will learn more about the `oriented_boxes` in other cases.
+The `shapes` include the `WaterBody` and `WallBoundary`; the `MiddleWaterHeightColumn` oriented box selects the narrow central region used to record the water height.
 
 As this is a 2d simulation, the `WaterBody` is defined as a bounding box with lower and upper bounds,
 while the `WallBoundary` is defined as a multipolygon.
@@ -219,6 +245,51 @@ In this case, we record the `Pressure` variable for the `WaterBody`
 and the `NormalDirection` variable for the `WallBoundary`.
 Note that we need to specify the `real_type`
 or `vector_type` for the variables to be recorded.
+
+### Reduced-quantity time series
+
+Both canonical dam-break configurations record whole-body mechanical energy
+and water height in a narrow central column. The column has a width of 0.1 in
+2D and a 0.1 by 0.1 cross-section in 3D, spans the domain vertically, and uses
+`UpperFrontInAxisDirection` on the vertical (`y`) axis:
+
+```json
+"reduced_quantity_recording": [
+  {
+    "name": "WaterMechanicalEnergy",
+    "body": "WaterBody",
+    "quantity": "TotalMechanicalEnergy",
+    "gravity": [0.0, -1.0]
+  },
+  {
+    "name": "WaterHeightAtDomainMiddle",
+    "body": "WaterBody",
+    "target": "cell_region",
+    "oriented_box": "MiddleWaterHeightColumn",
+    "quantity": "UpperFrontInAxisDirection",
+    "axis": 1
+  }
+]
+```
+
+Currently supported quantities are `TotalKineticEnergy`,
+`TotalMechanicalEnergy`, `AverageReal`, `AverageVecd`, and
+`UpperFrontInAxisDirection`. Average quantities require a `variable`;
+`UpperFrontInAxisDirection` accepts an optional zero-based `axis` and defaults
+to the last coordinate. Whole-body reductions are the default. Average and
+front-position reductions may instead target `particle_region` or
+`cell_region`, selected by an `oriented_box` defined under
+`geometries.oriented_boxes`. Energy reductions currently apply to the whole
+body only. `TotalMechanicalEnergy` uses the top-level simulation gravity when
+configured; an optional per-recording `gravity` vector is used only when the
+simulation has no top-level gravity. `UpperFrontInAxisDirection` omits an
+output sample when its target contains no particles, since the front position
+is undefined for an empty target.
+The existing `energy_recording` section remains supported for backward
+compatibility. Each entry writes a `.dat` time series named using its target
+and configured `name`. In 3D, the gravity vector is `[0.0, -1.0, 0.0]`; the
+height column is centered at `[2.683, 1.0, 0.25]` with half-size
+`[0.05, 1.0, 0.05]`.
 
 ### 10. Solver parameters
 

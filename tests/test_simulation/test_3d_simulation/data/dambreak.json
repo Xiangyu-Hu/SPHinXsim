@@ -54,6 +54,16 @@
           "rotation_angle": 0.7854,
           "rotation_axis": [0.0, 0.0, 1.0]
         }
+      },
+      {
+        "name": "MiddleWaterHeightColumn",
+        "type": "region",
+        "half_size": [0.05, 1.0, 0.05],
+        "transform": {
+          "translation": [2.683, 1.0, 0.25],
+          "rotation_angle": 0.0,
+          "rotation_axis": [0.0, 0.0, 1.0]
+        }
       }
     ]
   },
@@ -124,7 +134,21 @@
       ]
     }
   ],
-
+  "reduced_quantity_recording": [
+    {
+      "name": "WaterMechanicalEnergy",
+      "body": "WaterBody",
+      "quantity": "TotalMechanicalEnergy"
+    },
+    {
+      "name": "WaterHeightAtDomainMiddle",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "MiddleWaterHeightColumn",
+      "quantity": "UpperFrontInAxisDirection",
+      "axis": 1
+    }
+  ],
   "solver_parameters": {
     "end_time": 20.0,
     "output_interval": 0.1,

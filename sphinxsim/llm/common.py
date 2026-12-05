@@ -1124,4 +1124,9 @@ def apply_shape_rename(config_dict: Dict[str, Any], old_name: str, new_name: str
         if isinstance(entry, dict) and entry.get("name") == old_name:
             entry["name"] = new_name
 
+    for section in ("energy_recording", "reduced_quantity_recording"):
+        for recording in updated.get(section, []):
+            if isinstance(recording, dict) and recording.get("body") == old_name:
+                recording["body"] = new_name
+
     return updated

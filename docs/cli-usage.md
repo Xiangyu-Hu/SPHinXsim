@@ -50,6 +50,7 @@ sphinxsim> preview --watch
 sphinxsim> ask "set end_time to 2.0 s and validate"
 sphinxsim> run --output-dir runs/dam_01
 sphinxsim> results --output-dir runs/dam_01 --color-by Pressure
+sphinxsim> plot
 sphinxsim> undo
 sphinxsim> exit
 ```
@@ -108,7 +109,7 @@ Provider selection (`mock`, `ollama`, `openai`, `nvidia_nim`) is controlled via 
 | Command | Summary & Key Options |
 | --- | --- |
 | `sphinxsim preview [FILE] [options]` | Render an interactive 3D geometry/BC preview, watch disk edits, generate particles, or export screenshots / Cycles bundles. |
-| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally render VTK or Blender Cycles images/sequences or export Cycles bundles. |
+| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally plot recorded series, render VTK or Blender Cycles images/sequences, or export Cycles bundles. |
 
 Common rendering options shared by `preview` and `results`:
 
@@ -126,6 +127,7 @@ Common rendering options shared by `preview` and `results`:
 Additional `preview` flags: `--with-particles`, `--off-screen`, `--watch`, `--watch-output-dir DIR`.
 
 Additional `results` flags: `--color-by FIELD`, `--frame {latest,first,all,N}`, `--json`.
+* `--plot-time-series [FILE]`: Plot every recognized recorded `.dat` file, with one subplot per file and separate lines for its columns. Without `FILE`, saves `time_series.png` in the output directory. Requires the `visualization` extra (`matplotlib`).
 
 See [Visualization & Cycles](visualization.md) for full GUI and rendering details.
 
@@ -155,6 +157,7 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 | `initialize-simulation` | Build and initialize the retained particle-preview simulation and display initial body snapshots. |
 | `continue-to-run` | Run the initialized simulation while refreshing each body's latest complete VTP every 75 ms. |
 | `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. |
+| `plot [--output-dir DIR]` | Show recorded observer and reduced-quantity `.dat` series in a full-size tab alongside the spatial preview. Defaults to the most recent shell run's output directory, or `.build-temp/test_simulation`. |
 | `agent preview` / `agent attach ID` | Open or attach the persistent Qt preview window to a durable AgentCAE workflow. |
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |
 | `help` / `exit` | List commands or exit the shell. |

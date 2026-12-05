@@ -616,7 +616,7 @@ class ConfigVisualizer:
     def preview(
         self,
         *,
-        title: str = "SPHinXsim - Configuration Preview",
+        title: str = "SPHinXsim - Simulation Workspace",
         screenshot_path: str | Path | None = None,
         with_particles: bool = False,
     ) -> None:

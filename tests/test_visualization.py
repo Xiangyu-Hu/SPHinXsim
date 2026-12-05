@@ -3225,6 +3225,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
     def test_shell_runtime_recreates_preview_after_user_closes_window(self, tmp_path, monkeypatch):
         """Closing the native Qt window must allow the same config to reopen."""
         from sphinxsim import cli as cli_mod
+        import sphinxsim.visualization.preview_runtime as preview_runtime_mod
 
         cfg = SimulationConfig(**_minimal_fluid_config())
         config_path = tmp_path / "config.json"
@@ -3285,6 +3286,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         runtime = cli_mod._ShellPreviewRuntime()
         monkeypatch.setattr(runtime, "_install_json_editor", MagicMock())
+        monkeypatch.setattr(
+            preview_runtime_mod, "_shell_preview_window_class", lambda: object
+        )
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace())
         monkeypatch.setitem(sys.modules, "pyvistaqt", SimpleNamespace(BackgroundPlotter=FakeBackgroundPlotter))
         monkeypatch.setattr(cli_mod, "PROJECT_ROOT", tmp_path)
@@ -4746,3 +4750,158 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
+
+
+def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtCore, QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.time_series import show_time_series_tab
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    window.resize(1400, 800)
+    window.setCentralWidget(QtWidgets.QWidget())
+    dock = QtWidgets.QDockWidget("Simulation Properties", window)
+    dock.setMinimumWidth(260)
+    dock.setWidget(QtWidgets.QWidget(dock))
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
+    window.show()
+    window.resizeDocks([dock], [360], QtCore.Qt.Orientation.Horizontal)
+    app.processEvents()
+    original_width = dock.width()
+
+    show_time_series_tab(
+        window,
+        [TimeSeriesFile("Observer", [0.0, 1.0], [("Pressure", [1.0, 2.0])])],
+    )
+    app.processEvents()
+    app.processEvents()
+
+    assert dock.isVisible()
+    assert dock.width() == original_width
+    window.close()
+
+
+def test_preview_tab_header_unused_area_uses_dark_background(monkeypatch):
+    pytest.importorskip("qtpy")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtCore, QtGui, QtWidgets
+    from sphinxsim.visualization.time_series import create_preview_tabs
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    tabs.addTab(QtWidgets.QWidget(), "Time Series")
+    window.setCentralWidget(tabs)
+    window.resize(800, 500)
+    window.show()
+    app.processEvents()
+
+    tab_bar = tabs.tabBar()
+    blank_x = tab_bar.tabRect(1).right() + 20
+    image = QtGui.QImage(
+        tab_bar.size(),
+        QtGui.QImage.Format.Format_ARGB32,
+    )
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    tab_bar.render(image)
+
+    assert blank_x < tab_bar.width()
+    assert image.pixelColor(blank_x, tab_bar.height() // 2).name() == "#181a1f"
+    window.close()
+    app.processEvents()
+
+
+def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("pyvista")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    import pyvista as pv
+    from pyvistaqt import BackgroundPlotter
+    from qtpy import QtCore, QtTest, QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.preview_runtime import (
+        _ShellPreviewRuntime,
+        _shell_preview_window_class,
+    )
+    from sphinxsim.visualization.time_series import show_time_series_tab
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(
+        show=False,
+        off_screen=True,
+        app_window_class=_shell_preview_window_class(),
+        update_app_icon=False,
+    )
+    try:
+        plotter.add_mesh(pv.Sphere())
+        plotter.app_window.show()
+        app.processEvents()
+        plotter.Initialize()
+        tabs = plotter.app_window.centralWidget()
+        spatial_tab = tabs.widget(0)
+        assert tabs.objectName() == "sphinxsim-preview-tabs"
+        assert tabs.count() == 1
+        assert spatial_tab is plotter.frame
+        assert not plotter.app_window.windowIcon().isNull()
+        camera_toolbar = plotter.default_camera_tool_bar
+        saved_camera_toolbar = plotter.saved_cameras_tool_bar
+        saved_camera_toolbar.hide()
+        replay_toolbar = QtWidgets.QToolBar("Replay Controls", plotter.app_window)
+        plotter.app_window.addToolBar(replay_toolbar)
+        replay_toolbar.show()
+        runtime = _ShellPreviewRuntime()
+        runtime.plotter = plotter
+        runtime._replay_toolbar = replay_toolbar
+
+        show_time_series_tab(
+            plotter.app_window,
+            [TimeSeriesFile("Observer", [0.0, 1.0], [("Pressure", [1.0, 2.0])])],
+            tabs=tabs,
+            toolbar_before=camera_toolbar,
+        )
+        runtime._time_series_tabs = tabs
+        assert plotter.app_window.centralWidget() is tabs
+        assert tabs.widget(0) is spatial_tab
+        assert tabs.count() == 2
+
+        runtime._attach_time_series_tabs(tabs)
+        app.processEvents()
+        plot_toolbar = tabs._sphinxsim_toolbar
+        assert plot_toolbar is not None
+        assert (
+            plotter.app_window.toolBarArea(plot_toolbar)
+            == QtCore.Qt.ToolBarArea.TopToolBarArea
+        )
+        assert plot_toolbar.isVisible()
+        assert camera_toolbar.isHidden()
+        assert saved_camera_toolbar.isHidden()
+        assert replay_toolbar.isHidden()
+
+        tabs.setCurrentIndex(0)
+        app.processEvents()
+        assert camera_toolbar.isVisible()
+        assert saved_camera_toolbar.isHidden()
+        assert replay_toolbar.isVisible()
+        assert not plot_toolbar.isVisible()
+
+        input_events = []
+        plotter.AddObserver("LeftButtonPressEvent", lambda *_: input_events.append(True))
+        QtTest.QTest.mouseClick(
+            plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=QtCore.QPoint(100, 100),
+        )
+        app.processEvents()
+        assert input_events
+    finally:
+        plotter.close()

@@ -62,3 +62,36 @@ def test_explicit_mcp_command_works_with_mock_provider():
     result = MCPToolConversation(client, LLM(), "mock").respond([
         {"role": "user", "content": "/mcp capabilities {}"}])
     assert json.loads(result)["execution"]["detached_local_jobs"] is True
+
+
+def test_results_summary_time_series_plot_is_forwarded_as_chat_attachment(tmp_path):
+    class ResultsTools(Tools):
+        root = tmp_path
+
+        def inventory(self):
+            return [{"name": "results_summary", "input_schema": {"type": "object"}}]
+
+        def call(self, name, arguments):
+            return {"time_series_plot": {"file": str(plot)}}
+
+    class AttachmentLLM(LLM):
+        def chat(self, messages):
+            self.messages = messages
+            return "Here is the recorded series plot."
+
+    plot = tmp_path / "time_series.png"
+    plot.write_bytes(b"png")
+    client, llm = ResultsTools(), AttachmentLLM()
+    backend = Backend([
+        {"tool": "results_summary", "arguments": {"plot_time_series": "plots/time_series.png"}},
+        {"tool": None, "arguments": {}},
+    ])
+
+    answer = MCPToolConversation(client, llm, "openai", backend=backend).respond([
+        {"role": "user", "content": "Plot the recorded time series."}
+    ])
+
+    assert answer == "Here is the recorded series plot."
+    attachments = llm.messages[-1]["attachments"]
+    assert len(attachments) == 1
+    assert attachments[0].path == plot

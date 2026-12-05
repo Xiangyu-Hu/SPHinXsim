@@ -794,8 +794,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 
 def cmd_results(args: argparse.Namespace) -> int:
-    """Summarize VTP frames, observer/energy .dat files, and optional screenshots."""
-    from sphinxsim.results import AnalysisError, render_run_results, summarize_run_results
+    """Summarize saved outputs and optionally plot time series or render screenshots."""
+    from sphinxsim.results import (
+        AnalysisError,
+        plot_dat_series,
+        render_run_results,
+        summarize_run_results,
+    )
 
     config_path = _resolve_preview_config_path(args.config_file)
     output_dir = (
@@ -806,6 +811,14 @@ def cmd_results(args: argparse.Namespace) -> int:
     try:
         summary = summarize_run_results(config_path, output_dir)
         rendered = None
+        plot_time_series = getattr(args, "plot_time_series", None)
+        if plot_time_series is not None:
+            plot_path = (
+                output_dir / "time_series.png"
+                if plot_time_series == "auto"
+                else Path(plot_time_series).resolve()
+            )
+            summary["time_series_plot"] = plot_dat_series(summary["data_dir"], plot_path)
         has_render_target = any(
             getattr(args, attr, None) is not None
             for attr in ("screenshot", "save_bundle", "save_blend")
@@ -877,6 +890,8 @@ def cmd_results(args: argparse.Namespace) -> int:
         if rendered.get("file"):
             label = "Cycles render" if rendered.get("renderer") == "cycles" else "Result screenshot"
             print(f"📸 {label} saved to: {rendered['file']}")
+    if summary.get("time_series_plot"):
+        print(f"📈 Time-series plot saved to: {summary['time_series_plot']['file']}")
     return 0
 
 
@@ -2532,6 +2547,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "-s",
         default=None,
         help="Render an off-screen PNG screenshot of the selected solver frames.",
+    )
+    res_p.add_argument(
+        "--plot-time-series",
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="FILE",
+        help="Plot recorded .dat series to a PNG (default: <output-dir>/time_series.png).",
     )
     res_p.add_argument(
         "--color-by",

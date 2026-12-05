@@ -68,6 +68,7 @@ SimulationConfig
 ├── initial_conditions: List[InitialConditionConfig]
 ├── extra_state_recording: List[ExtraStateRecordingConfig]
 ├── energy_recording: List[EnergyRecordingConfig]
+├── reduced_quantity_recording: List[ReducedQuantityRecordingConfig]
 ├── restart: Optional[RestartConfig]
 └── solver_parameters: SolverParametersConfig
     ├── fluid_dynamics: FluidDynamicsSolverConfig

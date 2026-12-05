@@ -247,6 +247,28 @@ to the currently visible particle data, including any active threshold or clip.
 
 Particle VTP files written by SPHinXsim store `Float64` field-data values named `ScalingReference_<variable>` (plus `ScalingReference_Position`). By default, scalar attributes use `[-reference, reference]` and vector magnitudes use `[0, reference]`, where the largest available reference for the same field and type is shared across bodies. Fields without a scaling reference default to `[0, 1]`. Particle values inside VTP files remain in physical units.
 
+## Recorded Time-Series Plots
+
+Observation and reduced-quantity recorders configured in the simulation JSON
+write `.dat` histories. Plot those saved results through the same results
+operation used by the CLI and agent:
+
+```bash
+sphinxsim results case.json --output-dir runs/run_01 --plot-time-series
+# Or select the PNG path explicitly
+sphinxsim results case.json --output-dir runs/run_01 \
+  --plot-time-series plots/dam_break_series.png
+```
+
+By default, the chart is written to `time_series.png` in the output directory.
+Each `.dat` file gets its own subplot, with time on the x-axis and one line per
+data column. This keeps unrelated quantities or units on separate axes. Only
+series already recorded by the JSON configuration are plotted; the chart
+feature does not define a second set of observables. The optional
+`results_summary` agent operation accepts the same workspace-relative output
+path as `plot_time_series` and returns the PNG for visual inspection. Plotting
+requires `matplotlib` from the `visualization` extra.
+
 ---
 
 ## High-Quality Ray-Traced Rendering with Blender Cycles

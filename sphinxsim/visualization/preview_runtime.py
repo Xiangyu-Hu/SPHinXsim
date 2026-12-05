@@ -108,6 +108,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._preview_path: Path | None = None
         self._preview_spatial_dim: int | None = None
         self._time_series_tabs: Any | None = None
+        self._connected_time_series_tabs: Any | None = None
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
         self._annotation_interaction_filter: Any | None = None
@@ -139,6 +140,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_relaxation = False
         self._replay_toolbar: Any | None = None
         self._replay_ui: dict[str, Any] | None = None
+        self._time_series_toolbar_visibility: dict[Any, bool] | None = None
+        self._time_series_plot_toolbar: Any | None = None
         self._animation_output_dir: Path | None = None
         self._animation_particle_body_names: set[str] = set()
         self._animation_particle_colours: dict[str, Any] = {}
@@ -175,6 +178,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.plotter = None
         self._replay_toolbar = None
         self._replay_ui = None
+        self._time_series_toolbar_visibility = None
+        self._time_series_plot_toolbar = None
         self._replay_frames = []
         self._replay_index = -1
         self._replay_loop = False
@@ -187,6 +192,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._particle_scene_path = None
         self._particle_scene_config_signature = None
         self._time_series_tabs = None
+        self._connected_time_series_tabs = None
         self.last_signature = None
         self._using_background_plotter = False
         self._last_vtp_dir = None
@@ -213,6 +219,51 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             signal_close.connect(self._on_preview_window_closed)
         except Exception:
             pass
+
+    def _time_series_control_toolbars(self) -> list[Any]:
+        if self.plotter is None:
+            return []
+        return [
+            toolbar
+            for toolbar in (
+                getattr(self.plotter, "default_camera_tool_bar", None),
+                getattr(self.plotter, "saved_cameras_tool_bar", None),
+                self._replay_toolbar,
+            )
+            if toolbar is not None
+        ]
+
+    def _set_time_series_toolbar_visibility(self, active: bool) -> None:
+        toolbars = self._time_series_control_toolbars()
+        if active:
+            if self._time_series_toolbar_visibility is None:
+                self._time_series_toolbar_visibility = {}
+            for toolbar in toolbars:
+                if toolbar not in self._time_series_toolbar_visibility:
+                    self._time_series_toolbar_visibility[toolbar] = not toolbar.isHidden()
+                toolbar.hide()
+            if self._time_series_plot_toolbar is not None:
+                self._time_series_plot_toolbar.show()
+            return
+
+        visibility = self._time_series_toolbar_visibility
+        self._time_series_toolbar_visibility = None
+        if visibility is not None:
+            for toolbar, was_visible in visibility.items():
+                toolbar.setVisible(was_visible)
+        if self._time_series_plot_toolbar is not None:
+            self._time_series_plot_toolbar.hide()
+
+    def _on_preview_tab_changed(self, index: int) -> None:
+        self._set_time_series_toolbar_visibility(index == 1)
+
+    def _attach_time_series_tabs(self, tabs: Any) -> None:
+        if self._connected_time_series_tabs is not tabs:
+            tabs.currentChanged.connect(self._on_preview_tab_changed)
+            self._connected_time_series_tabs = tabs
+        self._time_series_tabs = tabs
+        self._time_series_plot_toolbar = getattr(tabs, "_sphinxsim_toolbar", None)
+        self._on_preview_tab_changed(tabs.currentIndex())
 
     def close(self) -> None:
         plotter = self.plotter
@@ -275,7 +326,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             app_window,
             series_files,
             self._time_series_tabs,
+            toolbar_before=getattr(self.plotter, "default_camera_tool_bar", None),
         )
+        self._attach_time_series_tabs(self._time_series_tabs)
 
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""
@@ -546,6 +599,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if self._replay_toolbar is not None:
                 try:
                     self._replay_toolbar.hide()
+                    if self._time_series_toolbar_visibility is not None:
+                        self._time_series_toolbar_visibility[self._replay_toolbar] = False
                 except Exception:
                     pass
         else:
@@ -739,12 +794,16 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         self._replay_toolbar.show()
         self._sync_replay_toolbar_ui()
+        if self._time_series_tabs is not None:
+            self._on_preview_tab_changed(self._time_series_tabs.currentIndex())
         return self._replay_toolbar
 
     def _close_replay_toolbar(self) -> None:
         self.replay_pause()
         if self._replay_toolbar is not None:
             self._replay_toolbar.hide()
+            if self._time_series_toolbar_visibility is not None:
+                self._time_series_toolbar_visibility[self._replay_toolbar] = False
 
     def _sync_replay_toolbar_ui(self) -> None:
         if self._replay_ui is None:

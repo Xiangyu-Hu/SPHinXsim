@@ -34,6 +34,7 @@ def show_time_series_tab(
     parent: Any,
     series_files: Sequence[TimeSeriesFile],
     tabs: Any | None = None,
+    toolbar_before: Any | None = None,
 ) -> Any:
     """Create or refresh a full-size time-series tab beside the spatial preview."""
     try:
@@ -102,11 +103,16 @@ def show_time_series_tab(
             "QToolBar QToolButton:hover { background: #292d34; border-color: #454b55; }"
             "QToolBar QToolButton:disabled { color: #68707a; border-color: #292d34; }"
         )
-        layout.addWidget(toolbar)
+        toolbar.setObjectName("sphinxsim-time-series-toolbar")
+        if toolbar_before is not None:
+            parent.insertToolBar(toolbar_before, toolbar)
+        else:
+            parent.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
         layout.addWidget(canvas, 1)
         tabs.addTab(container, "Time Series")
         tabs._sphinxsim_figure = figure
         tabs._sphinxsim_canvas = canvas
+        tabs._sphinxsim_toolbar = toolbar
     else:
         figure = tabs._sphinxsim_figure
         canvas = tabs._sphinxsim_canvas

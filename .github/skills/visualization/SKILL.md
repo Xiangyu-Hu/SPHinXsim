@@ -80,6 +80,9 @@ Design rule:
 - Create the shell's preview tab host before showing the VTK viewport. Keep the
   viewport mounted in that host and add time-series tabs without replacing the
   central widget after interaction begins.
+- Place Matplotlib's navigation toolbar in the camera toolbar's top area. Hide
+  the PyVista camera and replay toolbars while the time-series tab is active;
+  restore their pre-tab visibility when returning to the spatial view.
 
 ### Preview responsibilities
 - `preview.py` owns `ConfigVisualizer`: geometry preparation, plotter

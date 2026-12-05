@@ -4797,7 +4797,10 @@ def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
     from pyvistaqt import BackgroundPlotter
     from qtpy import QtCore, QtTest, QtWidgets
     from sphinxsim.results import TimeSeriesFile
-    from sphinxsim.visualization.preview_runtime import _shell_preview_window_class
+    from sphinxsim.visualization.preview_runtime import (
+        _ShellPreviewRuntime,
+        _shell_preview_window_class,
+    )
     from sphinxsim.visualization.time_series import show_time_series_tab
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -4817,20 +4820,47 @@ def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
         assert tabs.objectName() == "sphinxsim-preview-tabs"
         assert tabs.count() == 1
         assert spatial_tab is plotter.frame
+        camera_toolbar = plotter.default_camera_tool_bar
+        saved_camera_toolbar = plotter.saved_cameras_tool_bar
+        saved_camera_toolbar.hide()
+        replay_toolbar = QtWidgets.QToolBar("Replay Controls", plotter.app_window)
+        plotter.app_window.addToolBar(replay_toolbar)
+        replay_toolbar.show()
+        runtime = _ShellPreviewRuntime()
+        runtime.plotter = plotter
+        runtime._replay_toolbar = replay_toolbar
 
         show_time_series_tab(
             plotter.app_window,
             [TimeSeriesFile("Observer", [0.0, 1.0], [("Pressure", [1.0, 2.0])])],
             tabs=tabs,
+            toolbar_before=camera_toolbar,
         )
+        runtime._time_series_tabs = tabs
         assert plotter.app_window.centralWidget() is tabs
         assert tabs.widget(0) is spatial_tab
         assert tabs.count() == 2
 
-        tabs.setCurrentIndex(1)
+        runtime._attach_time_series_tabs(tabs)
         app.processEvents()
+        plot_toolbar = tabs._sphinxsim_toolbar
+        assert plot_toolbar is not None
+        assert (
+            plotter.app_window.toolBarArea(plot_toolbar)
+            == QtCore.Qt.ToolBarArea.TopToolBarArea
+        )
+        assert plot_toolbar.isVisible()
+        assert camera_toolbar.isHidden()
+        assert saved_camera_toolbar.isHidden()
+        assert replay_toolbar.isHidden()
+
         tabs.setCurrentIndex(0)
         app.processEvents()
+        assert camera_toolbar.isVisible()
+        assert saved_camera_toolbar.isHidden()
+        assert replay_toolbar.isVisible()
+        assert not plot_toolbar.isVisible()
+
         input_events = []
         plotter.AddObserver("LeftButtonPressEvent", lambda *_: input_events.append(True))
         QtTest.QTest.mouseClick(

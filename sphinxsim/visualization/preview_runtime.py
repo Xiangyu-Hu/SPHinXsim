@@ -300,7 +300,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     "Interactive time-series plots require pyvistaqt; install sphinxsim[visualization]."
                 ) from exc
             self.plotter = BackgroundPlotter(
-                title="SPHinXsim - Configuration Preview",
+                title="SPHinXsim - Simulation Workspace",
                 show=True,
                 shape=(1, 1),
                 border=False,
@@ -2194,7 +2194,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 created_plotter = True
                 if BackgroundPlotter is not None:
                     self.plotter = BackgroundPlotter(
-                        title="SPHinXsim - Configuration Preview",
+                        title="SPHinXsim - Simulation Workspace",
                         show=True,
                         shape=(1, 1),
                         border=False,
@@ -2208,7 +2208,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     self._using_background_plotter = True
                 else:
                     self.plotter = pv.Plotter(
-                        title="SPHinXsim - Configuration Preview",
+                        title="SPHinXsim - Simulation Workspace",
                         off_screen=False,
                         shape=(1, 2),
                         border=False,

@@ -280,8 +280,10 @@ to the last coordinate. Whole-body reductions are the default. Average and
 front-position reductions may instead target `particle_region` or
 `cell_region`, selected by an `oriented_box` defined under
 `geometries.oriented_boxes`. Energy reductions currently apply to the whole
-body only. `TotalMechanicalEnergy` accepts an optional `gravity` vector. The
-existing `energy_recording` section remains supported for backward
+body only. `TotalMechanicalEnergy` uses the top-level simulation gravity when
+configured; an optional per-recording `gravity` vector is used only when the
+simulation has no top-level gravity.
+The existing `energy_recording` section remains supported for backward
 compatibility. Each entry writes a `.dat` time series named using its target
 and configured `name`. In 3D, the gravity vector is `[0.0, -1.0, 0.0]`; the
 height column is centered at `[2.683, 1.0, 0.25]` with half-size

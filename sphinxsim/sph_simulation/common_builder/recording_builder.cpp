@@ -193,23 +193,16 @@ void RecordingBuilder::buildObservationIfPresent(
 }
 //=================================================================================================//
 template <class LocalReduceMethodType, typename... Args>
-static auto &addScaledReducedQuantityRecorder(
-    MainMethods &main_methods, Real physical_scaling_ref, Args &&...args)
-{
-    return main_methods.template addIODynamics<
-        ScaledReducedQuantityRecording, LocalReduceMethodType>(
-        physical_scaling_ref, std::forward<Args>(args)...);
-}
-//=================================================================================================//
-template <class LocalReduceMethodType, typename... Args>
-static auto &addNamedScaledReducedQuantityRecorder(
+static auto &addReducedQuantityRecorder(
     MainMethods &main_methods, Real physical_scaling_ref,
     const std::string &recording_name, Args &&...args)
 {
     auto &recorder = main_methods.template addIODynamics<
-        ScaledReducedQuantityRecording, LocalReduceMethodType>(
-        physical_scaling_ref, std::forward<Args>(args)...);
-    recorder.setRecordingName(recording_name);
+        ReducedQuantityRecording, LocalReduceMethodType>(
+        std::forward<Args>(args)...);
+    recorder.setPhysicalScalingRef(physical_scaling_ref);
+    if (!recording_name.empty())
+        recorder.setQuantityName(recording_name);
     return recorder;
 }
 //=================================================================================================//
@@ -231,24 +224,27 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     auto &time_stepper = sim.getSPHSolver().getTimeStepper();
 
-    auto &energy_io = main_methods.addIODynamicsGroup(sph_system);
+    auto &reduce_io = main_methods.addIODynamicsGroup(sph_system);
+    auto get_mechanical_energy_gravity =
+        [&](const json &entry, const std::string &name) -> Gravity &
+    {
+        if (config_manager.hasEntity<GravityConfig>("GravityConfig"))
+            return config_manager.getEntity<GravityConfig>("GravityConfig").gravity_;
+
+        Vecd gravity_vector = Vecd::Zero();
+        if (entry.contains("gravity"))
+            gravity_vector = scaling_config.jsonToVecd(entry.at("gravity"), "Acceleration");
+        return *config_manager.emplaceEntity<Gravity>(name + "_Gravity", gravity_vector);
+    };
     auto add_mechanical_energy = [&](
                                      const json &entry, const std::string &name,
                                      RealBody &body, bool use_recording_name)
     {
-        Vecd gravity_vector = Vecd::Zero();
-        if (entry.contains("gravity"))
-        {
-            gravity_vector = scaling_config.jsonToVecd(entry.at("gravity"), "Acceleration");
-        }
-        Gravity *gravity = config_manager.emplaceEntity<Gravity>(name + "_Gravity", gravity_vector);
-        auto &recorder = use_recording_name
-                             ? addNamedScaledReducedQuantityRecorder<TotalMechanicalEnergyCK>(
-                                   main_methods, scaling_config.getScalingRef("Energy"),
-                                   name, body, *gravity)
-                             : addScaledReducedQuantityRecorder<TotalMechanicalEnergyCK>(
-                                   main_methods, scaling_config.getScalingRef("Energy"), body, *gravity);
-        energy_io.add(&recorder);
+        auto &recorder = addReducedQuantityRecorder<TotalMechanicalEnergyCK>(
+            main_methods, scaling_config.getScalingRef("Energy"),
+            use_recording_name ? name : std::string{}, body,
+            get_mechanical_energy_gravity(entry, name));
+        reduce_io.add(&recorder);
     };
 
     if (has_energy_recordings)
@@ -277,9 +273,9 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
 
             if (quantity == "TotalKineticEnergy")
             {
-                auto &recorder = addNamedScaledReducedQuantityRecorder<TotalKineticEnergyCK>(
+                auto &recorder = addReducedQuantityRecorder<TotalKineticEnergyCK>(
                     main_methods, scaling_config.getScalingRef("Energy"), name, body);
-                energy_io.add(&recorder);
+                reduce_io.add(&recorder);
             }
             else if (quantity == "TotalMechanicalEnergy")
             {
@@ -296,18 +292,18 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                     if (quantity == "AverageReal")
                     {
                         auto &recorder =
-                            addNamedScaledReducedQuantityRecorder<
+                            addReducedQuantityRecorder<
                                 QuantityAverage<Real, Identifier>>(
                                 main_methods, variable_scaling_ref, name, identifier, variable);
-                        energy_io.add(&recorder);
+                        reduce_io.add(&recorder);
                     }
                     else
                     {
                         auto &recorder =
-                            addNamedScaledReducedQuantityRecorder<
+                            addReducedQuantityRecorder<
                                 QuantityAverage<Vecd, Identifier>>(
                                 main_methods, variable_scaling_ref, name, identifier, variable);
-                        energy_io.add(&recorder);
+                        reduce_io.add(&recorder);
                     }
                 };
 
@@ -347,10 +343,10 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                 {
                     using Identifier = std::decay_t<decltype(identifier)>;
                     auto &recorder =
-                        addNamedScaledReducedQuantityRecorder<
+                        addReducedQuantityRecorder<
                             UpperFrontInAxisDirectionCK<Identifier>>(
                             main_methods, position_scaling_ref, name, identifier, name, axis);
-                    energy_io.add(&recorder);
+                    reduce_io.add(&recorder);
                 };
 
                 const std::string target = entry.value("target", std::string("body"));
@@ -392,12 +388,12 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
     auto &initialization_pipeline = sim.getInitializationPipeline();
     initialization_pipeline.insert_hook(
         InitializationHookPoint::InitialObservation, [&]()
-        { energy_io.writeToFile(time_stepper.getIterationStep()); });
+        { reduce_io.writeToFile(time_stepper.getIterationStep()); });
 
     auto &simulation_pipeline = sim.getSimulationPipeline();
     simulation_pipeline.insert_hook(
         SimulationHookPoint::Observation, [&]()
-        { energy_io.writeToFile(time_stepper.getIterationStep()); });
+        { reduce_io.writeToFile(time_stepper.getIterationStep()); });
 }
 //=================================================================================================//
 ParticleDynamicsGroup &RecordingBuilder::createObserverConfigurationDynamics(

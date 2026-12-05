@@ -335,6 +335,7 @@ class ConfigVisualizer:
         self.visibility = visibility if visibility is not None else {}
         self._visibility_items: dict[str, str] = {}
         self._visibility_actors: list[tuple[Any, tuple[str, ...]]] = []
+        self._visibility_filter: Any | None = None
         self._annotation_visibility: dict[int, bool] = {}
         self._surface_representations: dict[str, Any] = {}
         self.particle_visibility = None
@@ -460,39 +461,103 @@ class ConfigVisualizer:
             self.particle_visibility.refresh_body_visibility(key.removeprefix("shape:"))
 
     def install_visibility_controls(self, plotter: Any) -> None:
-        """Use a scrollable native dock in Qt, and checkboxes in a plain VTK window."""
-        window = getattr(plotter, "app_window", None)
-        if window is not None:
+        """Install per-item visibility toggles in a view context menu."""
+        try:
             from qtpy import QtCore, QtWidgets
-            dock = window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
-            if dock is None:
-                dock = QtWidgets.QDockWidget("Visibility", window)
-                dock.setObjectName("sphinxsim-visibility")
-                window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
-            editor = window.findChild(QtWidgets.QDockWidget, "sphinxsim-json-editor")
-            if editor is not None:
-                dock.setStyleSheet(editor.styleSheet())
-            previous_tree = dock.widget()
-            tree = QtWidgets.QTreeWidget(dock)
-            tree.setHeaderHidden(True)
-            tree.setAlternatingRowColors(True)
-            editor_tree = window.findChild(QtWidgets.QTreeWidget, "sphinxsim-json-editor-tree")
-            if editor_tree is not None:
-                tree.setStyleSheet(editor_tree.styleSheet())
-            for key, label in self._visibility_items.items():
-                item = QtWidgets.QTreeWidgetItem(tree, [label])
-                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, key)
-                representation = self._surface_representations.get(key.removeprefix("shape:"), {}) if key.startswith("shape:") else {}
-                if representation.get("message"):
-                    item.setToolTip(0, representation["message"])
-                item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.visibility[key] else QtCore.Qt.CheckState.Unchecked)
-            def changed(item, _column):
-                self.set_visibility(item.data(0, QtCore.Qt.ItemDataRole.UserRole), item.checkState(0) == QtCore.Qt.CheckState.Checked)
-                plotter.render()
-            tree.itemChanged.connect(changed)
-            dock.setWidget(tree)
-            if previous_tree is not None:
-                previous_tree.deleteLater()
+        except ImportError:
+            QtCore = QtWidgets = None
+        if QtWidgets is not None and isinstance(plotter, QtWidgets.QWidget):
+            widget = plotter
+
+            class VisibilityMenuFilter(QtCore.QObject):
+                def __init__(filter_self) -> None:
+                    super().__init__(widget)
+                    filter_self.pressed = None
+                    filter_self.menu = None
+
+                def _view_is_empty(filter_self, position: Any) -> bool:
+                    from sphinxsim.visualization.particle_visibility import widget_display_coords
+
+                    coords = widget_display_coords(
+                        widget, getattr(plotter, "render_window", None), position
+                    )
+                    renderers = getattr(plotter, "renderers", None)
+                    if coords is None or renderers is None or len(renderers) == 0:
+                        return False
+                    from vtkmodules.vtkRenderingCore import vtkPropPicker
+
+                    picker = vtkPropPicker()
+                    picked = picker.Pick(*coords, 0, renderers[0])
+                    return not picked or picker.GetViewProp() is None
+
+                def _show_menu(filter_self, global_position: Any) -> None:
+                    if filter_self.menu is not None:
+                        filter_self.menu.close()
+                        filter_self.menu.deleteLater()
+                    menu = QtWidgets.QMenu(widget.window())
+                    menu.setObjectName("sphinxsim-visibility-context-menu")
+                    for key, label in self._visibility_items.items():
+                        action = menu.addAction(label)
+                        action.setObjectName("sphinxsim-visibility-" + key)
+                        action.setCheckable(True)
+                        action.setChecked(self.visibility.get(key, True))
+                        representation = (
+                            self._surface_representations.get(key.removeprefix("shape:"), {})
+                            if key.startswith("shape:")
+                            else {}
+                        )
+                        if representation.get("message"):
+                            action.setToolTip(representation["message"])
+
+                        def changed(visible: bool, item_key: str = key) -> None:
+                            self.set_visibility(item_key, visible)
+                            plotter.render()
+
+                        action.toggled.connect(changed)
+                    if not self._visibility_items:
+                        menu.deleteLater()
+                        return
+                    filter_self.menu = menu
+                    menu.popup(global_position)
+
+                def eventFilter(filter_self, watched: Any, event: Any) -> bool:
+                    event_type = event.type()
+                    if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                        if event.button() == QtCore.Qt.MouseButton.RightButton:
+                            is_empty = filter_self._view_is_empty(event.pos())
+                            filter_self.pressed = (event.pos(), is_empty) if is_empty else None
+                    elif (
+                        event_type == QtCore.QEvent.Type.MouseButtonRelease
+                        and event.button() == QtCore.Qt.MouseButton.RightButton
+                        and filter_self.pressed is not None
+                    ):
+                        position, was_empty = filter_self.pressed
+                        filter_self.pressed = None
+                        clicked = (
+                            was_empty
+                            and filter_self._view_is_empty(event.pos())
+                            and (event.pos() - position).manhattanLength()
+                            <= QtWidgets.QApplication.startDragDistance()
+                        )
+                        if clicked:
+                            global_position = widget.mapToGlobal(event.pos())
+                            QtCore.QTimer.singleShot(
+                                0,
+                                lambda: filter_self._show_menu(global_position),
+                            )
+                    return False
+
+            previous_filter = getattr(widget, "_sphinxsim_visibility_filter", None)
+            if previous_filter is not None:
+                widget.removeEventFilter(previous_filter)
+                previous_menu = getattr(previous_filter, "menu", None)
+                if previous_menu is not None:
+                    previous_menu.close()
+                    previous_menu.deleteLater()
+                previous_filter.deleteLater()
+            self._visibility_filter = VisibilityMenuFilter()
+            widget._sphinxsim_visibility_filter = self._visibility_filter
+            widget.installEventFilter(self._visibility_filter)
             return
         for index, (key, label) in enumerate(self._visibility_items.items()):
             def changed(value, key=key):

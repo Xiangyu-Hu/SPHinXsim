@@ -102,13 +102,14 @@ contract; it does not become newly certified by the absence of a reference flag.
 
 ### Visibility
 
-The persistent Qt preview has a **Visibility** dock with an individual checkbox
-for each body, auxiliary shape and oriented box. Hiding an item also hides its
-associated in-scene annotations. Construction-only inputs are initially hidden
-when a final body uses them; they remain available in the dock. Plain PyVista
-windows provide per-item checkboxes instead. Screenshot mode does not add these
+In the persistent Qt preview, right-click an empty area of the view to open the
+**Visibility** context menu. It has an individual toggle for each body,
+auxiliary shape and oriented box. Hiding an item also hides its associated
+in-scene annotations. Construction-only inputs are initially hidden when a
+final body uses them; they remain available in the menu. Plain PyVista windows
+provide per-item checkboxes instead. Screenshot mode does not add these
 interactive controls. When particle snapshots are displayed instead of the
-geometry, shape entries are omitted from the dock along with the hidden shapes.
+geometry, shape entries are omitted from the menu along with the hidden shapes.
 Their visibility choices are retained and return when the geometry is shown
 again; particle visibility is controlled separately from the particle legend.
 

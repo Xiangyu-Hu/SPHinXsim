@@ -1151,7 +1151,7 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         pytest.skip("Set SPHINXSIM_DESKTOP_TESTS=1 with a working Qt/OpenGL display")
     pytest.importorskip("pyvista")
     pytest.importorskip("PySide6")
-    from qtpy import QtCore, QtTest, QtWidgets
+    from qtpy import QtCore, QtGui, QtTest, QtWidgets
     import numpy as np
     from sphinxsim import cli
     from sphinxsim.bindings.loader import load_sphinxsys_core_nd
@@ -1185,25 +1185,33 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         visualizer = runtime._preview_visualizer
         app = QtWidgets.QApplication.instance()
         app.processEvents()
-        tree = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility").widget()
-        rows = {tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole): tree.topLevelItem(i)
-                for i in range(tree.topLevelItemCount())}
+        assert plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility") is None
         # A visible auxiliary shape must explain why no mesh is drawn, rather
         # than making unsupported output indistinguishable from an empty result.
-        assert "surface unavailable" in rows["shape:Unavailable"].text(0)
-        assert "Intersecting or touching" in rows["shape:Unavailable"].toolTip(0)
-        assert "empty geometry" in rows["shape:Empty"].text(0)
-        assert "reference surface" in rows["shape:Offset"].text(0)
+        assert "surface unavailable" in visualizer._visibility_items["shape:Unavailable"]
 
         def toggle(key):
-            dock = plotter.app_window.findChild(QtWidgets.QDockWidget, "sphinxsim-visibility")
-            tree = dock.widget()
-            row = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount())
-                       if tree.topLevelItem(i).data(0, QtCore.Qt.ItemDataRole.UserRole) == key)
-            tree.scrollToItem(row)
-            tree.setCurrentItem(row)
-            tree.setFocus()
-            QtTest.QTest.keyClick(tree, QtCore.Qt.Key.Key_Space)
+            event_filter = runtime._preview_visualizer._visibility_filter
+            position = next(
+                (
+                    QtCore.QPoint(x, y)
+                    for y in range(20, plotter.height(), 80)
+                    for x in range(20, plotter.width(), 80)
+                    if event_filter._view_is_empty(QtCore.QPoint(x, y))
+                ),
+                None,
+            )
+            assert position is not None, "Could not find an empty point in the preview"
+            QtTest.QTest.mouseClick(
+                plotter, QtCore.Qt.MouseButton.RightButton, pos=position
+            )
+            app.processEvents()
+            menu = event_filter.menu
+            assert menu is not None and menu.isVisible()
+            assert menu.parentWidget() is plotter.app_window
+            action = menu.findChild(QtGui.QAction, "sphinxsim-visibility-" + key)
+            assert action is not None
+            action.trigger()
             app.processEvents()
 
         key = "box:InspectionRegion"

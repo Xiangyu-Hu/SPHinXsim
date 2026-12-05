@@ -283,7 +283,7 @@ def test_json_context_menu_omits_preview_visibility_actions(editor):
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",
 )
-def test_annotation_hover_click_and_drag_without_context_menu(editor):
+def test_preview_click_reveals_shape_and_box_with_annotation_hover_drag(editor):
     pv = pytest.importorskip("pyvista")
     vtk = pytest.importorskip("vtk")
     app, runtime, _, _ = editor
@@ -310,7 +310,12 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
             self.observers[event](self, event)
 
     interactor = Interactor()
-    plotter.add_mesh(pv.Box(bounds=(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)), opacity=0.05)
+    shape_actor = plotter.add_mesh(
+        pv.Box(bounds=(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)), opacity=0.05
+    )
+    oriented_box_actor = plotter.add_mesh(
+        pv.Box(bounds=(1.5, 2.5, -0.5, 0.5, -0.5, 0.5)), opacity=0.5
+    )
     runtime.plotter = QtWidgets.QWidget()
     runtime.plotter.resize(400, 400)
     runtime.plotter.renderer = plotter.renderer
@@ -337,6 +342,11 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         }
         visualizer = SimpleNamespace(
             annotation_label_actors=[entry],
+            preview_pick_paths={
+                shape_actor.GetAddressAsString(""): "geometries.shapes.0",
+                oriented_box_actor.GetAddressAsString(""):
+                    "geometries.oriented_boxes.0",
+            },
         )
         runtime._install_annotation_hover(visualizer)
         assert entry["actor"] is actor
@@ -376,7 +386,22 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         assert not hasattr(runtime, "_annotation_context_menu")
 
         revealed = []
-        hooks["reveal_path"] = revealed.append
+        reveal_editor_path = hooks["reveal_path"]
+
+        def reveal_path(path):
+            revealed.append(path)
+            if path == "geometries.shapes.0":
+                shape_item = next(
+                    item
+                    for item in _tree_items(tree)
+                    if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == path
+                )
+                shape_item.parent().setExpanded(False)
+                assert not shape_item.parent().isExpanded()
+                assert reveal_editor_path(path)
+                assert shape_item.parent().isExpanded()
+
+        hooks["reveal_path"] = reveal_path
         interactor.trigger("MouseMoveEvent")
         QtTest.QTest.mouseClick(
             runtime.plotter,
@@ -385,6 +410,37 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         )
         assert actor.GetVisibility()
         assert revealed == ["gravity"]
+
+        def click_preview_actor(target_actor, config_path):
+            picker = vtk.vtkPropPicker()
+            width, height = plotter.render_window.GetSize()
+            position = next(
+                (
+                    QtCore.QPoint(x, height - y)
+                    for y in range(10, height, 10)
+                    for x in range(10, width, 10)
+                    if (
+                        picker.Pick(x, y, 0, plotter.renderer)
+                        and picker.GetActor() is not None
+                        and picker.GetActor().GetAddressAsString("")
+                        == target_actor.GetAddressAsString("")
+                        and (
+                            QtCore.QPoint(x, height - y) - annotation_position
+                        ).manhattanLength() > 30
+                    )
+                ),
+                None,
+            )
+            assert position is not None, f"Could not find clickable actor for {config_path}"
+            QtTest.QTest.mouseClick(
+                runtime.plotter,
+                QtCore.Qt.MouseButton.LeftButton,
+                pos=position,
+            )
+            assert revealed[-1] == config_path
+
+        click_preview_actor(shape_actor, "geometries.shapes.0")
+        click_preview_actor(oriented_box_actor, "geometries.oriented_boxes.0")
 
         coordinate.SetValue(0.0, 0.0, 0.0)
         drag_start = coordinate.GetComputedDisplayValue(plotter.renderer)

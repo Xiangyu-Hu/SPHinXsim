@@ -346,6 +346,7 @@ class ConfigVisualizer:
         self._shape_bounds_cache: dict[str, Any] | None = None
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
+        self._preview_pick_paths: dict[str, str] = {}
         self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
@@ -423,6 +424,20 @@ class ConfigVisualizer:
             self._visibility_actors.append((actor, keys))
             self._apply_actor_visibility(actor, keys)
 
+    @property
+    def preview_pick_paths(self) -> dict[str, str]:
+        """Return rendered shape and oriented-box actor addresses and config paths."""
+        return dict(self._preview_pick_paths)
+
+    def _register_preview_pick_target(
+        self, actor: Any, config_path: tuple[str | int, ...]
+    ) -> None:
+        get_address = getattr(actor, "GetAddressAsString", None)
+        if callable(get_address):
+            self._preview_pick_paths[get_address("")] = ".".join(
+                str(part) for part in config_path
+            )
+
     def _apply_actor_visibility(self, actor: Any, keys: tuple[str, ...]) -> None:
         actor.SetVisibility(
             self._annotation_visibility.get(id(actor), True)
@@ -483,6 +498,14 @@ class ConfigVisualizer:
                     renderers = getattr(plotter, "renderers", None)
                     if coords is None or renderers is None or len(renderers) == 0:
                         return False
+                    particle_visibility = self.particle_visibility
+                    if particle_visibility is not None:
+                        x, y = coords
+                        if (
+                            particle_visibility.body_at(x, y) is not None
+                            or particle_visibility.scalar_bar_at(x, y) is not None
+                        ):
+                            return False
                     from vtkmodules.vtkRenderingCore import vtkPropPicker
 
                     picker = vtkPropPicker()
@@ -1041,6 +1064,7 @@ class ConfigVisualizer:
         config = self.config
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
+        self._preview_pick_paths = {}
         self._visibility_actors = []
         self._annotation_visibility = {}
         self._particle_actors = {}
@@ -1274,6 +1298,9 @@ class ConfigVisualizer:
                     label=shape.name,
                 )
                 self._register_visibility(actor, f"shape:{shape.name}")
+                self._register_preview_pick_target(
+                    actor, ("geometries", "shapes", shape_index)
+                )
                 representation = self._surface_representations.get(shape.name, {})
                 if representation.get("representation") == "reference":
                     label = f"{shape.name}: construction reference\nOffset not applied; inspect particles"
@@ -1356,6 +1383,9 @@ class ConfigVisualizer:
                 label=ob.name,
             )
             self._register_visibility(actor, f"box:{ob.name}")
+            self._register_preview_pick_target(
+                actor, ("geometries", "oriented_boxes", box_index)
+            )
             _update_scene_bounds(mesh)
             rendered_oriented_boxes.append((box_index, ob, mesh, colour))
             label_text = oriented_box_label(ob, config)
@@ -1384,6 +1414,10 @@ class ConfigVisualizer:
         oriented_box_lookup = {
             ob.name: ob for ob in config.geometries.oriented_boxes
         }
+        oriented_box_indices = {
+            ob.name: index
+            for index, ob in enumerate(config.geometries.oriented_boxes)
+        }
         for constraint_index, constraint in enumerate(config.body_constraints):
             label_text = body_constraint_label(constraint)
 
@@ -1400,6 +1434,14 @@ class ConfigVisualizer:
                         label=f"Constraint: {constraint.body_name}",
                     )
                     self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
+                    self._register_preview_pick_target(
+                        actor,
+                        (
+                            "geometries",
+                            "oriented_boxes",
+                            oriented_box_indices[ob.name],
+                        ),
+                    )
                     _add_annotation_label(
                         [mesh.center],
                         [label_text],
@@ -1602,6 +1644,9 @@ class ConfigVisualizer:
                 opacity=0.85,
             )
             self._register_visibility(actor, f"box:{ob.name}")
+            self._register_preview_pick_target(
+                actor, ("geometries", "oriented_boxes", box_index)
+            )
 
     def _add_gravity_arrow(
         self,

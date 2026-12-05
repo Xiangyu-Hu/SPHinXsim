@@ -1325,7 +1325,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return
 
         entries = getattr(visualizer, "annotation_label_actors", None) or []
-        if not entries:
+        pick_paths = getattr(visualizer, "preview_pick_paths", {})
+        if not entries and not pick_paths:
             return
 
         iren_wrapper = getattr(self.plotter, "iren", None)
@@ -1493,6 +1494,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 pass
 
         drag_state: dict[str, Any] | None = None
+        scene_press: tuple[Any, str] | None = None
         def _drag_threshold() -> float:
             try:
                 threshold = float(QtWidgets.QApplication.startDragDistance())
@@ -1537,14 +1539,29 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 widget, getattr(runtime.plotter, "render_window", None), pos
             )
 
-        class AnnotationInteractionFilter(QtCore.QObject):
+        def _preview_path_at(pos: Any) -> str | None:
+            coords = _display_coords(pos)
+            if coords is None:
+                return None
+            picker = vtk.vtkPropPicker()
+            if not picker.Pick(*coords, 0, renderer):
+                return None
+            actor = picker.GetActor()
+            get_address = getattr(actor, "GetAddressAsString", None)
+            if not callable(get_address):
+                return None
+            return pick_paths.get(get_address(""))
+
+        class PreviewInteractionFilter(QtCore.QObject):
             def __init__(self) -> None:
                 super().__init__(widget)
 
             def eventFilter(self, watched: Any, event: Any) -> bool:
-                nonlocal drag_state
+                nonlocal drag_state, scene_press
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                    if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                        scene_press = None
                     coords = _display_coords(event.pos())
                     if coords is None:
                         return False
@@ -1552,7 +1569,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     if event.button() == QtCore.Qt.MouseButton.LeftButton:
                         spec_index = _annotation_at_position(x, y)
                         if spec_index is None:
+                            scene_path = _preview_path_at(event.pos())
+                            scene_press = (
+                                (event.pos(), scene_path)
+                                if scene_path is not None
+                                else None
+                            )
                             return False
+                        scene_press = None
                         point = tuple(float(value) for value in spec_entries[spec_index]["points"][0])
                         try:
                             anchor_x, anchor_y, _ = runtime._world_to_display(renderer, point)
@@ -1583,6 +1607,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     return True
                 elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
                     if event.button() == QtCore.Qt.MouseButton.LeftButton and drag_state is not None:
+                        scene_press = None
                         state = drag_state
                         drag_state = None
                         distance = (
@@ -1610,9 +1635,28 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             if config_path and callable(reveal_path):
                                 reveal_path(config_path)
                         return True
+                    if (
+                        event.button() == QtCore.Qt.MouseButton.LeftButton
+                        and scene_press is not None
+                    ):
+                        start_pos, start_path = scene_press
+                        scene_press = None
+                        if (
+                            start_path == _preview_path_at(event.pos())
+                            and (event.pos() - start_pos).manhattanLength()
+                            <= _drag_threshold()
+                        ):
+                            editor = runtime._json_editor
+                            reveal_path = (
+                                editor.get("reveal_path")
+                                if isinstance(editor, dict)
+                                else None
+                            )
+                            if callable(reveal_path):
+                                reveal_path(start_path)
                 return False
 
-        self._annotation_interaction_filter = AnnotationInteractionFilter()
+        self._annotation_interaction_filter = PreviewInteractionFilter()
         self.plotter.installEventFilter(self._annotation_interaction_filter)
 
     def _is_unchanged(

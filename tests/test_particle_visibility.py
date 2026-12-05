@@ -43,6 +43,57 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
         plotter.close()
 
 
+def test_particle_legend_menu_suppresses_visibility_menu():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview import ConfigVisualizer
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(900, 650), auto_update=False)
+    controller = ParticleVisibility(plotter)
+    particle_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("legend-menu-overlap", config)
+    visualizer = ConfigVisualizer(config, CASE.parent)
+    visualizer._visibility_items = {"shape:GranularBody": "Body: GranularBody"}
+    visualizer.visibility["shape:GranularBody"] = True
+    visualizer.particle_visibility = controller
+    visualizer.install_visibility_controls(plotter)
+    try:
+        mesh = pv.Sphere()
+        mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        plotter.render()
+        app.processEvents()
+
+        renderer = plotter.renderers[0]
+        left, bottom = controller.legend.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        width, height = plotter.render_window.GetSize()
+        position = QtCore.QPoint(
+            round(((left + right) / 2) * plotter.width() / width),
+            round((height - (bottom + top) / 2) * plotter.height() / height),
+        )
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=position
+        )
+        QtTest.QTest.qWait(50)
+
+        assert particle_filter.menu is not None
+        assert particle_filter.menu.objectName() == "sphinxsim-particle-context-menu"
+        assert particle_filter.menu.isVisible()
+        assert visualizer._visibility_filter.menu is None
+    finally:
+        if particle_filter.menu is not None:
+            particle_filter.menu.close()
+        plotter.close()
+
+
 @pytest.mark.parametrize("surface", ["workbench", "shell"])
 def test_particle_menus_use_top_level_window_as_parent(surface):
     np = pytest.importorskip("numpy")

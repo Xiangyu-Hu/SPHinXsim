@@ -4601,7 +4601,13 @@ class TestOrientedBoxArrowGlyphs:
         class _TrackingPlotter(_FakePlotter):
             def add_mesh(self, mesh, **kwargs):
                 super().add_mesh(mesh, **kwargs)
-                return SimpleNamespace(mesh=mesh, kwargs=kwargs, SetVisibility=MagicMock())
+                actor = SimpleNamespace(
+                    mesh=mesh,
+                    kwargs=kwargs,
+                    SetVisibility=MagicMock(),
+                )
+                actor.GetAddressAsString = lambda _prefix: f"Addr={id(actor)}"
+                return actor
 
         plotter = _TrackingPlotter()
         with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
@@ -4627,6 +4633,10 @@ class TestOrientedBoxArrowGlyphs:
         assert region_arrow["scale"] == pytest.approx(0.8 * 0.2)
         assert surface_arrow["scale"] == pytest.approx(0.8 * (2.0 * 0.06))
         assert surface_arrow["scale"] < gravity_arrow["scale"]
+        pick_paths = list(viz.preview_pick_paths.values())
+        assert pick_paths.count("geometries.oriented_boxes.0") == 2
+        assert pick_paths.count("geometries.oriented_boxes.1") == 2
+        assert pick_paths.count("geometries.oriented_boxes.2") == 2
         region_actors = [
             actor for actor, keys in viz._visibility_actors
             if "box:YawedRegion" in keys

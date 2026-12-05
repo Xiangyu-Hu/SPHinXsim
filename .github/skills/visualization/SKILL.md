@@ -96,6 +96,9 @@ Design rule:
   annotation-specific right-click menu; empty-view right-click is reserved for
   the Visibility menu. Preserve moved anchors across rebuilds for the same
   config path, and clear them when the preview session closes or switches config.
+- Left-clicking a rendered shape or oriented box should reveal its canonical
+  config entry in the JSON editor. Pick the rendered actor, and only reveal
+  after a click (not a drag); preserve annotation drag and click-to-reveal.
 - Particle legend representation changes swap the mapper on the existing actor
   so particle visibility state survives. VTK 9.3's Gaussian mapper requires
   direct RGBA colors; mapped scalar colors can crash during rendering. Preserve

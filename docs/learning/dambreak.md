@@ -2,7 +2,7 @@
 
 This tutorial introduces setting up a free-surface flow simulation in SPHinXsim. Dambreak flow is a classical benchmark for validating free-surface SPH solvers.
 
-The canonical 2D and 3D configurations are [tests/test_simulation/test_2d_simulation/data/dambreak.json](../../tests/test_simulation/test_2d_simulation/data/dambreak.json) and [tests/test_simulation/test_3d_simulation/data/dambreak.json](../../tests/test_simulation/test_3d_simulation/data/dambreak.json). You can initialize a local copy directly with `sphinxsim init 2d/dambreak dambreak.json`.
+The canonical 2D and 3D configurations are `tests/test_simulation/test_2d_simulation/data/dambreak.json` and `tests/test_simulation/test_3d_simulation/data/dambreak.json`. You can initialize a local copy directly with `sphinxsim init 2d/dambreak dambreak.json`.
 
 Here is the 2D simulation configuration JSON:
 

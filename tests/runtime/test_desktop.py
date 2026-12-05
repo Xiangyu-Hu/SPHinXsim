@@ -103,10 +103,10 @@ def test_simulation_properties_simulation_menu_runs_registered_controls(editor):
     calls = []
     hooks["set_simulation_actions"](
         [
+            ("preview", "Preview", lambda: calls.append("preview"), lambda: True),
             ("generate-particles", "Generate particles", lambda: calls.append("generate"), lambda: True),
             ("initialize-simulation", "Initialize simulation", lambda: calls.append("initialize"), lambda: False),
             ("continue-to-run", "Continue to run", lambda: calls.append("continue"), lambda: True),
-            ("replay-animation", "Replay animation", lambda: calls.append("replay"), lambda: True),
         ]
     )
     dock = hooks["dock"]
@@ -126,20 +126,23 @@ def test_simulation_properties_simulation_menu_runs_registered_controls(editor):
     assert menu is not None
     assert menu.parentWidget() is runtime.plotter.app_window
     assert [action.text() for action in menu.actions()] == [
+        "Preview",
         "Generate particles",
         "Initialize simulation",
         "Continue to run",
-        "Replay animation",
     ]
-    assert [action.isEnabled() for action in menu.actions()] == [True, False, True, True]
+    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
     menu.actions()[0].trigger()
-    assert calls == ["generate"]
+    assert calls == ["preview"]
     menu.hide()
 
 
 def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     app, runtime, _, _ = editor
     calls = []
+    monkeypatch.setattr(
+        runtime, "_preview_from_editor", lambda: calls.append("preview")
+    )
     monkeypatch.setattr(
         runtime, "_generate_particles_from_editor", lambda: calls.append("generate")
     )
@@ -150,9 +153,6 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     monkeypatch.setattr(runtime, "replay_animation", lambda: calls.append("replay"))
     runtime._pending_simulation = object()
     runtime._pending_initialized = True
-    runtime._animation_run_completed = True
-    runtime._animation_output_dir = Path(".")
-    runtime._animation_particle_body_names = {"body"}
     runtime._json_editor["set_simulation_actions"](
         runtime._simulation_properties_actions()
     )
@@ -165,12 +165,38 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
         QtWidgets.QMenu, "sphinxsim-simulation-properties-menu"
     )
     assert menu is not None
-    assert [action.isEnabled() for action in menu.actions()] == [True, False, True, True]
+    assert [action.text() for action in menu.actions()] == [
+        "Preview",
+        "Generate particles",
+        "Initialize simulation",
+        "Continue to run",
+    ]
+    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
     for action in menu.actions():
         action.trigger()
 
-    assert calls == ["generate", "continue", "replay"]
+    assert calls == ["preview", "generate", "continue"]
     menu.hide()
+
+
+def test_simulation_menu_preview_reloads_config_and_updates_scene(editor, monkeypatch):
+    _, runtime, _, path = editor
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "show_or_update",
+        lambda config, **kwargs: calls.append((config, kwargs)) or 0,
+    )
+
+    assert runtime._preview_from_editor() == 0
+
+    assert len(calls) == 1
+    config, kwargs = calls[0]
+    assert config == SimulationConfig.model_validate_json(path.read_text())
+    assert kwargs == {
+        "resolved_config_path": path,
+        "with_particles": False,
+    }
 
 
 def test_clipboard_changes_do_not_update_a_destroyed_editor_tree(editor, monkeypatch):

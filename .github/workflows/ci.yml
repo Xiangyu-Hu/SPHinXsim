@@ -140,6 +140,23 @@ jobs:
           CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
             pip install -e ".[dev,cad,chatbot,mcp,results,rl,visualization]"
 
+      - name: Smoke test Chainlit dependency imports
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          from importlib.metadata import version
+
+          packages = ("chainlit", "literalai", "traceloop-sdk", "opentelemetry-sdk")
+          print("Chat dependency versions:", {name: version(name) for name in packages})
+
+          with tempfile.TemporaryDirectory(prefix="sphinxsim-chainlit-smoke-") as directory:
+              os.chdir(directory)
+              import chainlit
+
+          print("Chainlit import OK")
+          PY
+
       - name: Run unit tests (tests/, including native operations)
         env:
           SPHINXSIM_REQUIRE_NATIVE_TESTS: "1"

@@ -472,6 +472,50 @@ def test_particle_splat_selection_survives_live_and_replay(fluid_config, tmp_pat
 
 
 @requires_desktop
+def test_particle_threshold_filters_scalar_range_and_clears(fluid_config):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    mesh = pv.PolyData(
+        np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], dtype=float)
+    )
+    mesh.point_data["Pressure"] = [0.0, 1.0, 2.0, 3.0]
+    mesh.point_data["Velocity"] = [
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [2.0, 0.0],
+        [3.0, 0.0],
+    ]
+    plotter = pv.Plotter(off_screen=True)
+    controller = ParticleVisibility(plotter)
+    controller.set_scene("threshold-run", fluid_config)
+    try:
+        actor = plotter.add_mesh(mesh, name="particle-preview-WaterBody", style="points")
+        controller.add_actor("WaterBody", actor, mesh, initialized=True)
+
+        assert controller.thresholdable_fields("WaterBody") == {"Pressure": (0.0, 3.0)}
+        controller.set_threshold("WaterBody", "Pressure", 1.0, 2.0)
+        filtered = actor.GetMapper().GetInput()
+        assert filtered.GetNumberOfPoints() == 2
+        assert np.asarray(filtered.points)[:, 0].tolist() == [1.0, 2.0]
+        assert np.asarray(filtered.point_data["Pressure"]).tolist() == [1.0, 2.0]
+
+        controller.set_clip_plane("WaterBody", (1.5, 0.0, 0.0), (1.0, 0.0, 0.0))
+        controller.set_clipping("WaterBody", True)
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 1
+        controller.set_clipping("WaterBody", False)
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 2
+
+        controller.clear_threshold("WaterBody")
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == 4
+        with pytest.raises(ValueError, match="minimum must not exceed"):
+            controller.set_threshold("WaterBody", "Pressure", 3.0, 1.0)
+    finally:
+        plotter.close()
+
+
+@requires_desktop
 def test_particle_rescale_ranges_persist_across_frames_and_reset_with_scene(fluid_config):
     np = pytest.importorskip("numpy")
     pv = pytest.importorskip("pyvista")
@@ -1470,7 +1514,13 @@ class TestPreviewGeneratedParticles:
     def test_populate_plotter_hides_shapes_when_particles_present(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        viz = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visibility = {"shape:WaterBody": False, "shape:Obsolete": False}
+        viz = ConfigVisualizer(
+            fluid_config,
+            tmp_path,
+            off_screen=True,
+            visibility=visibility,
+        )
         fake_latest = {
             "WaterBody": tmp_path / "WaterBody_0010.vtp",
         }
@@ -1528,6 +1578,12 @@ class TestPreviewGeneratedParticles:
             if call.get("label") == "WaterBody Particles"
         ]
         assert len(particle_mesh_calls) == 1
+        assert viz._visibility_items == {"box:Inlet": "Region: Inlet"}
+        assert visibility == {
+            "shape:WaterBody": False,
+            "shape:WallBoundary": True,
+            "box:Inlet": True,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1980,6 +2036,84 @@ class TestShellPreview:
         assert calls == ["build", "initialize", "run"]
         assert runtime._pending_simulation is None
         assert not runtime_config_path.exists()
+
+    def test_shell_runtime_shows_replay_controls_when_simulation_finishes(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_result_catalog = object()
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        refresh_particle_actors = MagicMock()
+        replay_animation = MagicMock(return_value=0)
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=refresh_particle_actors
+                ),
+            },
+        ), patch.object(runtime, "replay_animation", replay_animation):
+            runtime._refresh_live_particles()
+
+        refresh_particle_actors.assert_called_once()
+        replay_animation.assert_called_once_with(_autoplay=False)
+        assert runtime._live_run_thread is None
+
+    def test_shell_replay_controls_wait_for_user_to_start_playback(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        class FakeTimer:
+            created = 0
+
+            def __init__(self):
+                type(self).created += 1
+                self.timeout = MagicMock()
+
+            def setInterval(self, _interval):
+                pass
+
+            def start(self):
+                pass
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._using_background_plotter = True
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        (tmp_path / "WaterBody_1.vtp").touch()
+        timer = FakeTimer
+        ensure_toolbar = MagicMock()
+
+        with patch.dict(
+            sys.modules,
+            {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTimer=timer))},
+        ), patch.object(runtime, "_ensure_replay_toolbar", ensure_toolbar):
+            assert runtime.replay_animation(_autoplay=False) == 0
+
+            ensure_toolbar.assert_called_once_with()
+            assert runtime._replay_frames == [
+                (1.0, {"WaterBody": tmp_path / "WaterBody_1.vtp"})
+            ]
+            assert not runtime._live_replay_mode
+            assert runtime._live_playback_queue == []
+            assert runtime._live_refresh_timer is None
+            assert FakeTimer.created == 0
+
+            assert runtime.replay_play() == 0
+
+        assert runtime._live_replay_mode
+        assert runtime._live_playback_queue == runtime._replay_frames
+        assert runtime._live_refresh_timer is not None
+        assert FakeTimer.created == 1
 
     def test_shell_initialization_displays_real_body_state_without_running(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -4626,4 +4760,3 @@ class TestReplayControlBarLogic:
             # Pressing Play from the last frame restarts from frame 0
             assert runtime.replay_play() == 0
             assert [seq for seq, _ in runtime._live_playback_queue] == [0.0, 10.0, 20.0, 30.0]
-

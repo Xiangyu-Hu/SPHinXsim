@@ -100,7 +100,7 @@ sphinxsim run --request request.json --output /execution --json
 sphinxsim preview --request particle-request.json --output /execution --json
 ```
 
-The working directory must contain `project/` matching the frozen inventory (`execution` schema in [`contracts-v1.json`](../sphinxsim/runtime/schemas/contracts-v1.json)). Trusted Python hosts can also call `sphinxsim.cli.main(argv, publish_json=callback)` for atomic custom envelope publication before manifests/statuses become visible.
+The working directory must contain `project/` matching the frozen inventory (`execution` schema in `sphinxsim/runtime/schemas/contracts-v1.json`). Trusted Python hosts can also call `sphinxsim.cli.main(argv, publish_json=callback)` for atomic custom envelope publication before manifests/statuses become visible.
 
 ---
 

@@ -62,7 +62,10 @@ equivalent to the Linux native desktop and screenshot coverage.
   rule to any other CI job that runs tests without a display.
 - Install the `chatbot` extra in jobs that run the real workbench desktop smoke
   test: its embedded Chainlit server starts in a child process using the same
-  Python environment as pytest.
+  Python environment as pytest. In those jobs, smoke-import `chainlit` after
+  installation and before GUI tests to expose transitive dependency/API
+  incompatibilities early; use a temporary working directory because import
+  can generate Chainlit configuration files.
 - In Qt desktop probes, advance the probe stage before calls that process Qt
   events. Event processing can invoke timer callbacks reentrantly and repeat
   setup actions if the state still appears to be in the prior stage.

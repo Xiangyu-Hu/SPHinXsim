@@ -311,7 +311,7 @@ def test_json_context_menu_toggles_matching_preview_elements(editor):
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",
 )
-def test_annotation_toggle_tracks_real_label_during_hover(editor):
+def test_annotation_hover_click_and_drag_without_context_menu(editor):
     pv = pytest.importorskip("pyvista")
     vtk = pytest.importorskip("vtk")
     app, runtime, _, _ = editor
@@ -389,7 +389,6 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
         app.processEvents()
         action = hooks["preview_actions"]["annotation"]
         assert action.isEnabled() and action.isChecked()
-        shown_image = plotter.screenshot(return_img=True)
         def widget_position(display_position):
             width, height = plotter.render_window.GetSize()
             return QtCore.QPoint(
@@ -404,18 +403,8 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             pos=annotation_position,
         )
         app.processEvents()
-        context_action = next(
-            item
-            for item in runtime._annotation_context_menu.actions()
-            if item.objectName() == "sphinxsim-annotation-visibility"
-        )
-        assert context_action.isChecked()
-        context_action.trigger()
-        app.processEvents()
-        assert not actor.GetVisibility()
-        assert runtime._annotation_ui_state["gravity"]["visible"] is False
-        hidden_image = plotter.screenshot(return_img=True)
-        assert (shown_image != hidden_image).any()
+        assert actor.GetVisibility()
+        assert not hasattr(runtime, "_annotation_context_menu")
 
         revealed = []
         hooks["reveal_path"] = revealed.append
@@ -425,30 +414,7 @@ def test_annotation_toggle_tracks_real_label_during_hover(editor):
             QtCore.Qt.MouseButton.LeftButton,
             pos=annotation_position,
         )
-        assert not actor.GetVisibility()
-        assert revealed == []
-
-        QtTest.QTest.mouseClick(
-            runtime.plotter,
-            QtCore.Qt.MouseButton.RightButton,
-            pos=annotation_position,
-        )
-        app.processEvents()
-        context_action = next(
-            item
-            for item in runtime._annotation_context_menu.actions()
-            if item.objectName() == "sphinxsim-annotation-visibility"
-        )
-        context_action.trigger()
-        app.processEvents()
         assert actor.GetVisibility()
-        assert (plotter.screenshot(return_img=True) != hidden_image).any()
-        interactor.trigger("MouseMoveEvent")
-        QtTest.QTest.mouseClick(
-            runtime.plotter,
-            QtCore.Qt.MouseButton.LeftButton,
-            pos=annotation_position,
-        )
         assert revealed == ["gravity"]
 
         coordinate.SetValue(0.0, 0.0, 0.0)

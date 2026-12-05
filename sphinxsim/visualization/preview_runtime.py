@@ -93,7 +93,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._preview_spatial_dim: int | None = None
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
-        self._annotation_context_menu: Any | None = None
         self._annotation_interaction_filter: Any | None = None
         self._annotation_ui_state: dict[str, dict[str, Any]] = {}
         self._annotation_ui_state_path: str | None = None
@@ -1312,10 +1311,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 pass
         self._hover_interactor = None
         self._hover_observer_tag = None
-        menu = self._annotation_context_menu
-        self._annotation_context_menu = None
-        if menu is not None:
-            menu.close()
 
     def _install_annotation_hover(self, visualizer: Any) -> None:
         self._remove_hover_observer()
@@ -1440,16 +1435,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             pad = 6.0
             return (dx - pad, dy - pad, dx + width + pad, dy + height + pad)
 
-        def _annotation_at_position(
-            x: float, y: float, *, include_hidden: bool = False
-        ) -> int | None:
+        def _annotation_at_position(x: float, y: float) -> int | None:
             new_spec_index: int | None = None
             best_inside_score = float("inf")
             best_anchor_distance_sq = float(16 * 16)
             for idx, entry in enumerate(spec_entries):
                 actor = entry.get("actor")
                 get_visibility = getattr(actor, "GetVisibility", None)
-                if not include_hidden and callable(get_visibility) and not get_visibility():
+                if callable(get_visibility) and not get_visibility():
                     continue
                 points = entry.get("points") or []
                 if not points:
@@ -1477,27 +1470,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         best_anchor_distance_sq = distance_sq
                         new_spec_index = idx
             return new_spec_index
-
-        def _set_annotation_visibility(spec_index: int, visible: bool) -> None:
-            entry = spec_entries[spec_index]
-            state = self._annotation_ui_state[entry["ui_state_key"]]
-            state["visible"] = bool(visible)
-            actor = entry.get("actor")
-            set_annotation_visibility = getattr(visualizer, "set_annotation_visibility", None)
-            if callable(set_annotation_visibility):
-                set_annotation_visibility(actor, visible)
-            else:
-                set_visibility = getattr(actor, "SetVisibility", None)
-                if callable(set_visibility):
-                    set_visibility(bool(visible))
-            nonlocal active_spec_index
-            if not visible and active_spec_index == spec_index:
-                active_spec_index = None
-                _apply_size(spec_index, int(entry.get("base_size", 8)))
-            try:
-                self.plotter.render()
-            except Exception:
-                pass
 
         def _move_annotation(spec_index: int, x: float, y: float) -> None:
             entry = spec_entries[spec_index]
@@ -1533,30 +1505,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 pass
 
         drag_state: dict[str, Any] | None = None
-        right_press: tuple[Any, int] | None = None
-
         def _drag_threshold() -> float:
             try:
                 threshold = float(QtWidgets.QApplication.startDragDistance())
                 return threshold if threshold > 0 else 6.0
             except Exception:
                 return 6.0
-
-        def _show_context_menu(spec_index: int, global_pos: Any, parent: Any) -> None:
-            if self._annotation_context_menu is not None:
-                self._annotation_context_menu.close()
-            menu = QtWidgets.QMenu(parent)
-            action = menu.addAction("Show annotation")
-            action.setObjectName("sphinxsim-annotation-visibility")
-            action.setCheckable(True)
-            actor = spec_entries[spec_index].get("actor")
-            get_visibility = getattr(actor, "GetVisibility", None)
-            action.setChecked(bool(get_visibility()) if callable(get_visibility) else True)
-            action.toggled.connect(
-                lambda visible, index=spec_index: _set_annotation_visibility(index, visible)
-            )
-            self._annotation_context_menu = menu
-            QtCore.QTimer.singleShot(0, lambda: menu.popup(global_pos))
 
         def _on_mouse_move(caller: Any, event: Any) -> None:
             nonlocal active_spec_index
@@ -1601,7 +1555,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 super().__init__(widget)
 
             def eventFilter(self, watched: Any, event: Any) -> bool:
-                nonlocal drag_state, right_press
+                nonlocal drag_state
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.MouseButtonPress:
                     coords = _display_coords(event.pos())
@@ -1624,10 +1578,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             "active": False,
                         }
                         return True
-                    if event.button() == QtCore.Qt.MouseButton.RightButton:
-                        spec_index = _annotation_at_position(x, y, include_hidden=True)
-                        right_press = (event.pos(), spec_index) if spec_index is not None else None
-                        return right_press is not None
                 elif event_type == QtCore.QEvent.Type.MouseMove and drag_state is not None:
                     if not drag_state["active"] and (
                         event.pos() - drag_state["start_pos"]
@@ -1673,22 +1623,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             if config_path and callable(reveal_path):
                                 reveal_path(config_path)
                         return True
-                    if event.button() == QtCore.Qt.MouseButton.RightButton and right_press is not None:
-                        start_pos, spec_index = right_press
-                        right_press = None
-                        coords = _display_coords(event.pos())
-                        if coords is None:
-                            return True
-                        if (
-                            (event.pos() - start_pos).manhattanLength() <= _drag_threshold()
-                            and _annotation_at_position(*coords, include_hidden=True) == spec_index
-                        ):
-                            _show_context_menu(
-                                spec_index,
-                                widget.mapToGlobal(event.pos()),
-                                widget.window(),
-                            )
-                            return True
                 return False
 
         self._annotation_interaction_filter = AnnotationInteractionFilter()

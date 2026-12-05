@@ -4852,6 +4852,7 @@ def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
         assert tabs.objectName() == "sphinxsim-preview-tabs"
         assert tabs.count() == 1
         assert spatial_tab is plotter.frame
+        assert not plotter.app_window.windowIcon().isNull()
         camera_toolbar = plotter.default_camera_tool_bar
         saved_camera_toolbar = plotter.saved_cameras_tool_bar
         saved_camera_toolbar.hide()

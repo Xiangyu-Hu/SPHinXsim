@@ -37,6 +37,7 @@ _LIVE_REFRESH_INTERVAL_MS = 75
 
 def _shell_preview_window_class() -> type:
     from pyvistaqt.window import MainWindow
+    from qtpy import QtGui
     from sphinxsim.visualization.time_series import create_preview_tabs
 
     class ShellPreviewWindow(MainWindow):
@@ -44,6 +45,16 @@ def _shell_preview_window_class() -> type:
             super().__init__(*args, **kwargs)
             self._sphinxsim_preview_tabs = create_preview_tabs(self)
             super().setCentralWidget(self._sphinxsim_preview_tabs)
+            icon_path = PROJECT_ROOT / "assets" / "images" / "logo-32x32.ico"
+            icon = QtGui.QIcon(str(icon_path))
+            if icon.isNull():
+                warnings.warn(
+                    f"Could not load SPHinXsys window icon from {icon_path}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            else:
+                self.setWindowIcon(icon)
 
         def setCentralWidget(self, widget: Any) -> None:
             self._sphinxsim_preview_tabs.addTab(widget, "3D Preview")

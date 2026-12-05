@@ -83,6 +83,8 @@ Design rule:
 - Place Matplotlib's navigation toolbar in the camera toolbar's top area. Hide
   the PyVista camera and replay toolbars while the time-series tab is active;
   restore their pre-tab visibility when returning to the spatial view.
+- Style the QTabBar background as well as individual tab buttons so the unused
+  header strip stays dark on platform styles that otherwise paint it light.
 
 ### Preview responsibilities
 - `preview.py` owns `ConfigVisualizer`: geometry preparation, plotter

@@ -4786,6 +4786,38 @@ def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
     window.close()
 
 
+def test_preview_tab_header_unused_area_uses_dark_background(monkeypatch):
+    pytest.importorskip("qtpy")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtCore, QtGui, QtWidgets
+    from sphinxsim.visualization.time_series import create_preview_tabs
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    tabs.addTab(QtWidgets.QWidget(), "Time Series")
+    window.setCentralWidget(tabs)
+    window.resize(800, 500)
+    window.show()
+    app.processEvents()
+
+    tab_bar = tabs.tabBar()
+    blank_x = tab_bar.tabRect(1).right() + 20
+    image = QtGui.QImage(
+        tab_bar.size(),
+        QtGui.QImage.Format.Format_ARGB32,
+    )
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    tab_bar.render(image)
+
+    assert blank_x < tab_bar.width()
+    assert image.pixelColor(blank_x, tab_bar.height() // 2).name() == "#181a1f"
+    window.close()
+    app.processEvents()
+
+
 def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
     pytest.importorskip("qtpy")
     pytest.importorskip("matplotlib")

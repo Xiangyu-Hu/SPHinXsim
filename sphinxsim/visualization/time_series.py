@@ -20,7 +20,10 @@ def create_preview_tabs(parent: Any) -> Any:
     tabs.setObjectName("sphinxsim-preview-tabs")
     tabs.setDocumentMode(True)
     tabs.setStyleSheet(
+        "QTabWidget { background: #181a1f; }"
         "QTabWidget::pane { border: 0; background: #181a1f; }"
+        "QTabWidget::tab-bar { background: #181a1f; }"
+        "QTabBar { background: #181a1f; }"
         "QTabBar::tab { background: #24272d; color: #aeb5bf; "
         "padding: 7px 14px; border: 0; }"
         "QTabBar::tab:selected { background: #202329; color: #e6e8ec; "

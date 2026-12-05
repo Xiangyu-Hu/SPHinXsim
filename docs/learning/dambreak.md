@@ -282,7 +282,9 @@ front-position reductions may instead target `particle_region` or
 `geometries.oriented_boxes`. Energy reductions currently apply to the whole
 body only. `TotalMechanicalEnergy` uses the top-level simulation gravity when
 configured; an optional per-recording `gravity` vector is used only when the
-simulation has no top-level gravity.
+simulation has no top-level gravity. `UpperFrontInAxisDirection` omits an
+output sample when its target contains no particles, since the front position
+is undefined for an empty target.
 The existing `energy_recording` section remains supported for backward
 compatibility. Each entry writes a `.dat` time series named using its target
 and configured `name`. In 3D, the gravity vector is `[0.0, -1.0, 0.0]`; the

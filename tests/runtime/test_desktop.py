@@ -237,32 +237,12 @@ def test_annotation_reveal_expands_selects_and_filters_json_path(editor):
     assert filter_box.text() == ""
 
 
-def test_json_context_menu_toggles_matching_preview_elements(editor):
+def test_json_context_menu_omits_preview_visibility_actions(editor):
     app, runtime, _, _ = editor
     app.processEvents()
     hooks = runtime._json_editor
     tree = hooks["tree"]
 
-    class Actor:
-        def __init__(self):
-            self.visible = True
-
-        def GetVisibility(self):
-            return self.visible
-
-        def SetVisibility(self, visible):
-            self.visible = bool(visible)
-
-    annotation = Actor()
-    visualization = Actor()
-    hooks["set_preview_elements"](
-        {
-            "gravity": {
-                "annotation": [annotation],
-                "visualization": [visualization],
-            }
-        }
-    )
     gravity_item = next(
         item for item in _tree_items(tree)
         if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "gravity"
@@ -273,23 +253,19 @@ def test_json_context_menu_toggles_matching_preview_elements(editor):
     )
     app.processEvents()
 
-    annotation_action = tree.findChild(
+    context_menu = tree.findChild(
+        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
+    )
+    assert context_menu is not None
+    assert context_menu.findChild(
         QtGui.QAction, "sphinxsim-json-editor-show-annotation"
-    )
-    visualization_action = tree.findChild(
+    ) is None
+    assert context_menu.findChild(
         QtGui.QAction, "sphinxsim-json-editor-show-visualization"
-    )
-    assert annotation_action.isEnabled() and annotation_action.isChecked()
-    assert visualization_action.isEnabled() and visualization_action.isChecked()
-
-    annotation_action.trigger()
-    app.processEvents()
-    assert not annotation.visible
-    assert visualization.visible
-
-    visualization_action.trigger()
-    app.processEvents()
-    assert not visualization.visible
+    ) is None
+    assert context_menu.findChild(
+        QtGui.QAction, "sphinxsim-json-editor-value-copy"
+    ) is not None
 
     spacing_item = next(
         item for item in _tree_items(tree)
@@ -300,11 +276,7 @@ def test_json_context_menu_toggles_matching_preview_elements(editor):
         tree.visualItemRect(spacing_item).center()
     )
     app.processEvents()
-    assert not annotation_action.isEnabled()
-    assert not visualization_action.isEnabled()
-    tree.findChild(
-        QtWidgets.QMenu, "sphinxsim-json-editor-list-context-menu"
-    ).hide()
+    context_menu.hide()
 
 
 @pytest.mark.skipif(
@@ -365,9 +337,7 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         }
         visualizer = SimpleNamespace(
             annotation_label_actors=[entry],
-            preview_element_actors={"gravity": {"annotation": [actor]}},
         )
-        hooks["set_preview_elements"](visualizer.preview_element_actors)
         runtime._install_annotation_hover(visualizer)
         assert entry["actor"] is actor
         assert any(value is actor for value in plotter.renderer.actors.values())
@@ -387,8 +357,7 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         tree.scrollToItem(gravity_item)
         tree.customContextMenuRequested.emit(tree.visualItemRect(gravity_item).center())
         app.processEvents()
-        action = hooks["preview_actions"]["annotation"]
-        assert action.isEnabled() and action.isChecked()
+        assert "preview_actions" not in hooks
         def widget_position(display_position):
             width, height = plotter.render_window.GetSize()
             return QtCore.QPoint(
@@ -447,7 +416,9 @@ def test_annotation_hover_click_and_drag_without_context_menu(editor):
         plotter.close()
 
 
-def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatch):
+def test_desktop_result_keeps_annotation_without_editor_visibility_toggle(
+    editor, tmp_path, monkeypatch
+):
     pytest.importorskip("pyvista")
     app, runtime, session, path = editor
     work = tmp_path / "job"
@@ -480,7 +451,7 @@ def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatc
             pass
 
         def __init__(self, *args, **kwargs):
-            self.preview_element_actors = {"gravity": {"annotation": [actor]}}
+            pass
 
         def _populate_plotter(self, *args):
             pass
@@ -504,10 +475,8 @@ def test_desktop_result_binds_new_annotation_actors(editor, tmp_path, monkeypatc
     hooks = runtime._json_editor
     assert hooks["reveal_path"]("gravity")
     app.processEvents()
-    action = hooks["preview_actions"]["annotation"]
-    assert action.isEnabled() and action.isChecked()
-    action.trigger()
-    assert not actor.visible
+    assert "preview_actions" not in hooks
+    assert actor.visible
 
 
 def test_list_context_menu_adds_to_the_right_clicked_list(editor):

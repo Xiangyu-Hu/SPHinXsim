@@ -1353,14 +1353,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         spec_entries: list[dict[str, Any]] = []
         hover_coordinate = vtk.vtkCoordinate()
         hover_coordinate.SetCoordinateSystemToWorld()
-        hover_installed = False
-
-        def _sync_editor_bindings() -> None:
-            editor = self._json_editor
-            set_elements = editor.get("set_preview_elements") if isinstance(editor, dict) else None
-            elements = getattr(visualizer, "preview_element_actors", None)
-            if callable(set_elements) and isinstance(elements, dict):
-                set_elements(elements)
 
         def _apply_size(spec_index: int, font_size: int) -> None:
             entry = spec_entries[spec_index]
@@ -1368,9 +1360,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if actor is not None and self._set_label_font_size(actor, font_size):
                 return
 
-            rebuilt_actor = self._rebuild_label_actor(entry, font_size)
-            if rebuilt_actor is not None and hover_installed:
-                _sync_editor_bindings()
+            self._rebuild_label_actor(entry, font_size)
 
         for entry in entries:
             actor = entry.get("actor") if isinstance(entry, dict) else None
@@ -1491,14 +1481,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             state["point"] = world_point
             actor = entry.get("actor")
             if actor is not None and not self._set_label_anchor(actor, world_point):
-                _rebuild_actor = self._rebuild_label_actor(
+                self._rebuild_label_actor(
                     entry,
                     int(entry.get("hover_size", 12))
                     if active_spec_index == spec_index
                     else int(entry.get("base_size", 8)),
                 )
-                if _rebuild_actor is not None:
-                    _sync_editor_bindings()
             try:
                 self.plotter.render()
             except Exception:
@@ -1536,7 +1524,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return
         self._hover_interactor = interactor
         self._hover_observer_tag = tag
-        hover_installed = True
 
         if QtWidgets is None or not isinstance(self.plotter, QtWidgets.QWidget):
             return
@@ -2083,14 +2070,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if self._particle_time_display is not None:
                 self._particle_time_display.reset()
             self.plotter.clear()
-            editor = self._json_editor
-            set_preview_elements = (
-                editor.get("set_preview_elements")
-                if isinstance(editor, dict)
-                else None
-            )
-            if callable(set_preview_elements):
-                set_preview_elements({})
             configure_layout = getattr(visualizer, "_configure_layout", None)
             if configure_layout is not None:
                 configure_layout(self.plotter)
@@ -2163,8 +2142,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self.plotter.show_grid(font_size=10, color=(0.25, 0.25, 0.25), bold=False)
 
             self._install_annotation_hover(visualizer)
-            if callable(set_preview_elements):
-                set_preview_elements(visualizer.preview_element_actors)
 
             if not self._using_background_plotter:
                 try:

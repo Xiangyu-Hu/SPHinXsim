@@ -346,7 +346,6 @@ class ConfigVisualizer:
         self._shape_bounds_cache: dict[str, Any] | None = None
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
-        self._preview_visualization_actors: dict[str, list[Any]] = {}
         self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
@@ -566,32 +565,6 @@ class ConfigVisualizer:
             y = 12 + index * 28
             plotter.add_checkbox_button_widget(changed, value=self.visibility[key], position=(12, y), size=20)
             plotter.add_text(label, position=(40, y + 2), font_size=9, color=PREVIEW_TEXT_COLOUR)
-
-    @property
-    def preview_element_actors(self) -> dict[str, dict[str, list[Any]]]:
-        """Return the preview actors grouped by their configuration paths."""
-        elements: dict[str, dict[str, list[Any]]] = {
-            path: {"visualization": list(actors)}
-            for path, actors in self._preview_visualization_actors.items()
-        }
-        for entry in self._annotation_label_actors:
-            path = entry.get("config_path")
-            actor = entry.get("actor")
-            if path and actor is not None:
-                elements.setdefault(path, {}).setdefault("annotation", []).append(actor)
-        return elements
-
-    def _register_visualization_actor(
-        self, config_path: str | tuple[str | int, ...], actor: Any
-    ) -> None:
-        if actor is None:
-            return
-        path = (
-            ".".join(str(part) for part in config_path)
-            if isinstance(config_path, tuple)
-            else config_path
-        )
-        self._preview_visualization_actors.setdefault(path, []).append(actor)
 
     def take_particle_simulation(self) -> tuple[Any, Path] | None:
         """Transfer a generated-particle simulation and its runtime config."""
@@ -1076,7 +1049,6 @@ class ConfigVisualizer:
             metadata = vtp_dir / "geometry-surfaces.json"
             if metadata.exists():
                 self._surface_representations = json.loads(metadata.read_text())
-        self._preview_visualization_actors = {}
         self._missing_shape_geometry = []
         hide_shapes = bool(latest_particle_vtps)
 
@@ -1315,19 +1287,6 @@ class ConfigVisualizer:
                                           text_color=PREVIEW_TEXT_COLOUR,
                                           config_path=("geometries", "shapes", shape_index),
                                           visibility_keys=(f"shape:{shape.name}",))
-                self._register_visualization_actor(
-                    ("geometries", "shapes", shape_index), actor
-                )
-                for body_key in (
-                    "fluid_bodies",
-                    "solid_bodies",
-                    "continuum_bodies",
-                ):
-                    for body_index, body in enumerate(getattr(config, body_key)):
-                        if body.name == shape.name:
-                            self._register_visualization_actor(
-                                (body_key, body_index), actor
-                            )
                 _update_scene_bounds(mesh)
                 try:
                     shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
@@ -1351,25 +1310,6 @@ class ConfigVisualizer:
             ]
             self._missing_shape_geometry = missing_shapes
 
-        for body_key in ("fluid_bodies", "solid_bodies", "continuum_bodies"):
-            for body_index, body in enumerate(getattr(config, body_key)):
-                body_shape = shape_lookup.get(body.name)
-                if body_shape is None or body_shape.type.value != "complex_shape" or body.name in rendered_shapes:
-                    continue
-                body_path = (body_key, body_index)
-                registered_actor_ids: set[int] = set()
-                for sub_shape_name in body_shape.sub_shapes:
-                    for shape_index, shape in enumerate(config.geometries.shapes):
-                        if shape.name != sub_shape_name:
-                            continue
-                        shape_path = f"geometries.shapes.{shape_index}"
-                        for actor in self._preview_visualization_actors.get(
-                            shape_path, []
-                        ):
-                            if id(actor) not in registered_actor_ids:
-                                self._register_visualization_actor(body_path, actor)
-                                registered_actor_ids.add(id(actor))
-
         # --- Overlay latest generated particles (one VTP per body) ---
         particle_vtps = latest_particle_vtps or {}
         for body_name in sorted(particle_vtps):
@@ -1388,17 +1328,6 @@ class ConfigVisualizer:
                 point_size=_PARTICLE_POINT_SIZE,
                 label=_particle_label(body_name),
             )
-            for body_key in (
-                "fluid_bodies",
-                "solid_bodies",
-                "continuum_bodies",
-            ):
-                for body_index, body in enumerate(getattr(config, body_key)):
-                    if body.name == body_name:
-                        self._register_visualization_actor(
-                            (body_key, body_index), actor
-                        )
-
             self.register_particle_actor(body_name, actor)
             _update_scene_bounds(particle_mesh)
             occupied_points.append(
@@ -1427,9 +1356,6 @@ class ConfigVisualizer:
                 label=ob.name,
             )
             self._register_visibility(actor, f"box:{ob.name}")
-            self._register_visualization_actor(
-                ("geometries", "oriented_boxes", box_index), actor
-            )
             _update_scene_bounds(mesh)
             rendered_oriented_boxes.append((box_index, ob, mesh, colour))
             label_text = oriented_box_label(ob, config)
@@ -1474,9 +1400,6 @@ class ConfigVisualizer:
                         label=f"Constraint: {constraint.body_name}",
                     )
                     self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
-                    self._register_visualization_actor(
-                        ("body_constraints", constraint_index), actor
-                    )
                     _add_annotation_label(
                         [mesh.center],
                         [label_text],
@@ -1512,9 +1435,6 @@ class ConfigVisualizer:
                 opacity=0.10,
                 style="wireframe",
                 line_width=1,
-            )
-            self._register_visualization_actor(
-                ("geometries", "system_domain"), actor
             )
             _update_scene_bounds(domain_mesh)
 
@@ -1582,9 +1502,6 @@ class ConfigVisualizer:
                 point_size=10,
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
-            )
-            self._register_visualization_actor(
-                ("observers", observer_index - 1), actor
             )
             _add_annotation_label(
                 [points[0]],
@@ -1685,9 +1602,6 @@ class ConfigVisualizer:
                 opacity=0.85,
             )
             self._register_visibility(actor, f"box:{ob.name}")
-            self._register_visualization_actor(
-                ("geometries", "oriented_boxes", box_index), actor
-            )
 
     def _add_gravity_arrow(
         self,
@@ -1773,8 +1687,6 @@ class ConfigVisualizer:
             line_width=4,
             label="Gravity",
         )
-        self._register_visualization_actor("gravity", actor)
-
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
         if ndim == 2:

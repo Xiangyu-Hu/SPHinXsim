@@ -48,7 +48,7 @@ In the Qt-backed shell Preview and desktop session:
 
 * Hovering an annotation enlarges it.
 * Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). *(These annotation-to-tree links are not currently connected in the Workbench.)*
-* Right-clicking an annotation opens **Show annotation** to toggle its visibility. Drag a label to reposition it within the projected bounds of its annotated object. Visibility and position are retained when the same preview is rebuilt.
+* Drag a label to reposition it within the projected bounds of its annotated object. Position is retained when the same preview is rebuilt. Labels associated with a body, shape, or region follow that item's toggle in the view's **Visibility** context menu. The JSON editor does not provide per-actor visibility controls.
 
 ## Composite surfaces and offset references
 
@@ -210,7 +210,6 @@ Right-click any tree row for typed actions (unavailable items are dimmed):
 | **Add property** / **Remove property** | Add an optional schema field or remove a non-required property. |
 | **Add** / **Add as** | Append a list item (selecting variant type when polymorphic). |
 | **Duplicate** / **Remove** / **Move up** / **Move down** | Manage list entries. |
-| **Show annotation** / **Show visualization** | Toggle the bound preview annotation or mesh (available in shell Preview and desktop session). |
 
 ### Tree Header Menu, Undo & Saving
 

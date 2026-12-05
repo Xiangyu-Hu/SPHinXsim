@@ -78,28 +78,29 @@ Design rule:
   the current camera position and projection so actions such as
   `preview --with-particles` do not unexpectedly reset the user's view. Let a
   dimension change select its appropriate default view.
-- For JSON-editor preview toggles, `ConfigVisualizer` groups annotation and
-  visualization actors by canonical dot-separated config path. The runtime
-  clears this binding when rebuilding the plotter and rebinds it after scene
-  population; do not retain actor references across preview rebuilds.
+- Keep per-actor annotation and visualization visibility out of the JSON
+  editor. The persistent preview's empty-view right-click Visibility menu
+  controls bodies, shapes, oriented boxes, and their associated annotations.
 - PyVista point labels use `vtkLabelPlacementMapper` with the text property on
   its input `vtkPointSetToLabelHierarchy`. Resize those labels in place; if a
-  hover fallback replaces an actor, preserve its styling and visibility and
-  rebind editor references. Hidden labels must not respond to hover or click.
+  hover fallback replaces an actor, preserve its styling and visibility.
+  Hidden labels must not respond to hover or click.
   Annotation visibility and all associated shape/region visibility choices
   must be combined, including after a preview rebuild or actor replacement.
 - Annotation interaction belongs to `_ShellPreviewRuntime`: use a Qt event
   filter on the preview widget (as for particle legends) for left-drag and
-  right-click, mapping widget coordinates to VTK display coordinates. Preserve
-  the initial grab offset, clamp the label anchor to its object's projected
-  bounds, and consume the drag so VTK's interactor style cannot take it over.
-  Click-to-reveal occurs on release only if no drag happened. Preserve visibility
-  and moved anchors across rebuilds for the same config path, and clear them
-  when the preview session closes or switches config.
+  click, mapping widget coordinates to VTK display coordinates. Preserve the
+  initial grab offset, clamp the label anchor to its object's projected bounds,
+  and consume the drag so VTK's interactor style cannot take it over.
+  Click-to-reveal occurs on release only if no drag happened. Do not open an
+  annotation-specific right-click menu; empty-view right-click is reserved for
+  the Visibility menu. Preserve moved anchors across rebuilds for the same
+  config path, and clear them when the preview session closes or switches config.
 - Particle legend representation changes swap the mapper on the existing actor
-  so editor bindings survive. VTK 9.3's Gaussian mapper requires direct RGBA
-  colors; mapped scalar colors can crash during rendering. Preserve the color
-  transfer function for the scalar bar when converting particle values to RGBA.
+  so particle visibility state survives. VTK 9.3's Gaussian mapper requires
+  direct RGBA colors; mapped scalar colors can crash during rendering. Preserve
+  the color transfer function for the scalar bar when converting particle
+  values to RGBA.
 - Live/replay updates should reuse particle, time-overlay, and scalar-bar actors:
   update particle inputs and labels in place, rendering once per frame batch.
   Remove scalar bars only when field coloring is disabled or unavailable.

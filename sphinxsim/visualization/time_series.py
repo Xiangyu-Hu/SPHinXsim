@@ -7,6 +7,29 @@ from typing import Any, Sequence
 from sphinxsim.results import AnalysisError, TimeSeriesFile, draw_dat_series
 
 
+def create_preview_tabs(parent: Any) -> Any:
+    """Create the stable tab host used by the shell preview window."""
+    try:
+        from qtpy import QtWidgets
+    except ImportError as exc:
+        raise AnalysisError(
+            "Interactive time-series plots require the visualization extra and Qt."
+        ) from exc
+
+    tabs = QtWidgets.QTabWidget(parent)
+    tabs.setObjectName("sphinxsim-preview-tabs")
+    tabs.setDocumentMode(True)
+    tabs.setStyleSheet(
+        "QTabWidget::pane { border: 0; background: #181a1f; }"
+        "QTabBar::tab { background: #24272d; color: #aeb5bf; "
+        "padding: 7px 14px; border: 0; }"
+        "QTabBar::tab:selected { background: #202329; color: #e6e8ec; "
+        "border-bottom: 2px solid #5794cf; }"
+        "QTabBar::tab:hover:!selected { background: #292d34; color: #d7dae0; }"
+    )
+    return tabs
+
+
 def show_time_series_tab(
     parent: Any,
     series_files: Sequence[TimeSeriesFile],
@@ -23,6 +46,14 @@ def show_time_series_tab(
         ) from exc
 
     if tabs is None:
+        central_widget = parent.centralWidget()
+        if (
+            isinstance(central_widget, QtWidgets.QTabWidget)
+            and central_widget.objectName() == "sphinxsim-preview-tabs"
+        ):
+            tabs = central_widget
+
+    if tabs is None:
         horizontal_docks = [
             (dock, dock.width())
             for dock in parent.findChildren(QtWidgets.QDockWidget)
@@ -37,19 +68,21 @@ def show_time_series_tab(
         if spatial_view is None:
             raise AnalysisError("The persistent preview has no spatial view to place in a tab.")
 
-        tabs = QtWidgets.QTabWidget(parent)
-        tabs.setObjectName("sphinxsim-preview-tabs")
-        tabs.setDocumentMode(True)
-        tabs.setStyleSheet(
-            "QTabWidget::pane { border: 0; background: #181a1f; }"
-            "QTabBar::tab { background: #24272d; color: #aeb5bf; "
-            "padding: 7px 14px; border: 0; }"
-            "QTabBar::tab:selected { background: #202329; color: #e6e8ec; "
-            "border-bottom: 2px solid #5794cf; }"
-            "QTabBar::tab:hover:!selected { background: #292d34; color: #d7dae0; }"
-        )
+        tabs = create_preview_tabs(parent)
         tabs.addTab(spatial_view, "3D Preview")
+        parent.setCentralWidget(tabs)
+        if horizontal_docks:
+            docks, widths = zip(*horizontal_docks)
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: parent.resizeDocks(
+                    list(docks),
+                    list(widths),
+                    QtCore.Qt.Orientation.Horizontal,
+                ),
+            )
 
+    if not hasattr(tabs, "_sphinxsim_figure"):
         container = QtWidgets.QWidget(tabs)
         container.setStyleSheet("background: #181a1f;")
         layout = QtWidgets.QVBoxLayout(container)
@@ -74,17 +107,6 @@ def show_time_series_tab(
         tabs.addTab(container, "Time Series")
         tabs._sphinxsim_figure = figure
         tabs._sphinxsim_canvas = canvas
-        parent.setCentralWidget(tabs)
-        if horizontal_docks:
-            docks, widths = zip(*horizontal_docks)
-            QtCore.QTimer.singleShot(
-                0,
-                lambda: parent.resizeDocks(
-                    list(docks),
-                    list(widths),
-                    QtCore.Qt.Orientation.Horizontal,
-                ),
-            )
     else:
         figure = tabs._sphinxsim_figure
         canvas = tabs._sphinxsim_canvas

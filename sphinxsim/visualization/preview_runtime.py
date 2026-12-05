@@ -35,6 +35,22 @@ _LIVE_PREVIEW_MAX_FPS = 25
 _LIVE_REFRESH_INTERVAL_MS = 75
 
 
+def _shell_preview_window_class() -> type:
+    from pyvistaqt.window import MainWindow
+    from sphinxsim.visualization.time_series import create_preview_tabs
+
+    class ShellPreviewWindow(MainWindow):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._sphinxsim_preview_tabs = create_preview_tabs(self)
+            super().setCentralWidget(self._sphinxsim_preview_tabs)
+
+        def setCentralWidget(self, widget: Any) -> None:
+            self._sphinxsim_preview_tabs.addTab(widget, "3D Preview")
+
+    return ShellPreviewWindow
+
+
 def _remove_temporary_file(path: Path | None, purpose: str) -> None:
     if path is None:
         return
@@ -238,6 +254,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 shape=(1, 1),
                 border=False,
                 window_size=(1400, 800),
+                app_window_class=_shell_preview_window_class(),
                 update_app_icon=False,
             )
             self._using_background_plotter = True
@@ -474,6 +491,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 shape=(1, 2),
                 border=False,
                 window_size=(1400, 800),
+                app_window_class=_shell_preview_window_class(),
                 update_app_icon=False,
             )
             self._using_background_plotter = True
@@ -2122,6 +2140,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         shape=(1, 1),
                         border=False,
                         window_size=(1400, 800),
+                        app_window_class=_shell_preview_window_class(),
                         # Avoid loading pyvistaqt's bundled PNG icon, whose
                         # invalid ICC metadata causes noisy libpng warnings on
                         # some Windows builds.

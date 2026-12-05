@@ -3225,6 +3225,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
     def test_shell_runtime_recreates_preview_after_user_closes_window(self, tmp_path, monkeypatch):
         """Closing the native Qt window must allow the same config to reopen."""
         from sphinxsim import cli as cli_mod
+        import sphinxsim.visualization.preview_runtime as preview_runtime_mod
 
         cfg = SimulationConfig(**_minimal_fluid_config())
         config_path = tmp_path / "config.json"
@@ -3285,6 +3286,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         runtime = cli_mod._ShellPreviewRuntime()
         monkeypatch.setattr(runtime, "_install_json_editor", MagicMock())
+        monkeypatch.setattr(
+            preview_runtime_mod, "_shell_preview_window_class", lambda: object
+        )
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace())
         monkeypatch.setitem(sys.modules, "pyvistaqt", SimpleNamespace(BackgroundPlotter=FakeBackgroundPlotter))
         monkeypatch.setattr(cli_mod, "PROJECT_ROOT", tmp_path)
@@ -4780,3 +4784,61 @@ def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
     assert dock.isVisible()
     assert dock.width() == original_width
     window.close()
+
+
+def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("pyvista")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    import pyvista as pv
+    from pyvistaqt import BackgroundPlotter
+    from qtpy import QtCore, QtTest, QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.preview_runtime import _shell_preview_window_class
+    from sphinxsim.visualization.time_series import show_time_series_tab
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(
+        show=False,
+        off_screen=True,
+        app_window_class=_shell_preview_window_class(),
+        update_app_icon=False,
+    )
+    try:
+        plotter.add_mesh(pv.Sphere())
+        plotter.app_window.show()
+        app.processEvents()
+        plotter.Initialize()
+        tabs = plotter.app_window.centralWidget()
+        spatial_tab = tabs.widget(0)
+        assert tabs.objectName() == "sphinxsim-preview-tabs"
+        assert tabs.count() == 1
+        assert spatial_tab is plotter.frame
+
+        show_time_series_tab(
+            plotter.app_window,
+            [TimeSeriesFile("Observer", [0.0, 1.0], [("Pressure", [1.0, 2.0])])],
+            tabs=tabs,
+        )
+        assert plotter.app_window.centralWidget() is tabs
+        assert tabs.widget(0) is spatial_tab
+        assert tabs.count() == 2
+
+        tabs.setCurrentIndex(1)
+        app.processEvents()
+        tabs.setCurrentIndex(0)
+        app.processEvents()
+        input_events = []
+        plotter.AddObserver("LeftButtonPressEvent", lambda *_: input_events.append(True))
+        QtTest.QTest.mouseClick(
+            plotter,
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=QtCore.QPoint(100, 100),
+        )
+        app.processEvents()
+        assert input_events
+    finally:
+        plotter.close()

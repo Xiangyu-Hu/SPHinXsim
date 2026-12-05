@@ -77,6 +77,9 @@ Design rule:
 - Keep the JSON editor dock visible when full-size preview tabs are active.
   Replacing the central widget can change Qt's dock sizing; preserve visible
   horizontal dock widths and restore them after the new tab layout is applied.
+- Create the shell's preview tab host before showing the VTK viewport. Keep the
+  viewport mounted in that host and add time-series tabs without replacing the
+  central widget after interaction begins.
 
 ### Preview responsibilities
 - `preview.py` owns `ConfigVisualizer`: geometry preparation, plotter

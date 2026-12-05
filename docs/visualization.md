@@ -183,6 +183,7 @@ sphinxsim> plot                       # opens recorded .dat series beside the sp
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
 * `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.
+* The shell preview window creates its tab host before displaying the VTK viewport. The 3D view stays mounted while time-series tabs are added, so switching views does not replace the active render window.
 * `results --plot-time-series [FILE]` remains the headless-friendly PNG export path. Both interactive plots and exported PNGs use a high-contrast dark theme and the `visualization` extra (`matplotlib`).
 
 ---

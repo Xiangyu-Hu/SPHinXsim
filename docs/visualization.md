@@ -115,12 +115,15 @@ start hidden but remain available in the menu to turn on individually. Particle
 legend entries use the body name; right-click a body entry to toggle its
 particles and independently enable that body's geometry.
 
-Refreshing the same configuration in the persistent window preserves camera and
-visibility choices by stable shape/region name. New items receive defaults;
-loading another configuration starts fresh choices. Visibility does not edit the
-configuration, regenerate particles or affect computation. In particle mode,
-geometry and particle visibility are independent. Live particle updates
-preserve particle choices as actors are replaced.
+Refreshing the same resolved configuration path in the persistent shell preserves
+camera and display choices by stable shape, region, and body name, including
+across edits to the JSON at that path. New items receive defaults; choices for
+items no longer present have no effect. Loading a different resolved path starts
+with default display choices, even if its filename or contents match. A spatial
+dimension change selects the appropriate default camera. Visibility does not
+edit the configuration, regenerate particles or affect computation. In particle
+mode, geometry and particle visibility are independent. Particle display choices
+remain in effect across refreshes and live actor replacements for the same path.
 
 ### Reproducible hollow-container example
 

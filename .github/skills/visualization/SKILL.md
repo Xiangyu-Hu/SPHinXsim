@@ -97,10 +97,11 @@ Design rule:
   and scene-population logic in `preview.py`.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
-- When a persistent preview is rebuilt with the same spatial dimension, preserve
-  the current camera position and projection so actions such as
-  `preview --with-particles` do not unexpectedly reset the user's view. Let a
-  dimension change select its appropriate default view.
+- When a persistent preview is rebuilt for the same resolved config path and
+  spatial dimension, preserve the current camera position and projection so
+  actions such as `preview --with-particles` do not unexpectedly reset the
+  user's view. A different resolved config path starts with default display
+  choices; a dimension change selects its appropriate default view.
 - Keep per-actor annotation and visualization visibility out of the JSON
   editor. The persistent preview's empty-view right-click Visibility menu
   controls bodies, shapes, oriented boxes, and their associated annotations.
@@ -139,6 +140,10 @@ Design rule:
   current-range rescaling pools finite data extrema across matching bodies
   (vector magnitudes for vectors), not the current mapper range or scaling
   reference.
+- In the persistent shell preview, use the resolved config path as the scene
+  identity for particle display choices. Rebuilding or editing the config at
+  that path must not reset particle controls; switching paths starts a new
+  scene and restores defaults.
   Clipping is display-only, applies to particle mappers only, and follows actor
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.

@@ -132,7 +132,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._particle_time_display: Any | None = None
         self._particle_scene_path: Path | None = None
         self._particle_scene_generation = 0
-        self._particle_scene_config_signature: str | None = None
         self._pending_simulation: Any | None = None
         self._pending_runtime_config_path: Path | None = None
         self._pending_initialized = False
@@ -203,7 +202,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._particle_visibility = None
         self._particle_menu_filter = None
         self._particle_scene_path = None
-        self._particle_scene_config_signature = None
         self._time_series_tabs = None
         self._connected_time_series_tabs = None
         self.last_signature = None
@@ -2187,6 +2185,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         with_particles: bool,
         force: bool = False,
     ) -> int:
+        resolved_config_path = Path(resolved_config_path).resolve()
         try:
             import pyvista as pv  # noqa: F401
         except ImportError:
@@ -2219,7 +2218,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        if self._preview_path != resolved_config_path:
+        same_preview_path = self._preview_path == resolved_config_path
+        if not same_preview_path:
             self._preview_visibility = {}
             self._preview_geometry_clipping = {}
         self._preview_path = resolved_config_path
@@ -2235,6 +2235,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         preserve_camera = (
             self.plotter is not None
             and self._using_background_plotter
+            and same_preview_path
             and self._preview_spatial_dim == ndim
         )
         camera_state = self._capture_camera_state() if preserve_camera else None
@@ -2341,17 +2342,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._preview_visualizer = visualizer
             visualizer.install_visibility_controls(self.plotter)
             if self._particle_visibility is not None:
-                config_signature = json.dumps(
-                    config.model_dump(exclude_none=True), sort_keys=True
-                )
-                if (
-                    resolved_config_path != self._particle_scene_path
-                    or config_signature != self._particle_scene_config_signature
-                    or with_particles
-                ):
+                if resolved_config_path != self._particle_scene_path:
                     self._particle_scene_generation += 1
                     self._particle_scene_path = resolved_config_path
-                    self._particle_scene_config_signature = config_signature
                 self._particle_visibility.set_scene(
                     ("preview", self._particle_scene_generation), config, visualizer.legend_actor
                 )

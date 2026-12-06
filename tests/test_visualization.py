@@ -3205,10 +3205,14 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         assert rc == 0
         assert not runtime._using_background_plotter
 
-    def test_shell_particle_preview_preserves_current_camera(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("same_path", [True, False])
+    def test_shell_preview_camera_is_preserved_only_for_same_path(
+        self, tmp_path, monkeypatch, same_path
+    ):
         from sphinxsim import cli as cli_mod
 
         cfg = SimulationConfig(**_minimal_fluid_config())
+        config_path = tmp_path / "config.json"
 
         class FakeCamera:
             parallel_projection = True
@@ -3276,6 +3280,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         runtime.plotter = FakePlotter()
         runtime._using_background_plotter = True
         runtime._preview_spatial_dim = 2
+        runtime._preview_path = (
+            config_path if same_path else tmp_path / "different-config.json"
+        )
         runtime._json_editor = {"refresh": lambda *_args: True}
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace())
         monkeypatch.setattr(cli_mod, "PROJECT_ROOT", tmp_path)
@@ -3283,19 +3290,27 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         with patch("sphinxsim.visualization.preview.ConfigVisualizer", FakeVisualizer):
             result = runtime.show_or_update(
                 cfg,
-                resolved_config_path=tmp_path / "config.json",
+                resolved_config_path=config_path,
                 with_particles=True,
                 force=True,
             )
 
         assert result == 0
-        assert runtime.plotter.camera_position == (
-            (4.0, 5.0, 6.0),
-            (0.5, 0.5, 0.0),
-            (0.0, 1.0, 0.0),
-        )
+        if same_path:
+            assert runtime.plotter.camera_position == (
+                (4.0, 5.0, 6.0),
+                (0.5, 0.5, 0.0),
+                (0.0, 1.0, 0.0),
+            )
+            assert runtime.plotter.camera.parallel_scale == 3.5
+        else:
+            assert runtime.plotter.camera_position == [
+                (0.0, 0.0, 10.0),
+                (0.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+            ]
+            assert runtime.plotter.camera.parallel_scale == 10.0
         assert runtime.plotter.camera.parallel_projection is True
-        assert runtime.plotter.camera.parallel_scale == 3.5
         assert runtime.plotter.camera.view_angle == 27.0
 
     def test_shell_runtime_rebinds_editor_when_preview_path_changes(self, tmp_path, monkeypatch):
@@ -3306,12 +3321,16 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         config_a = tmp_path / "preview-a.json"
         config_b = tmp_path / "preview-b.json"
         visualizer_paths: list[Path] = []
+        visibility_states: list[dict[str, bool]] = []
 
         class FakeVisualizer:
             used_cpp_bounds = False
+            legend_actor = None
+            _body_shape_actors = {}
 
             def __init__(self, _config, _project_root, *, config_path, off_screen, visibility):
                 visualizer_paths.append(config_path)
+                visibility_states.append(visibility)
 
             def _spatial_dim(self):
                 return 2
@@ -3323,6 +3342,9 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                 return None
 
             def _configure_default_view(self, plotter, ndim):
+                return None
+
+            def set_body_geometry_clipping(self, *args):
                 return None
 
             def _try_build_geometries(self, ndim, with_particles=False):
@@ -3349,6 +3371,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         runtime._using_background_plotter = True
         refresh_editor = MagicMock()
         runtime._json_editor = {"refresh": refresh_editor}
+        runtime._particle_visibility = MagicMock()
 
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace())
         monkeypatch.setitem(sys.modules, "pyvistaqt", SimpleNamespace(BackgroundPlotter=object))
@@ -3356,10 +3379,38 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         with patch("sphinxsim.visualization.preview.ConfigVisualizer", FakeVisualizer):
             assert runtime.show_or_update(cfg, resolved_config_path=config_a, with_particles=False) == 0
-            assert runtime.show_or_update(cfg, resolved_config_path=config_b, with_particles=False) == 0
+            runtime._preview_visibility["shape:WaterBody"] = False
+            changed_cfg = SimulationConfig(**_minimal_fluid_config())
+            changed_cfg.gravity[1] = -8.0
+            assert runtime.show_or_update(
+                changed_cfg,
+                resolved_config_path=config_a,
+                with_particles=False,
+                force=True,
+            ) == 0
+            assert runtime.show_or_update(
+                changed_cfg,
+                resolved_config_path=config_b,
+                with_particles=False,
+                force=True,
+            ) == 0
 
-        assert visualizer_paths == [config_a, config_b]
-        assert [call.args[1] for call in refresh_editor.call_args_list] == [config_a, config_b]
+        assert visualizer_paths == [config_a.resolve(), config_a.resolve(), config_b.resolve()]
+        assert [call.args[1] for call in refresh_editor.call_args_list] == [
+            config_a.resolve(),
+            config_a.resolve(),
+            config_b.resolve(),
+        ]
+        assert visibility_states[0] is visibility_states[1]
+        assert visibility_states[1] == {"shape:WaterBody": False}
+        assert visibility_states[2] is not visibility_states[1]
+        assert visibility_states[2] == {}
+        scene_keys = [
+            call.args[0]
+            for call in runtime._particle_visibility.set_scene.call_args_list
+        ]
+        assert scene_keys[0] == scene_keys[1]
+        assert scene_keys[1] != scene_keys[2]
 
     def test_shell_runtime_removes_replaced_pending_simulation_config(self, tmp_path, monkeypatch):
         from sphinxsim import cli as cli_mod

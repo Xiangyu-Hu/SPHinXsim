@@ -347,6 +347,10 @@ class ConfigVisualizer:
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
         self._preview_pick_paths: dict[str, str] = {}
+        self._body_shape_actors: dict[str, Any] = {}
+        self._body_shape_meshes: dict[str, Any] = {}
+        self._body_geometry_clippers: dict[str, Any] = {}
+        self._body_geometry_planes: dict[str, Any] = {}
         self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
@@ -463,6 +467,47 @@ class ConfigVisualizer:
     def register_particle_actor(self, body_name: str, actor: Any) -> None:
         self.replace_visibility_actor(self._particle_actors.get(body_name), actor, f"shape:{body_name}")
         self._particle_actors[body_name] = actor
+
+    def set_body_geometry_clipping(
+        self,
+        body_name: str,
+        enabled: bool,
+        origin: tuple[float, float, float],
+        normal: tuple[float, float, float],
+        inverted: bool,
+    ) -> None:
+        actor = self._body_shape_actors.get(body_name)
+        mesh = self._body_shape_meshes.get(body_name)
+        if actor is None or mesh is None:
+            return
+
+        mapper = actor.GetMapper()
+        if not enabled:
+            mapper.SetInputData(mesh)
+            mapper.Modified()
+            self._body_geometry_clippers.pop(body_name, None)
+            self._body_geometry_planes.pop(body_name, None)
+            return
+
+        from vtkmodules.vtkCommonDataModel import vtkPlane
+        from vtkmodules.vtkFiltersCore import vtkClipPolyData
+
+        plane = self._body_geometry_planes.get(body_name)
+        clipper = self._body_geometry_clippers.get(body_name)
+        if plane is None or clipper is None:
+            plane = vtkPlane()
+            clipper = vtkClipPolyData()
+            clipper.SetInputData(mesh)
+            clipper.SetClipFunction(plane)
+            self._body_geometry_planes[body_name] = plane
+            self._body_geometry_clippers[body_name] = clipper
+
+        plane.SetOrigin(*origin)
+        plane.SetNormal(*normal)
+        clipper.SetInsideOut(not inverted)
+        clipper.Update()
+        mapper.SetInputConnection(clipper.GetOutputPort())
+        mapper.Modified()
 
     def set_visibility(self, key: str, visible: bool) -> None:
         """Change display only; the configuration and particle state are untouched."""
@@ -1077,6 +1122,10 @@ class ConfigVisualizer:
                 self._surface_representations = json.loads(metadata.read_text())
         self._missing_shape_geometry = []
         has_particle_output = bool(latest_particle_vtps)
+        self._body_shape_actors = {}
+        self._body_shape_meshes = {}
+        self._body_geometry_clippers = {}
+        self._body_geometry_planes = {}
 
         def _add_annotation_label(
             points: list[tuple[float, float, float]] | list[Any],
@@ -1314,6 +1363,9 @@ class ConfigVisualizer:
                 else f"shape:{shape.name}"
             )
             self._register_visibility(actor, shape_visibility_key)
+            if is_body:
+                self._body_shape_actors[shape.name] = actor
+                self._body_shape_meshes[shape.name] = mesh
             self._register_preview_pick_target(
                 actor, ("geometries", "shapes", shape_index)
             )

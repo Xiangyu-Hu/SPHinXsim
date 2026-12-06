@@ -115,6 +115,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.last_signature: str | None = None
         self._using_background_plotter = False
         self._preview_visibility: dict[str, bool] = {}
+        self._preview_geometry_clipping: dict[str, bool] = {}
         self._preview_visualizer: Any | None = None
         self._preview_path: Path | None = None
         self._preview_spatial_dim: int | None = None
@@ -2220,6 +2221,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         if self._preview_path != resolved_config_path:
             self._preview_visibility = {}
+            self._preview_geometry_clipping = {}
         self._preview_path = resolved_config_path
         visualizer = ConfigVisualizer(
             config,
@@ -2357,16 +2359,29 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._particle_visibility.body_geometry_visibility = (
                     self._preview_visibility
                 )
+                self._particle_visibility.body_geometry_clipping = (
+                    self._preview_geometry_clipping
+                )
+                self._particle_visibility.body_geometry_available = set(
+                    visualizer._body_shape_actors
+                )
                 self._particle_visibility.body_geometry_visibility_callback = (
                     lambda body_name, visible: visualizer.set_visibility(
                         f"surface:{body_name}", visible
                     )
+                )
+                self._particle_visibility.body_geometry_clipping_callback = (
+                    visualizer.set_body_geometry_clipping
                 )
                 visualizer.particle_visibility = self._particle_visibility
                 for body_name in sorted(latest_particle_vtps):
                     actor = self.plotter.renderer.actors.get(f"particle-preview-{body_name}")
                     if actor is not None:
                         self._particle_visibility.add_actor(body_name, actor)
+                        if self._preview_geometry_clipping.get(body_name, False):
+                            self._particle_visibility.set_body_geometry_clipping(
+                                body_name, True
+                            )
             ensure_shapes_rendered = getattr(visualizer, "_ensure_shapes_rendered", None)
             if ensure_shapes_rendered is not None:
                 ensure_shapes_rendered()

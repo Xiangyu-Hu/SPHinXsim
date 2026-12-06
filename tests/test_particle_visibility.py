@@ -264,9 +264,17 @@ def test_particle_legend_menu_and_actor_replacement(surface):
     config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
     controller.set_scene("first-run", config)
     controller.body_geometry_visibility = {"surface:GranularBody": False}
+    controller.body_geometry_clipping = {"GranularBody": False}
+    controller.body_geometry_available = {"GranularBody"}
     geometry_changes = []
+    geometry_clip_changes = []
     controller.body_geometry_visibility_callback = (
         lambda body, visible: geometry_changes.append((body, visible))
+    )
+    controller.body_geometry_clipping_callback = (
+        lambda body, enabled, origin, normal, inverted: geometry_clip_changes.append(
+            (body, enabled, origin, normal, inverted)
+        )
     )
     try:
         first = plotter.add_mesh(pv.Sphere(), name="particle-preview-GranularBody")
@@ -309,20 +317,29 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         geometry_action.trigger()
         assert geometry_changes == [("GranularBody", True)]
         assert controller.body_geometry_visibility["surface:GranularBody"]
-        clipping = menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-clipping")
+        clipping = menu.findChild(QtWidgets.QMenu, "sphinxsim-body-clipping")
         assert clipping is not None
         clip_action = next(
             item for item in clipping.actions()
             if item.objectName() == "sphinxsim-particle-clip-enabled"
         )
         assert not clip_action.isChecked()
+        geometry_clip_action = next(
+            item for item in clipping.actions()
+            if item.objectName() == "sphinxsim-particle-geometry-clip-enabled"
+        )
+        assert not geometry_clip_action.isChecked()
+        geometry_clip_action.trigger()
+        assert geometry_clip_changes == [
+            ("GranularBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False)
+        ]
         clip_action.trigger()
         assert "GranularBody" in controller.clipped_bodies
         assert first.GetMapper().GetInput().GetNumberOfPoints() < pv.Sphere().n_points
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
-        clipping = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-clipping")
+        clipping = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-body-clipping")
         configure_action = next(
             item for item in clipping.actions()
             if item.objectName() == "sphinxsim-particle-clip-configure"

@@ -299,6 +299,14 @@ def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_c
     controller = ParticleVisibility(plotter)
     controller._update_legend = MagicMock()
     controller.set_scene("run", fluid_config)
+    geometry_clipping = []
+    controller.body_geometry_available = {"WaterBody"}
+    controller.body_geometry_clipping = {"WaterBody": False}
+    controller.body_geometry_clipping_callback = (
+        lambda body, enabled, origin, normal, inverted: geometry_clipping.append(
+            (body, enabled, origin, normal, inverted)
+        )
+    )
     water = actor_for(mesh)
     wall = actor_for(mesh.copy())
     controller.add_actor("WaterBody", water, mesh, initialized=True)
@@ -321,6 +329,14 @@ def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_c
     controller.add_actor("WaterBody", replacement, mesh, initialized=True)
     assert replacement.GetMapper().GetInput().GetNumberOfPoints() == 1
 
+    controller.set_body_geometry_clipping("WaterBody", True)
+    controller.set_clip_plane(
+        "WaterBody", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), inverted=False
+    )
+    assert geometry_clipping == [
+        ("WaterBody", True, (0.25, 0.0, 0.0), (1.0, 0.0, 0.0), True),
+        ("WaterBody", True, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), False),
+    ]
     controller.set_scene("next-run", fluid_config)
     assert not controller.clipped_bodies
     assert replacement.GetMapper().GetInput().GetNumberOfPoints() == 2
@@ -1403,6 +1419,43 @@ def test_particle_visibility_can_toggle_body_geometry():
     assert visibility["surface:WaterBody"] is True
     assert changed == [("WaterBody", True)]
     plotter.render.assert_called_once_with()
+
+
+def test_body_geometry_clipping_uses_clip_plane_and_restores_mesh(fluid_config):
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
+    from vtkmodules.vtkFiltersSources import vtkCubeSource
+    from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+
+    from sphinxsim.visualization.preview import ConfigVisualizer
+
+    source = vtkCubeSource()
+    source.SetBounds(-1, 1, -1, 1, -1, 1)
+    source.Update()
+    mesh = vtkPolyData()
+    mesh.DeepCopy(source.GetOutput())
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputData(mesh)
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+
+    visualizer = ConfigVisualizer(fluid_config, Path.cwd())
+    visualizer._body_shape_actors["WaterBody"] = actor
+    visualizer._body_shape_meshes["WaterBody"] = mesh
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False
+    )
+    assert mapper.GetInput().GetBounds()[1] == pytest.approx(0.0)
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), True
+    )
+    assert mapper.GetInput().GetBounds()[0] == pytest.approx(0.0)
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", False, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False
+    )
+    assert mapper.GetInput().GetBounds() == pytest.approx(mesh.GetBounds())
 
 
 class TestPreviewGeneratedParticles:

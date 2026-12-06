@@ -230,19 +230,20 @@ Click **Setting ▾** in the column header for **Expand**, **Collapse**, **Rever
 
 ## Particle Legend Context Menu
 
-In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's **Particles** legend entry:
+In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's legend entry:
 
 * **Show particles**: Toggle visibility of that body's particle cloud without altering simulation outputs. A shared color legend remains visible while any matching visible body uses that variable.
+* **Show body geometry**: In particle previews where the body surface is available, toggle its geometry independently of the particles.
 * **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
-* **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
+* **Clipping → Enable particle clipping / Enable body geometry clipping / Configure clip plane...**: Configure one per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Particle and geometry clipping are enabled independently. Particle clipping operates on particle centers; sphere splats remain whole. Geometry clipping cuts the body's surface mesh.
 * **Threshold view...**: Select a numeric scalar field and inclusive minimum/maximum values to show only particles in that range. The filter applies to this body only and composes with clipping. Select **Clear threshold** in the same menu to restore all particles.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
   * Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. **Current range** uses finite values pooled across those bodies.
 * **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
   * Choose **Arrow color → By magnitude** (sharing the variable's legend when available) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
-  * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
+  * Arrows follow per-body particle clipping and remain visible even when **Show particles** is unchecked.
 
 Right-click a particle in the viewport (not the legend or color bar) to open a
 value list for the picked point. It includes the body, `OriginalID` when

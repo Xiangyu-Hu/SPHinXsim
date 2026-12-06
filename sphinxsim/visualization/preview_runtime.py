@@ -159,6 +159,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._animation_config: SimulationConfig | None = None
         self._animation_config_path: Path | None = None
         self._animation_run_completed = False
+        self._animation_run_succeeded = False
         self._watch_timer: Any | None = None
         self._watch_config_path: Path | None = None
         self._watch_config_digest: str | None = None
@@ -285,7 +286,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 pass
         self._reset_preview_state()
 
-    def show_time_series(self, output_dir: str | Path) -> None:
+    def show_time_series(
+        self, output_dir: str | Path, *, activate: bool = True
+    ) -> None:
         """Display saved observer/reduced-quantity series in the persistent Qt window."""
         from sphinxsim.results import (
             AnalysisError,
@@ -333,12 +336,19 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         from sphinxsim.visualization.time_series import show_time_series_tab
 
+        current_tab_index = (
+            self._time_series_tabs.currentIndex()
+            if self._time_series_tabs is not None
+            else 0
+        )
         self._time_series_tabs = show_time_series_tab(
             app_window,
             series_files,
             self._time_series_tabs,
             toolbar_before=getattr(self.plotter, "default_camera_tool_bar", None),
         )
+        if not activate:
+            self._time_series_tabs.setCurrentIndex(current_tab_index)
         self._attach_time_series_tabs(self._time_series_tabs)
 
     def discard_pending_simulation(self) -> None:
@@ -975,10 +985,18 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self.plotter.render()
             thread = self._live_run_thread
             if thread is not None and not thread.is_alive():
+                output_dir = self._live_output_dir
                 self._stop_live_refresh()
                 self._live_run_thread = None
                 if self._animation_run_completed:
                     self.replay_animation(_autoplay=False)
+                if self._animation_run_succeeded and output_dir is not None:
+                    from sphinxsim.results import resolve_run_data_dir
+
+                    data_dir = resolve_run_data_dir(output_dir)
+                    if any(data_dir.glob("*.dat")):
+                        self.show_time_series(output_dir, activate=False)
+                        print(f"📈 Showing recorded time series from: {output_dir}")
             return
 
         if self._live_replay_mode and not self._live_playback_queue:
@@ -1205,6 +1223,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._pending_simulation = None
         self._pending_runtime_config_path = None
         self._pending_initialized = False
+        self._animation_run_succeeded = False
         previous_thread = self._live_run_thread
         run_thread: Thread | None = None
         run_started = False
@@ -1217,6 +1236,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             def run_simulation() -> None:
                 try:
                     simulation.run()
+                    self._animation_run_succeeded = True
                     print("✅ Simulation completed successfully!")
                 except Exception as exc:
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)

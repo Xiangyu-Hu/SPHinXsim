@@ -1981,7 +1981,9 @@ class TestShellPreview:
         initialize.assert_called_once_with()
         continue_to_run.assert_called_once_with()
 
-    def test_shell_runtime_continues_retained_particle_simulation(self, tmp_path):
+    def test_shell_runtime_continues_retained_particle_simulation(
+        self, tmp_path, capsys
+    ):
         from sphinxsim import cli as cli_mod
 
         calls: list[str] = []
@@ -2015,6 +2017,8 @@ class TestShellPreview:
         assert calls == ["build", "initialize", "run"]
         assert runtime._pending_simulation is None
         assert not runtime_config_path.exists()
+        assert runtime._animation_run_succeeded
+        assert "Simulation completed successfully!" in capsys.readouterr().out
 
     def test_shell_runtime_shows_replay_controls_when_simulation_finishes(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -2028,8 +2032,13 @@ class TestShellPreview:
         runtime._live_result_catalog = object()
         runtime._live_run_thread = worker
         runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+        (tmp_path / "observer.dat").write_text(
+            "run_time Pressure\n0.0 1.0\n", encoding="utf-8"
+        )
         refresh_particle_actors = MagicMock()
         replay_animation = MagicMock(return_value=0)
+        show_time_series = MagicMock()
 
         with patch.dict(
             sys.modules,
@@ -2039,12 +2048,43 @@ class TestShellPreview:
                     refresh_particle_actors=refresh_particle_actors
                 ),
             },
-        ), patch.object(runtime, "replay_animation", replay_animation):
+        ), patch.object(
+            runtime, "replay_animation", replay_animation
+        ), patch.object(runtime, "show_time_series", show_time_series):
             runtime._refresh_live_particles()
 
         refresh_particle_actors.assert_called_once()
         replay_animation.assert_called_once_with(_autoplay=False)
+        show_time_series.assert_called_once_with(tmp_path, activate=False)
         assert runtime._live_run_thread is None
+
+    def test_shell_runtime_skips_time_series_when_no_dat_files_exist(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(
+            runtime, "replay_animation", return_value=0
+        ), patch.object(runtime, "show_time_series") as show_time_series:
+            runtime._refresh_live_particles()
+
+        show_time_series.assert_not_called()
 
     def test_shell_replay_controls_wait_for_user_to_start_playback(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -4783,6 +4823,41 @@ def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
 
     assert dock.isVisible()
     assert dock.width() == original_width
+    window.close()
+
+
+def test_shell_runtime_can_add_time_series_tab_without_activating_it(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+    from sphinxsim.visualization.time_series import create_preview_tabs
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    window.setCentralWidget(tabs)
+    window.show()
+    app.processEvents()
+    (tmp_path / "observer.dat").write_text(
+        "run_time Pressure\n0.0 1.0\n", encoding="utf-8"
+    )
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = SimpleNamespace(app_window=window)
+    runtime._using_background_plotter = True
+    runtime._time_series_tabs = tabs
+
+    runtime.show_time_series(tmp_path, activate=False)
+    assert tabs.currentIndex() == 0
+    assert tabs.tabText(1) == "Time Series"
+
+    runtime.show_time_series(tmp_path)
+    assert tabs.currentIndex() == 1
     window.close()
 
 

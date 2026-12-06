@@ -179,7 +179,7 @@ sphinxsim> replay                     # replays simulation frames, including out
 sphinxsim> plot                       # opens recorded .dat series beside the spatial view
 ```
 
-* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command.
+* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command. After a successful run, the shell adds a **Time Series** tab when `.dat` recordings are available but leaves the current view selected; users can switch to the new tab or run `plot` to open it immediately.
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
 * `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.

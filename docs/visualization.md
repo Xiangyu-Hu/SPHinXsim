@@ -110,17 +110,17 @@ auxiliary shape and oriented box. Hiding an item also hides its associated
 in-scene annotations. Construction-only inputs are initially hidden when a
 final body uses them; they remain available in the menu. Plain PyVista windows
 provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. When particle snapshots are displayed instead of the
-geometry, shape entries are omitted from the menu along with the hidden shapes.
-Their visibility choices are retained and return when the geometry is shown
-again; particle visibility is controlled separately from the particle legend.
+interactive controls. When particle snapshots are displayed, geometry surfaces
+start hidden but remain available in the menu to turn on individually. Particle
+legend entries use the body name; right-click a body entry to toggle its
+particles and independently enable that body's geometry.
 
 Refreshing the same configuration in the persistent window preserves camera and
 visibility choices by stable shape/region name. New items receive defaults;
 loading another configuration starts fresh choices. Visibility does not edit the
 configuration, regenerate particles or affect computation. In particle mode,
-body checkboxes control their particles without resurrecting hidden geometry.
-Live particle updates preserve those choices as actors are replaced.
+geometry and particle visibility are independent. Live particle updates
+preserve particle choices as actors are replaced.
 
 ### Reproducible hollow-container example
 

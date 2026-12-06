@@ -866,8 +866,8 @@ class TestPreviewLegend:
             config, {"WaterBody", "AirBody"}
         )
         assert particle_entries == [
-            ("AirBody Particles", air_colour),
-            ("WaterBody Particles", water_colour),
+            ("AirBody", air_colour),
+            ("WaterBody", water_colour),
         ]
 
         visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
@@ -1380,6 +1380,31 @@ class TestPreviewObservers:
         assert len(observer_label_calls) == 1
 
 
+def test_particle_label_uses_body_name():
+    from sphinxsim.visualization.preview import _particle_label
+
+    assert _particle_label("WaterBody") == "WaterBody"
+
+
+def test_particle_visibility_can_toggle_body_geometry():
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    plotter = SimpleNamespace(render=MagicMock())
+    visibility = {"surface:WaterBody": False}
+    changed = []
+    controller = ParticleVisibility(plotter)
+    controller.body_geometry_visibility = visibility
+    controller.body_geometry_visibility_callback = (
+        lambda body, visible: changed.append((body, visible))
+    )
+
+    controller.set_body_geometry_visible("WaterBody", True)
+
+    assert visibility["surface:WaterBody"] is True
+    assert changed == [("WaterBody", True)]
+    plotter.render.assert_called_once_with()
+
+
 class TestPreviewGeneratedParticles:
     def test_discovers_latest_particle_vtp_per_body(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
@@ -1466,17 +1491,21 @@ class TestPreviewGeneratedParticles:
                 return FakeMesh([0.5, 0.5, 0.0])
 
         fake_plotter = FakePlotter()
-        with patch.dict(sys.modules, {"pyvista": FakePyVista}):
+        with patch.dict(sys.modules, {"pyvista": FakePyVista}), patch.object(
+            viz,
+            "_load_shape_mesh",
+            side_effect=lambda shape, *_args: FakeMesh([0.2, 0.2, 0.0]),
+        ):
             viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
 
         particle_mesh_calls = [
             call for call in fake_plotter.mesh_calls
-            if call.get("label") in {"WaterBody Particles", "WallBoundary Particles"}
+            if call.get("name", "").startswith("particle-preview-")
         ]
         assert len(particle_mesh_calls) == 2
         assert {call["label"] for call in particle_mesh_calls} == {
-            "WaterBody Particles",
-            "WallBoundary Particles",
+            "WaterBody",
+            "WallBoundary",
         }
         assert all(call.get("style") == "points" for call in particle_mesh_calls)
         assert all(call.get("point_size") == 5 for call in particle_mesh_calls)
@@ -1486,14 +1515,16 @@ class TestPreviewGeneratedParticles:
             for call in fake_plotter.point_label_calls
             if call["labels"]
             and str(call["labels"][0])
-            in {"WaterBody Particles", "WallBoundary Particles"}
+            in {"WaterBody", "WallBoundary"}
         ]
         assert particle_label_calls == []
 
-    def test_populate_plotter_hides_shapes_when_particles_present(self, fluid_config, tmp_path):
+    def test_populate_plotter_shows_shapes_and_controls_when_particles_present(
+        self, fluid_config, tmp_path
+    ):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        visibility = {"shape:WaterBody": False, "shape:Obsolete": False}
+        visibility = {"shape:Obsolete": False}
         viz = ConfigVisualizer(
             fluid_config,
             tmp_path,
@@ -1514,7 +1545,10 @@ class TestPreviewGeneratedParticles:
                 self.mesh_calls: list[dict[str, Any]] = []
 
             def add_mesh(self, mesh, **kwargs):
-                self.mesh_calls.append({"mesh": mesh, **kwargs})
+                actor = SimpleNamespace(visible=True)
+                actor.SetVisibility = lambda visible: setattr(actor, "visible", visible)
+                self.mesh_calls.append({"mesh": mesh, "actor": actor, **kwargs})
+                return actor
 
             def add_point_labels(self, points, labels, **kwargs):
                 return None
@@ -1548,21 +1582,63 @@ class TestPreviewGeneratedParticles:
                 return FakeMesh([0.5, 0.5, 0.0])
 
         fake_plotter = FakePlotter()
-        with patch.dict(sys.modules, {"pyvista": FakePyVista}):
-            with patch.object(viz, "_load_shape_mesh", side_effect=AssertionError("shape render should be skipped")):
-                viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
+        with patch.dict(sys.modules, {"pyvista": FakePyVista}), patch.object(
+            viz,
+            "_load_shape_mesh",
+            side_effect=lambda shape, *_args: FakeMesh([0.2, 0.2, 0.0]),
+        ):
+            viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
 
         particle_mesh_calls = [
             call for call in fake_plotter.mesh_calls
-            if call.get("label") == "WaterBody Particles"
+            if call.get("name", "").startswith("particle-preview-")
         ]
-        assert len(particle_mesh_calls) == 1
-        assert viz._visibility_items == {"box:Inlet": "Region: Inlet"}
+        shape_mesh_calls = [
+            call for call in fake_plotter.mesh_calls
+            if call.get("name", "").startswith("preview-shape-")
+        ]
+        assert {call["label"] for call in particle_mesh_calls} == {"WaterBody"}
+        assert {call["label"] for call in shape_mesh_calls} == {
+            "WaterBody",
+            "WallBoundary",
+        }
+        assert viz._visibility_items == {
+            "surface:WaterBody": "Body geometry: WaterBody",
+            "surface:WallBoundary": "Body geometry: WallBoundary",
+            "box:Inlet": "Region: Inlet",
+        }
         assert visibility == {
-            "shape:WaterBody": False,
+            "shape:WaterBody": True,
             "shape:WallBoundary": True,
+            "surface:WaterBody": False,
+            "surface:WallBoundary": False,
             "box:Inlet": True,
         }
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WaterBody"
+        ) is False
+        viz.set_visibility("surface:WaterBody", True)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WallBoundary"
+        ) is False
+        viz.set_visibility("surface:WallBoundary", True)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WallBoundary"
+        ) is True
+        assert visibility["shape:WaterBody"] is True
+        assert visibility["shape:WallBoundary"] is True
+        viz.set_visibility("surface:WaterBody", False)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WaterBody"
+        ) is False
 
 
 # ---------------------------------------------------------------------------
@@ -2237,7 +2313,7 @@ class TestShellPreview:
         assert calls == ["build", "initialize"]
         runtime.plotter.add_mesh.assert_called_once_with(
             mesh, name="particle-preview-WaterBody", color=(0.2, 0.5, 0.8),
-            opacity=0.95, style="points", point_size=5, label="WaterBody Particles",
+            opacity=0.95, style="points", point_size=5, label="WaterBody",
             reset_camera=False,
         )
         runtime._particle_visibility.add_actor.assert_called_once_with(

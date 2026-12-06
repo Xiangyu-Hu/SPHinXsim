@@ -263,6 +263,11 @@ def test_particle_legend_menu_and_actor_replacement(surface):
     event_filter = install_particle_menu(plotter, controller)
     config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
     controller.set_scene("first-run", config)
+    controller.body_geometry_visibility = {"surface:GranularBody": False}
+    geometry_changes = []
+    controller.body_geometry_visibility_callback = (
+        lambda body, visible: geometry_changes.append((body, visible))
+    )
     try:
         first = plotter.add_mesh(pv.Sphere(), name="particle-preview-GranularBody")
         second = plotter.add_mesh(pv.Sphere(center=(2, 0, 0)), name="particle-preview-WallBoundary")
@@ -294,6 +299,16 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert menu is not None and menu.isVisible()
         action = menu.actions()[0]
         assert action.text() == "Show particles" and action.isChecked()
+        geometry_action = next(
+            action for action in menu.actions()
+            if action.objectName() == "sphinxsim-particle-body-geometry"
+        )
+        assert geometry_action is not None
+        assert geometry_action.text() == "Show body geometry"
+        assert not geometry_action.isChecked()
+        geometry_action.trigger()
+        assert geometry_changes == [("GranularBody", True)]
+        assert controller.body_geometry_visibility["surface:GranularBody"]
         clipping = menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-clipping")
         assert clipping is not None
         clip_action = next(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -229,6 +229,10 @@ class ParticleVisibility:
         self.config: Any = None
         self.hidden: set[str] = set()
         self.shape_visibility: dict[str, bool] = {}
+        self.body_geometry_visibility: dict[str, bool] = {}
+        self.body_geometry_visibility_callback: (
+            Callable[[str, bool], None] | None
+        ) = None
         self.bodies: set[str] = set()
         self.actors: dict[str, Any] = {}
         self.legend: Any = None
@@ -1597,6 +1601,16 @@ class ParticleVisibility:
         self._update_legend_colours()
         self.plotter.render()
 
+    def set_body_geometry_visible(self, body: str, visible: bool) -> None:
+        key = f"surface:{body}"
+        if key not in self.body_geometry_visibility:
+            return
+        self.body_geometry_visibility[key] = bool(visible)
+        callback = self.body_geometry_visibility_callback
+        if callback is not None:
+            callback(body, bool(visible))
+        self.plotter.render()
+
     def _update_legend(self) -> None:
         from sphinxsim.visualization.preview import _draw_legend, _legend_entries_for_config
 
@@ -2088,6 +2102,22 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     controller.set_visible(body, visible)
 
             action.toggled.connect(toggle)
+            geometry_key = f"surface:{body}"
+            if (
+                geometry_key in controller.body_geometry_visibility
+                and controller.body_geometry_visibility_callback is not None
+            ):
+                geometry_action = self.menu.addAction("Show body geometry")
+                geometry_action.setObjectName("sphinxsim-particle-body-geometry")
+                geometry_action.setCheckable(True)
+                geometry_action.setChecked(
+                    controller.body_geometry_visibility[geometry_key]
+                )
+                geometry_action.toggled.connect(
+                    lambda visible: controller.set_body_geometry_visible(body, visible)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
             clipping = self.menu.addMenu("Clip particles")
             clipping.setObjectName("sphinxsim-particle-clipping")
             clip_action = clipping.addAction("Enable clipping")

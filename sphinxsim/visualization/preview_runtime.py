@@ -2258,7 +2258,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if ensure_geometry_available is not None:
                 ensure_geometry_available(
                     vtp_dir,
-                    hide_shapes=bool(latest_particle_vtps),
+                    allow_missing_geometry=bool(latest_particle_vtps),
                 )
 
             if sys.platform.startswith("linux"):
@@ -2354,6 +2354,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     ("preview", self._particle_scene_generation), config, visualizer.legend_actor
                 )
                 self._particle_visibility.shape_visibility = self._preview_visibility
+                self._particle_visibility.body_geometry_visibility = (
+                    self._preview_visibility
+                )
+                self._particle_visibility.body_geometry_visibility_callback = (
+                    lambda body_name, visible: visualizer.set_visibility(
+                        f"surface:{body_name}", visible
+                    )
+                )
                 visualizer.particle_visibility = self._particle_visibility
                 for body_name in sorted(latest_particle_vtps):
                     actor = self.plotter.renderer.actors.get(f"particle-preview-{body_name}")

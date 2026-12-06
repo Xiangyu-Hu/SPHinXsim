@@ -110,17 +110,17 @@ auxiliary shape and oriented box. Hiding an item also hides its associated
 in-scene annotations. Construction-only inputs are initially hidden when a
 final body uses them; they remain available in the menu. Plain PyVista windows
 provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. When particle snapshots are displayed instead of the
-geometry, shape entries are omitted from the menu along with the hidden shapes.
-Their visibility choices are retained and return when the geometry is shown
-again; particle visibility is controlled separately from the particle legend.
+interactive controls. When particle snapshots are displayed, geometry surfaces
+start hidden but remain available in the menu to turn on individually. Particle
+legend entries use the body name; right-click a body entry to toggle its
+particles and independently enable that body's geometry.
 
 Refreshing the same configuration in the persistent window preserves camera and
 visibility choices by stable shape/region name. New items receive defaults;
 loading another configuration starts fresh choices. Visibility does not edit the
 configuration, regenerate particles or affect computation. In particle mode,
-body checkboxes control their particles without resurrecting hidden geometry.
-Live particle updates preserve those choices as actors are replaced.
+geometry and particle visibility are independent. Live particle updates
+preserve particle choices as actors are replaced.
 
 ### Reproducible hollow-container example
 
@@ -179,7 +179,7 @@ sphinxsim> replay                     # replays simulation frames, including out
 sphinxsim> plot                       # opens recorded .dat series beside the spatial view
 ```
 
-* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command.
+* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command. After a successful run, the shell adds a **Time Series** tab when `.dat` recordings are available but leaves the current view selected; users can switch to the new tab or run `plot` to open it immediately.
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
 * `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.
@@ -230,19 +230,20 @@ Click **Setting ▾** in the column header for **Expand**, **Collapse**, **Rever
 
 ## Particle Legend Context Menu
 
-In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's **Particles** legend entry:
+In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's legend entry:
 
 * **Show particles**: Toggle visibility of that body's particle cloud without altering simulation outputs. A shared color legend remains visible while any matching visible body uses that variable.
+* **Show body geometry**: In particle previews where the body surface is available, toggle its geometry independently of the particles.
 * **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
-* **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
+* **Clipping → Enable particle clipping / Enable body geometry clipping / Configure clip plane...**: Configure one per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Particle and geometry clipping are enabled independently. Particle clipping operates on particle centers; sphere splats remain whole. Geometry clipping cuts the body's surface mesh.
 * **Threshold view...**: Select a numeric scalar field and inclusive minimum/maximum values to show only particles in that range. The filter applies to this body only and composes with clipping. Select **Clear threshold** in the same menu to restore all particles.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
   * Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. **Current range** uses finite values pooled across those bodies.
 * **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
   * Choose **Arrow color → By magnitude** (sharing the variable's legend when available) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
-  * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
+  * Arrows follow per-body particle clipping and remain visible even when **Show particles** is unchecked.
 
 Right-click a particle in the viewport (not the legend or color bar) to open a
 value list for the picked point. It includes the body, `OriginalID` when

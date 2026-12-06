@@ -648,8 +648,9 @@ class JsonEditorMixin:
             0, QtWidgets.QHeaderView.ResizeMode.Stretch
         )
         tree.header().setSectionResizeMode(
-            1, QtWidgets.QHeaderView.ResizeMode.Stretch
+            1, QtWidgets.QHeaderView.ResizeMode.Interactive
         )
+        tree.setColumnWidth(1, 120)
         tree.setStyleSheet(
             "QTreeWidget { border: 1px solid #454b55; border-radius: 3px; background: #202329; color: #e1e4e8; }"
             "QHeaderView::section { padding: 5px 7px; border: 0; border-bottom: 1px solid #454b55; "

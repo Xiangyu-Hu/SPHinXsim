@@ -115,6 +115,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.last_signature: str | None = None
         self._using_background_plotter = False
         self._preview_visibility: dict[str, bool] = {}
+        self._preview_geometry_clipping: dict[str, bool] = {}
         self._preview_visualizer: Any | None = None
         self._preview_path: Path | None = None
         self._preview_spatial_dim: int | None = None
@@ -159,6 +160,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._animation_config: SimulationConfig | None = None
         self._animation_config_path: Path | None = None
         self._animation_run_completed = False
+        self._animation_run_succeeded = False
         self._watch_timer: Any | None = None
         self._watch_config_path: Path | None = None
         self._watch_config_digest: str | None = None
@@ -285,7 +287,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 pass
         self._reset_preview_state()
 
-    def show_time_series(self, output_dir: str | Path) -> None:
+    def show_time_series(
+        self, output_dir: str | Path, *, activate: bool = True
+    ) -> None:
         """Display saved observer/reduced-quantity series in the persistent Qt window."""
         from sphinxsim.results import (
             AnalysisError,
@@ -333,13 +337,60 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         from sphinxsim.visualization.time_series import show_time_series_tab
 
+        current_tab_index = (
+            self._time_series_tabs.currentIndex()
+            if self._time_series_tabs is not None
+            else 0
+        )
         self._time_series_tabs = show_time_series_tab(
             app_window,
             series_files,
             self._time_series_tabs,
             toolbar_before=getattr(self.plotter, "default_camera_tool_bar", None),
         )
+        if not activate:
+            self._time_series_tabs.setCurrentIndex(current_tab_index)
         self._attach_time_series_tabs(self._time_series_tabs)
+
+    def _remove_time_series_tab(self) -> None:
+        tabs = self._time_series_tabs
+        if tabs is None:
+            return
+
+        tab_index = next(
+            (
+                index
+                for index in range(tabs.count())
+                if tabs.tabText(index) == "Time Series"
+            ),
+            -1,
+        )
+        if tab_index < 0:
+            return
+
+        self._set_time_series_toolbar_visibility(False)
+        if tabs.currentIndex() == tab_index:
+            tabs.setCurrentIndex(0)
+
+        toolbar = self._time_series_plot_toolbar
+        if toolbar is not None:
+            app_window = getattr(self.plotter, "app_window", None)
+            if app_window is not None:
+                app_window.removeToolBar(toolbar)
+            toolbar.hide()
+            toolbar.deleteLater()
+
+        tab = tabs.widget(tab_index)
+        tabs.removeTab(tab_index)
+        tab.deleteLater()
+        for attribute in (
+            "_sphinxsim_figure",
+            "_sphinxsim_canvas",
+            "_sphinxsim_toolbar",
+        ):
+            if hasattr(tabs, attribute):
+                delattr(tabs, attribute)
+        self._time_series_plot_toolbar = None
 
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""
@@ -804,6 +855,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             }
 
         self._replay_toolbar.show()
+        if self._time_series_toolbar_visibility is not None:
+            self._time_series_toolbar_visibility[self._replay_toolbar] = True
         self._sync_replay_toolbar_ui()
         if self._time_series_tabs is not None:
             self._on_preview_tab_changed(self._time_series_tabs.currentIndex())
@@ -975,10 +1028,27 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self.plotter.render()
             thread = self._live_run_thread
             if thread is not None and not thread.is_alive():
+                output_dir = self._live_output_dir
                 self._stop_live_refresh()
                 self._live_run_thread = None
                 if self._animation_run_completed:
                     self.replay_animation(_autoplay=False)
+                if self._animation_run_succeeded and output_dir is not None:
+                    from sphinxsim.results import (
+                        NoTimeSeriesError,
+                        resolve_run_data_dir,
+                    )
+
+                    data_dir = resolve_run_data_dir(output_dir)
+                    if not any(data_dir.glob("*.dat")):
+                        self._remove_time_series_tab()
+                    else:
+                        try:
+                            self.show_time_series(output_dir, activate=False)
+                        except NoTimeSeriesError:
+                            self._remove_time_series_tab()
+                        else:
+                            print(f"📈 Showing recorded time series from: {output_dir}")
             return
 
         if self._live_replay_mode and not self._live_playback_queue:
@@ -1205,6 +1275,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._pending_simulation = None
         self._pending_runtime_config_path = None
         self._pending_initialized = False
+        self._animation_run_succeeded = False
         previous_thread = self._live_run_thread
         run_thread: Thread | None = None
         run_started = False
@@ -1217,6 +1288,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             def run_simulation() -> None:
                 try:
                     simulation.run()
+                    self._animation_run_succeeded = True
                     print("✅ Simulation completed successfully!")
                 except Exception as exc:
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
@@ -2149,6 +2221,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         if self._preview_path != resolved_config_path:
             self._preview_visibility = {}
+            self._preview_geometry_clipping = {}
         self._preview_path = resolved_config_path
         visualizer = ConfigVisualizer(
             config,
@@ -2187,7 +2260,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if ensure_geometry_available is not None:
                 ensure_geometry_available(
                     vtp_dir,
-                    hide_shapes=bool(latest_particle_vtps),
+                    allow_missing_geometry=bool(latest_particle_vtps),
                 )
 
             if sys.platform.startswith("linux"):
@@ -2283,11 +2356,32 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     ("preview", self._particle_scene_generation), config, visualizer.legend_actor
                 )
                 self._particle_visibility.shape_visibility = self._preview_visibility
+                self._particle_visibility.body_geometry_visibility = (
+                    self._preview_visibility
+                )
+                self._particle_visibility.body_geometry_clipping = (
+                    self._preview_geometry_clipping
+                )
+                self._particle_visibility.body_geometry_available = set(
+                    visualizer._body_shape_actors
+                )
+                self._particle_visibility.body_geometry_visibility_callback = (
+                    lambda body_name, visible: visualizer.set_visibility(
+                        f"surface:{body_name}", visible
+                    )
+                )
+                self._particle_visibility.body_geometry_clipping_callback = (
+                    visualizer.set_body_geometry_clipping
+                )
                 visualizer.particle_visibility = self._particle_visibility
                 for body_name in sorted(latest_particle_vtps):
                     actor = self.plotter.renderer.actors.get(f"particle-preview-{body_name}")
                     if actor is not None:
                         self._particle_visibility.add_actor(body_name, actor)
+                        if self._preview_geometry_clipping.get(body_name, False):
+                            self._particle_visibility.set_body_geometry_clipping(
+                                body_name, True
+                            )
             ensure_shapes_rendered = getattr(visualizer, "_ensure_shapes_rendered", None)
             if ensure_shapes_rendered is not None:
                 ensure_shapes_rendered()

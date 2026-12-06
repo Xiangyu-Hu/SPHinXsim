@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -229,6 +229,25 @@ class ParticleVisibility:
         self.config: Any = None
         self.hidden: set[str] = set()
         self.shape_visibility: dict[str, bool] = {}
+        self.body_geometry_visibility: dict[str, bool] = {}
+        self.body_geometry_clipping: dict[str, bool] = {}
+        self.body_geometry_available: set[str] = set()
+        self.body_geometry_visibility_callback: (
+            Callable[[str, bool], None] | None
+        ) = None
+        self.body_geometry_clipping_callback: (
+            Callable[
+                [
+                    str,
+                    bool,
+                    tuple[float, float, float],
+                    tuple[float, float, float],
+                    bool,
+                ],
+                None,
+            ]
+            | None
+        ) = None
         self.bodies: set[str] = set()
         self.actors: dict[str, Any] = {}
         self.legend: Any = None
@@ -267,6 +286,7 @@ class ParticleVisibility:
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
         self.shape_visibility = {}
+        self.body_geometry_available = set()
         self._clear_scalar_bars()
         self._clear_vector_actors()
         if key != self.scene_key:
@@ -457,6 +477,10 @@ class ParticleVisibility:
             self.inverted_clip_bodies.add(body)
         else:
             self.inverted_clip_bodies.discard(body)
+        if self.body_geometry_clipping.get(body, False):
+            callback = self.body_geometry_clipping_callback
+            if callback is not None:
+                callback(body, True, self.clip_origins[body], self.clip_normals[body], inverted)
         self._refresh_particle_mesh(body)
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
@@ -476,6 +500,20 @@ class ParticleVisibility:
         self._refresh_particle_mesh(body)
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def set_body_geometry_clipping(self, body: str, enabled: bool) -> None:
+        if body not in self.body_geometry_available:
+            return
+        if enabled and body not in self.clip_origins:
+            origin, normal, _ = self.clip_plane_settings(body)
+            self.clip_origins[body] = origin
+            self.clip_normals[body] = normal
+        self.body_geometry_clipping[body] = bool(enabled)
+        callback = self.body_geometry_clipping_callback
+        if callback is not None:
+            origin, normal, inverted = self.clip_plane_settings(body)
+            callback(body, bool(enabled), origin, normal, inverted)
         self.plotter.render()
 
     def _filtered_particle_mesh(self, body: str) -> Any:
@@ -1597,6 +1635,16 @@ class ParticleVisibility:
         self._update_legend_colours()
         self.plotter.render()
 
+    def set_body_geometry_visible(self, body: str, visible: bool) -> None:
+        key = f"surface:{body}"
+        if key not in self.body_geometry_visibility:
+            return
+        self.body_geometry_visibility[key] = bool(visible)
+        callback = self.body_geometry_visibility_callback
+        if callback is not None:
+            callback(body, bool(visible))
+        self.plotter.render()
+
     def _update_legend(self) -> None:
         from sphinxsim.visualization.preview import _draw_legend, _legend_entries_for_config
 
@@ -2088,9 +2136,25 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     controller.set_visible(body, visible)
 
             action.toggled.connect(toggle)
-            clipping = self.menu.addMenu("Clip particles")
-            clipping.setObjectName("sphinxsim-particle-clipping")
-            clip_action = clipping.addAction("Enable clipping")
+            geometry_key = f"surface:{body}"
+            if (
+                geometry_key in controller.body_geometry_visibility
+                and controller.body_geometry_visibility_callback is not None
+            ):
+                geometry_action = self.menu.addAction("Show body geometry")
+                geometry_action.setObjectName("sphinxsim-particle-body-geometry")
+                geometry_action.setCheckable(True)
+                geometry_action.setChecked(
+                    controller.body_geometry_visibility[geometry_key]
+                )
+                geometry_action.toggled.connect(
+                    lambda visible: controller.set_body_geometry_visible(body, visible)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
+            clipping = self.menu.addMenu("Clipping")
+            clipping.setObjectName("sphinxsim-body-clipping")
+            clip_action = clipping.addAction("Enable particle clipping")
             clip_action.setObjectName("sphinxsim-particle-clip-enabled")
             clip_action.setCheckable(True)
             clip_action.setChecked(body in controller.clipped_bodies)
@@ -2100,6 +2164,25 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     controller.set_clipping(body, enabled)
 
             clip_action.toggled.connect(toggle_clipping)
+            if (
+                body in controller.body_geometry_available
+                and controller.body_geometry_clipping_callback is not None
+            ):
+                geometry_clip_action = clipping.addAction(
+                    "Enable body geometry clipping"
+                )
+                geometry_clip_action.setObjectName(
+                    "sphinxsim-particle-geometry-clip-enabled"
+                )
+                geometry_clip_action.setCheckable(True)
+                geometry_clip_action.setChecked(
+                    controller.body_geometry_clipping.get(body, False)
+                )
+                geometry_clip_action.toggled.connect(
+                    lambda enabled: controller.set_body_geometry_clipping(body, enabled)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
             configure_action = clipping.addAction("Configure clip plane...")
             configure_action.setObjectName("sphinxsim-particle-clip-configure")
 
@@ -2109,7 +2192,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 origin, normal, inverted = controller.clip_plane_settings(body)
                 dialog = QtWidgets.QDialog(widget)
                 dialog.setObjectName("sphinxsim-particle-clip-plane-dialog")
-                dialog.setWindowTitle(f"Clip particles: {body}")
+                dialog.setWindowTitle(f"Clip body: {body}")
                 dialog.setStyleSheet("""
                     QDialog#sphinxsim-particle-clip-plane-dialog {
                         background: #202329;

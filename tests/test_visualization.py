@@ -299,6 +299,14 @@ def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_c
     controller = ParticleVisibility(plotter)
     controller._update_legend = MagicMock()
     controller.set_scene("run", fluid_config)
+    geometry_clipping = []
+    controller.body_geometry_available = {"WaterBody"}
+    controller.body_geometry_clipping = {"WaterBody": False}
+    controller.body_geometry_clipping_callback = (
+        lambda body, enabled, origin, normal, inverted: geometry_clipping.append(
+            (body, enabled, origin, normal, inverted)
+        )
+    )
     water = actor_for(mesh)
     wall = actor_for(mesh.copy())
     controller.add_actor("WaterBody", water, mesh, initialized=True)
@@ -321,6 +329,14 @@ def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_c
     controller.add_actor("WaterBody", replacement, mesh, initialized=True)
     assert replacement.GetMapper().GetInput().GetNumberOfPoints() == 1
 
+    controller.set_body_geometry_clipping("WaterBody", True)
+    controller.set_clip_plane(
+        "WaterBody", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), inverted=False
+    )
+    assert geometry_clipping == [
+        ("WaterBody", True, (0.25, 0.0, 0.0), (1.0, 0.0, 0.0), True),
+        ("WaterBody", True, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), False),
+    ]
     controller.set_scene("next-run", fluid_config)
     assert not controller.clipped_bodies
     assert replacement.GetMapper().GetInput().GetNumberOfPoints() == 2
@@ -866,8 +882,8 @@ class TestPreviewLegend:
             config, {"WaterBody", "AirBody"}
         )
         assert particle_entries == [
-            ("AirBody Particles", air_colour),
-            ("WaterBody Particles", water_colour),
+            ("AirBody", air_colour),
+            ("WaterBody", water_colour),
         ]
 
         visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
@@ -1380,6 +1396,68 @@ class TestPreviewObservers:
         assert len(observer_label_calls) == 1
 
 
+def test_particle_label_uses_body_name():
+    from sphinxsim.visualization.preview import _particle_label
+
+    assert _particle_label("WaterBody") == "WaterBody"
+
+
+def test_particle_visibility_can_toggle_body_geometry():
+    from sphinxsim.visualization.particle_visibility import ParticleVisibility
+
+    plotter = SimpleNamespace(render=MagicMock())
+    visibility = {"surface:WaterBody": False}
+    changed = []
+    controller = ParticleVisibility(plotter)
+    controller.body_geometry_visibility = visibility
+    controller.body_geometry_visibility_callback = (
+        lambda body, visible: changed.append((body, visible))
+    )
+
+    controller.set_body_geometry_visible("WaterBody", True)
+
+    assert visibility["surface:WaterBody"] is True
+    assert changed == [("WaterBody", True)]
+    plotter.render.assert_called_once_with()
+
+
+def test_body_geometry_clipping_uses_clip_plane_and_restores_mesh(fluid_config):
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
+    from vtkmodules.vtkFiltersSources import vtkCubeSource
+    from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+
+    from sphinxsim.visualization.preview import ConfigVisualizer
+
+    source = vtkCubeSource()
+    source.SetBounds(-1, 1, -1, 1, -1, 1)
+    source.Update()
+    mesh = vtkPolyData()
+    mesh.DeepCopy(source.GetOutput())
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputData(mesh)
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+
+    visualizer = ConfigVisualizer(fluid_config, Path.cwd())
+    visualizer._body_shape_actors["WaterBody"] = actor
+    visualizer._body_shape_meshes["WaterBody"] = mesh
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False
+    )
+    assert mapper.GetInput().GetBounds()[1] == pytest.approx(0.0)
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), True
+    )
+    assert mapper.GetInput().GetBounds()[0] == pytest.approx(0.0)
+
+    visualizer.set_body_geometry_clipping(
+        "WaterBody", False, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False
+    )
+    assert mapper.GetInput().GetBounds() == pytest.approx(mesh.GetBounds())
+
+
 class TestPreviewGeneratedParticles:
     def test_discovers_latest_particle_vtp_per_body(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
@@ -1466,17 +1544,21 @@ class TestPreviewGeneratedParticles:
                 return FakeMesh([0.5, 0.5, 0.0])
 
         fake_plotter = FakePlotter()
-        with patch.dict(sys.modules, {"pyvista": FakePyVista}):
+        with patch.dict(sys.modules, {"pyvista": FakePyVista}), patch.object(
+            viz,
+            "_load_shape_mesh",
+            side_effect=lambda shape, *_args: FakeMesh([0.2, 0.2, 0.0]),
+        ):
             viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
 
         particle_mesh_calls = [
             call for call in fake_plotter.mesh_calls
-            if call.get("label") in {"WaterBody Particles", "WallBoundary Particles"}
+            if call.get("name", "").startswith("particle-preview-")
         ]
         assert len(particle_mesh_calls) == 2
         assert {call["label"] for call in particle_mesh_calls} == {
-            "WaterBody Particles",
-            "WallBoundary Particles",
+            "WaterBody",
+            "WallBoundary",
         }
         assert all(call.get("style") == "points" for call in particle_mesh_calls)
         assert all(call.get("point_size") == 5 for call in particle_mesh_calls)
@@ -1486,14 +1568,16 @@ class TestPreviewGeneratedParticles:
             for call in fake_plotter.point_label_calls
             if call["labels"]
             and str(call["labels"][0])
-            in {"WaterBody Particles", "WallBoundary Particles"}
+            in {"WaterBody", "WallBoundary"}
         ]
         assert particle_label_calls == []
 
-    def test_populate_plotter_hides_shapes_when_particles_present(self, fluid_config, tmp_path):
+    def test_populate_plotter_shows_shapes_and_controls_when_particles_present(
+        self, fluid_config, tmp_path
+    ):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        visibility = {"shape:WaterBody": False, "shape:Obsolete": False}
+        visibility = {"shape:Obsolete": False}
         viz = ConfigVisualizer(
             fluid_config,
             tmp_path,
@@ -1514,7 +1598,10 @@ class TestPreviewGeneratedParticles:
                 self.mesh_calls: list[dict[str, Any]] = []
 
             def add_mesh(self, mesh, **kwargs):
-                self.mesh_calls.append({"mesh": mesh, **kwargs})
+                actor = SimpleNamespace(visible=True)
+                actor.SetVisibility = lambda visible: setattr(actor, "visible", visible)
+                self.mesh_calls.append({"mesh": mesh, "actor": actor, **kwargs})
+                return actor
 
             def add_point_labels(self, points, labels, **kwargs):
                 return None
@@ -1548,21 +1635,63 @@ class TestPreviewGeneratedParticles:
                 return FakeMesh([0.5, 0.5, 0.0])
 
         fake_plotter = FakePlotter()
-        with patch.dict(sys.modules, {"pyvista": FakePyVista}):
-            with patch.object(viz, "_load_shape_mesh", side_effect=AssertionError("shape render should be skipped")):
-                viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
+        with patch.dict(sys.modules, {"pyvista": FakePyVista}), patch.object(
+            viz,
+            "_load_shape_mesh",
+            side_effect=lambda shape, *_args: FakeMesh([0.2, 0.2, 0.0]),
+        ):
+            viz._populate_plotter(fake_plotter, vtp_dir=None, latest_particle_vtps=fake_latest)
 
         particle_mesh_calls = [
             call for call in fake_plotter.mesh_calls
-            if call.get("label") == "WaterBody Particles"
+            if call.get("name", "").startswith("particle-preview-")
         ]
-        assert len(particle_mesh_calls) == 1
-        assert viz._visibility_items == {"box:Inlet": "Region: Inlet"}
+        shape_mesh_calls = [
+            call for call in fake_plotter.mesh_calls
+            if call.get("name", "").startswith("preview-shape-")
+        ]
+        assert {call["label"] for call in particle_mesh_calls} == {"WaterBody"}
+        assert {call["label"] for call in shape_mesh_calls} == {
+            "WaterBody",
+            "WallBoundary",
+        }
+        assert viz._visibility_items == {
+            "surface:WaterBody": "Body geometry: WaterBody",
+            "surface:WallBoundary": "Body geometry: WallBoundary",
+            "box:Inlet": "Region: Inlet",
+        }
         assert visibility == {
-            "shape:WaterBody": False,
+            "shape:WaterBody": True,
             "shape:WallBoundary": True,
+            "surface:WaterBody": False,
+            "surface:WallBoundary": False,
             "box:Inlet": True,
         }
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WaterBody"
+        ) is False
+        viz.set_visibility("surface:WaterBody", True)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WallBoundary"
+        ) is False
+        viz.set_visibility("surface:WallBoundary", True)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WallBoundary"
+        ) is True
+        assert visibility["shape:WaterBody"] is True
+        assert visibility["shape:WallBoundary"] is True
+        viz.set_visibility("surface:WaterBody", False)
+        assert next(
+            call["actor"].visible
+            for call in shape_mesh_calls
+            if call["label"] == "WaterBody"
+        ) is False
 
 
 # ---------------------------------------------------------------------------
@@ -1981,7 +2110,9 @@ class TestShellPreview:
         initialize.assert_called_once_with()
         continue_to_run.assert_called_once_with()
 
-    def test_shell_runtime_continues_retained_particle_simulation(self, tmp_path):
+    def test_shell_runtime_continues_retained_particle_simulation(
+        self, tmp_path, capsys
+    ):
         from sphinxsim import cli as cli_mod
 
         calls: list[str] = []
@@ -2015,6 +2146,8 @@ class TestShellPreview:
         assert calls == ["build", "initialize", "run"]
         assert runtime._pending_simulation is None
         assert not runtime_config_path.exists()
+        assert runtime._animation_run_succeeded
+        assert "Simulation completed successfully!" in capsys.readouterr().out
 
     def test_shell_runtime_shows_replay_controls_when_simulation_finishes(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -2028,8 +2161,13 @@ class TestShellPreview:
         runtime._live_result_catalog = object()
         runtime._live_run_thread = worker
         runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+        (tmp_path / "observer.dat").write_text(
+            "run_time Pressure\n0.0 1.0\n", encoding="utf-8"
+        )
         refresh_particle_actors = MagicMock()
         replay_animation = MagicMock(return_value=0)
+        show_time_series = MagicMock()
 
         with patch.dict(
             sys.modules,
@@ -2039,12 +2177,121 @@ class TestShellPreview:
                     refresh_particle_actors=refresh_particle_actors
                 ),
             },
-        ), patch.object(runtime, "replay_animation", replay_animation):
+        ), patch.object(
+            runtime, "replay_animation", replay_animation
+        ), patch.object(runtime, "show_time_series", show_time_series):
             runtime._refresh_live_particles()
 
         refresh_particle_actors.assert_called_once()
         replay_animation.assert_called_once_with(_autoplay=False)
+        show_time_series.assert_called_once_with(tmp_path, activate=False)
         assert runtime._live_run_thread is None
+
+    def test_shell_runtime_skips_time_series_when_no_dat_files_exist(self, tmp_path):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(
+            runtime, "replay_animation", return_value=0
+        ), patch.object(runtime, "show_time_series") as show_time_series, patch.object(
+            runtime, "_remove_time_series_tab"
+        ) as remove_time_series_tab:
+            runtime._refresh_live_particles()
+
+        show_time_series.assert_not_called()
+        remove_time_series_tab.assert_called_once_with()
+
+    def test_shell_runtime_skips_time_series_when_dat_files_have_no_series(
+        self, tmp_path
+    ):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+        (tmp_path / "observer.dat").write_text("", encoding="utf-8")
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(
+            runtime, "replay_animation", return_value=0
+        ), patch.object(runtime, "_remove_time_series_tab") as remove_time_series_tab:
+            runtime._refresh_live_particles()
+
+        assert runtime._live_run_thread is None
+        remove_time_series_tab.assert_called_once_with()
+
+    def test_replay_toolbar_is_restored_after_run_finishes_in_time_series_tab(
+        self, monkeypatch
+    ):
+        pytest.importorskip("qtpy")
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+        from qtpy import QtWidgets
+        from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+        from sphinxsim.visualization.time_series import create_preview_tabs
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = QtWidgets.QMainWindow()
+        tabs = create_preview_tabs(window)
+        tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+        tabs.addTab(QtWidgets.QWidget(), "Time Series")
+        tabs.setCurrentIndex(1)
+        window.setCentralWidget(tabs)
+        window.show()
+        app.processEvents()
+
+        runtime = _ShellPreviewRuntime()
+        runtime.plotter = SimpleNamespace(app_window=window)
+        runtime._using_background_plotter = True
+        runtime._time_series_tabs = tabs
+        runtime._ensure_replay_toolbar()
+        runtime._attach_time_series_tabs(tabs)
+
+        toolbar = runtime._replay_toolbar
+        assert toolbar is not None
+        assert toolbar.isHidden()
+
+        runtime._stop_live_refresh()
+        assert runtime._time_series_toolbar_visibility[toolbar] is False
+
+        runtime._ensure_replay_toolbar()
+        assert toolbar.isHidden()
+        assert runtime._time_series_toolbar_visibility[toolbar] is True
+
+        tabs.setCurrentIndex(0)
+        app.processEvents()
+        assert not toolbar.isHidden()
+        window.close()
 
     def test_shell_replay_controls_wait_for_user_to_start_playback(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -2119,7 +2366,7 @@ class TestShellPreview:
         assert calls == ["build", "initialize"]
         runtime.plotter.add_mesh.assert_called_once_with(
             mesh, name="particle-preview-WaterBody", color=(0.2, 0.5, 0.8),
-            opacity=0.95, style="points", point_size=5, label="WaterBody Particles",
+            opacity=0.95, style="points", point_size=5, label="WaterBody",
             reset_camera=False,
         )
         runtime._particle_visibility.add_actor.assert_called_once_with(
@@ -4783,6 +5030,92 @@ def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
 
     assert dock.isVisible()
     assert dock.width() == original_width
+    window.close()
+
+
+def test_time_series_refresh_keeps_figure_sized_to_preview_canvas(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.time_series import (
+        create_preview_tabs,
+        show_time_series_tab,
+    )
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    window.resize(1400, 800)
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    window.setCentralWidget(tabs)
+    window.show()
+    app.processEvents()
+
+    def series(name):
+        return TimeSeriesFile(name, [0.0, 1.0], [("Pressure", [1.0, 2.0])])
+
+    tabs = show_time_series_tab(window, [series("Observer")], tabs)
+    app.processEvents()
+    canvas = tabs._sphinxsim_canvas
+    canvas_width = canvas.width()
+    figure_width = tabs._sphinxsim_figure.get_size_inches()[0]
+    assert canvas_width > 1000
+    assert figure_width == pytest.approx(canvas_width / tabs._sphinxsim_figure.dpi)
+
+    show_time_series_tab(
+        window,
+        [series("Observer"), series("Energy"), series("Force")],
+        tabs,
+    )
+    app.processEvents()
+    assert canvas.width() == canvas_width
+    assert tabs._sphinxsim_figure.get_size_inches()[0] == pytest.approx(
+        canvas.width() / tabs._sphinxsim_figure.dpi
+    )
+    window.close()
+
+
+def test_shell_runtime_can_add_time_series_tab_without_activating_it(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+    from sphinxsim.visualization.time_series import create_preview_tabs
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    window.setCentralWidget(tabs)
+    window.show()
+    app.processEvents()
+    (tmp_path / "observer.dat").write_text(
+        "run_time Pressure\n0.0 1.0\n", encoding="utf-8"
+    )
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = SimpleNamespace(app_window=window)
+    runtime._using_background_plotter = True
+    runtime._time_series_tabs = tabs
+
+    runtime.show_time_series(tmp_path, activate=False)
+    assert tabs.currentIndex() == 0
+    assert tabs.tabText(1) == "Time Series"
+
+    runtime.show_time_series(tmp_path)
+    assert tabs.currentIndex() == 1
+    runtime._remove_time_series_tab()
+    assert tabs.count() == 1
+    assert tabs.tabText(0) == "3D Preview"
+    assert tabs.currentIndex() == 0
+    assert runtime._time_series_plot_toolbar is None
+    assert not hasattr(tabs, "_sphinxsim_figure")
     window.close()
 
 

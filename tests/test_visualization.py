@@ -2081,10 +2081,45 @@ class TestShellPreview:
             },
         ), patch.object(
             runtime, "replay_animation", return_value=0
-        ), patch.object(runtime, "show_time_series") as show_time_series:
+        ), patch.object(runtime, "show_time_series") as show_time_series, patch.object(
+            runtime, "_remove_time_series_tab"
+        ) as remove_time_series_tab:
             runtime._refresh_live_particles()
 
         show_time_series.assert_not_called()
+        remove_time_series_tab.assert_called_once_with()
+
+    def test_shell_runtime_skips_time_series_when_dat_files_have_no_series(
+        self, tmp_path
+    ):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_run_completed = True
+        runtime._animation_run_succeeded = True
+        (tmp_path / "observer.dat").write_text("", encoding="utf-8")
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(
+            runtime, "replay_animation", return_value=0
+        ), patch.object(runtime, "_remove_time_series_tab") as remove_time_series_tab:
+            runtime._refresh_live_particles()
+
+        assert runtime._live_run_thread is None
+        remove_time_series_tab.assert_called_once_with()
 
     def test_replay_toolbar_is_restored_after_run_finishes_in_time_series_tab(
         self, monkeypatch
@@ -4946,6 +4981,12 @@ def test_shell_runtime_can_add_time_series_tab_without_activating_it(
 
     runtime.show_time_series(tmp_path)
     assert tabs.currentIndex() == 1
+    runtime._remove_time_series_tab()
+    assert tabs.count() == 1
+    assert tabs.tabText(0) == "3D Preview"
+    assert tabs.currentIndex() == 0
+    assert runtime._time_series_plot_toolbar is None
+    assert not hasattr(tabs, "_sphinxsim_figure")
     window.close()
 
 

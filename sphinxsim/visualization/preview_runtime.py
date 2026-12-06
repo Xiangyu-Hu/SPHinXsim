@@ -351,6 +351,46 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._time_series_tabs.setCurrentIndex(current_tab_index)
         self._attach_time_series_tabs(self._time_series_tabs)
 
+    def _remove_time_series_tab(self) -> None:
+        tabs = self._time_series_tabs
+        if tabs is None:
+            return
+
+        tab_index = next(
+            (
+                index
+                for index in range(tabs.count())
+                if tabs.tabText(index) == "Time Series"
+            ),
+            -1,
+        )
+        if tab_index < 0:
+            return
+
+        self._set_time_series_toolbar_visibility(False)
+        if tabs.currentIndex() == tab_index:
+            tabs.setCurrentIndex(0)
+
+        toolbar = self._time_series_plot_toolbar
+        if toolbar is not None:
+            app_window = getattr(self.plotter, "app_window", None)
+            if app_window is not None:
+                app_window.removeToolBar(toolbar)
+            toolbar.hide()
+            toolbar.deleteLater()
+
+        tab = tabs.widget(tab_index)
+        tabs.removeTab(tab_index)
+        tab.deleteLater()
+        for attribute in (
+            "_sphinxsim_figure",
+            "_sphinxsim_canvas",
+            "_sphinxsim_toolbar",
+        ):
+            if hasattr(tabs, attribute):
+                delattr(tabs, attribute)
+        self._time_series_plot_toolbar = None
+
     def discard_pending_simulation(self) -> None:
         """Release a simulation retained by ``preview --with-particles``."""
         simulation = self._pending_simulation
@@ -993,12 +1033,21 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 if self._animation_run_completed:
                     self.replay_animation(_autoplay=False)
                 if self._animation_run_succeeded and output_dir is not None:
-                    from sphinxsim.results import resolve_run_data_dir
+                    from sphinxsim.results import (
+                        NoTimeSeriesError,
+                        resolve_run_data_dir,
+                    )
 
                     data_dir = resolve_run_data_dir(output_dir)
-                    if any(data_dir.glob("*.dat")):
-                        self.show_time_series(output_dir, activate=False)
-                        print(f"📈 Showing recorded time series from: {output_dir}")
+                    if not any(data_dir.glob("*.dat")):
+                        self._remove_time_series_tab()
+                    else:
+                        try:
+                            self.show_time_series(output_dir, activate=False)
+                        except NoTimeSeriesError:
+                            self._remove_time_series_tab()
+                        else:
+                            print(f"📈 Showing recorded time series from: {output_dir}")
             return
 
         if self._live_replay_mode and not self._live_playback_queue:

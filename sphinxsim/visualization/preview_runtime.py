@@ -814,6 +814,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             }
 
         self._replay_toolbar.show()
+        if self._time_series_toolbar_visibility is not None:
+            self._time_series_toolbar_visibility[self._replay_toolbar] = True
         self._sync_replay_toolbar_ui()
         if self._time_series_tabs is not None:
             self._on_preview_tab_changed(self._time_series_tabs.currentIndex())

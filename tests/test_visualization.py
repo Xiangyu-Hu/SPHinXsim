@@ -2086,6 +2086,49 @@ class TestShellPreview:
 
         show_time_series.assert_not_called()
 
+    def test_replay_toolbar_is_restored_after_run_finishes_in_time_series_tab(
+        self, monkeypatch
+    ):
+        pytest.importorskip("qtpy")
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+        from qtpy import QtWidgets
+        from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+        from sphinxsim.visualization.time_series import create_preview_tabs
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = QtWidgets.QMainWindow()
+        tabs = create_preview_tabs(window)
+        tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+        tabs.addTab(QtWidgets.QWidget(), "Time Series")
+        tabs.setCurrentIndex(1)
+        window.setCentralWidget(tabs)
+        window.show()
+        app.processEvents()
+
+        runtime = _ShellPreviewRuntime()
+        runtime.plotter = SimpleNamespace(app_window=window)
+        runtime._using_background_plotter = True
+        runtime._time_series_tabs = tabs
+        runtime._ensure_replay_toolbar()
+        runtime._attach_time_series_tabs(tabs)
+
+        toolbar = runtime._replay_toolbar
+        assert toolbar is not None
+        assert toolbar.isHidden()
+
+        runtime._stop_live_refresh()
+        assert runtime._time_series_toolbar_visibility[toolbar] is False
+
+        runtime._ensure_replay_toolbar()
+        assert toolbar.isHidden()
+        assert runtime._time_series_toolbar_visibility[toolbar] is True
+
+        tabs.setCurrentIndex(0)
+        app.processEvents()
+        assert not toolbar.isHidden()
+        window.close()
+
     def test_shell_replay_controls_wait_for_user_to_start_playback(self, tmp_path):
         from sphinxsim import cli as cli_mod
 
@@ -4823,6 +4866,51 @@ def test_time_series_tab_preserves_visible_dock_width(monkeypatch):
 
     assert dock.isVisible()
     assert dock.width() == original_width
+    window.close()
+
+
+def test_time_series_refresh_keeps_figure_sized_to_preview_canvas(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.time_series import (
+        create_preview_tabs,
+        show_time_series_tab,
+    )
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    window.resize(1400, 800)
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    window.setCentralWidget(tabs)
+    window.show()
+    app.processEvents()
+
+    def series(name):
+        return TimeSeriesFile(name, [0.0, 1.0], [("Pressure", [1.0, 2.0])])
+
+    tabs = show_time_series_tab(window, [series("Observer")], tabs)
+    app.processEvents()
+    canvas = tabs._sphinxsim_canvas
+    canvas_width = canvas.width()
+    figure_width = tabs._sphinxsim_figure.get_size_inches()[0]
+    assert canvas_width > 1000
+    assert figure_width == pytest.approx(canvas_width / tabs._sphinxsim_figure.dpi)
+
+    show_time_series_tab(
+        window,
+        [series("Observer"), series("Energy"), series("Force")],
+        tabs,
+    )
+    app.processEvents()
+    assert canvas.width() == canvas_width
+    assert tabs._sphinxsim_figure.get_size_inches()[0] == pytest.approx(
+        canvas.width() / tabs._sphinxsim_figure.dpi
+    )
     window.close()
 
 

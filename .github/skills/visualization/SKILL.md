@@ -116,10 +116,14 @@ Design rule:
   click, mapping widget coordinates to VTK display coordinates. Preserve the
   initial grab offset, clamp the label anchor to its object's projected bounds,
   and consume the drag so VTK's interactor style cannot take it over.
-  Click-to-reveal occurs on release only if no drag happened. Do not open an
-  annotation-specific right-click menu; empty-view right-click is reserved for
-  the Visibility menu. Preserve moved anchors across rebuilds for the same
-  config path, and clear them when the preview session closes or switches config.
+  Click-to-reveal occurs on release only if no drag happened. Right-clicking a
+  gravity, oriented-box, or observer annotation or its 3D glyph opens a
+  settings context menu with an **Edit in JSON editor** action (deferred via
+  `QTimer.singleShot(0, ...)` without consuming the press/release from VTK, and
+  suppressing the empty-view Visibility and particle probe menus); empty-view
+  right-click remains reserved for the Visibility menu. Preserve moved anchors
+  across rebuilds for the same config path, and clear them when the preview
+  session closes or switches config.
 - Left-clicking a rendered shape or oriented box should reveal its canonical
   config entry in the JSON editor. Pick the rendered actor, and only reveal
   after a click (not a drag); preserve annotation drag and click-to-reveal.

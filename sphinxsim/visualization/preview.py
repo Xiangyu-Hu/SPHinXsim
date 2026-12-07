@@ -551,6 +551,14 @@ class ConfigVisualizer:
                             or particle_visibility.scalar_bar_at(x, y) is not None
                         ):
                             return False
+                    annotation_target_at = getattr(
+                        widget, "_sphinxsim_annotation_context_target_at", None
+                    )
+                    if (
+                        callable(annotation_target_at)
+                        and annotation_target_at(position) is not None
+                    ):
+                        return False
                     from vtkmodules.vtkRenderingCore import vtkPropPicker
 
                     picker = vtkPropPicker()
@@ -1613,6 +1621,7 @@ class ConfigVisualizer:
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
             )
+            self._register_preview_pick_target(actor, ("observers", observer_index - 1))
             _add_annotation_label(
                 [points[0]],
                 [observer_short_label(observer_index)],
@@ -1800,6 +1809,7 @@ class ConfigVisualizer:
             line_width=4,
             label="Gravity",
         )
+        self._register_preview_pick_target(actor, ("gravity",))
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
         if ndim == 2:

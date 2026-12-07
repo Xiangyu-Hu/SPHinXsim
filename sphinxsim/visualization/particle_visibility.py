@@ -1910,6 +1910,14 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                         <= QtWidgets.QApplication.startDragDistance()
                     )
                     if clicked and target is None:
+                        annotation_target_at = getattr(
+                            widget, "_sphinxsim_annotation_context_target_at", None
+                        )
+                        if (
+                            callable(annotation_target_at)
+                            and annotation_target_at(event.pos()) is not None
+                        ):
+                            return False
                         coords = self._display_coords(event.pos())
                         global_pos = widget.mapToGlobal(event.pos())
                         if coords is not None:

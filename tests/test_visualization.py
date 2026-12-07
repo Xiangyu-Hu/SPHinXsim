@@ -5289,3 +5289,141 @@ def test_shell_preview_tab_host_keeps_vtk_interactor_mounted(monkeypatch):
         assert input_events
     finally:
         plotter.close()
+
+
+class TestAnnotationSettingsContextHelpers:
+    def test_parse_annotation_settings_target(self):
+        from sphinxsim.visualization.annotations import parse_annotation_settings_target
+
+        assert parse_annotation_settings_target("gravity") == ("gravity", None)
+        assert parse_annotation_settings_target("geometries.oriented_boxes.0") == (
+            "oriented_box",
+            0,
+        )
+        assert parse_annotation_settings_target("observers.2") == ("observer", 2)
+        assert parse_annotation_settings_target("geometries.shapes.0") is None
+        assert parse_annotation_settings_target("body_constraints.0") is None
+        assert parse_annotation_settings_target("observers.abc") is None
+        assert parse_annotation_settings_target(None) is None
+
+    def test_annotation_settings_rows_cover_gravity_oriented_box_and_observer(self):
+        from sphinxsim.config.schemas import SimulationConfig
+        from sphinxsim.visualization.annotations import annotation_settings_rows
+
+        payload = _minimal_fluid_config()
+        payload["geometries"]["primitives"] = [
+            {
+                "name": "RegionPrim",
+                "type": "box",
+                "half_size": [0.2, 0.1],
+                "transform": {"translation": [0.5, 0.25], "rotation_angle": 0.5},
+            }
+        ]
+        payload["geometries"]["oriented_boxes"] = [
+            {
+                "name": "Inlet",
+                "type": "boundary",
+                "center": [0.1, 0.2],
+                "normal": [1.0, 0.0],
+                "radius": 0.05,
+            },
+            {
+                "name": "Zone",
+                "type": "region",
+                "primitive": "RegionPrim",
+            },
+        ]
+        payload["fluid_boundary_conditions"] = [
+            {
+                "body_name": "WaterBody",
+                "oriented_box": "Inlet",
+                "type": "emitter",
+                "inflow_speed": 1.25,
+            }
+        ]
+        payload["observers"] = [
+            {
+                "name": "PressureProbe",
+                "observed_body": "WaterBody",
+                "variable": {"real_type": "Pressure"},
+                "positions": [[0.2, 0.1], [0.4, 0.1]],
+            }
+        ]
+        config = SimulationConfig(**payload)
+
+        gravity_details = annotation_settings_rows(config, "gravity")
+        assert gravity_details is not None
+        g_title, g_rows = gravity_details
+        assert g_title == "Gravity"
+        assert dict(g_rows)["Vector"] == "(0, -9.81) m/s²"
+        assert dict(g_rows)["Magnitude"] == "9.81 m/s²"
+        assert "WaterBody" in dict(g_rows)["Bodies"]
+
+        inlet_details = annotation_settings_rows(config, "geometries.oriented_boxes.0")
+        assert inlet_details is not None
+        inlet_title, inlet_rows = inlet_details
+        assert inlet_title == "Oriented box: Inlet"
+        inlet_map = dict(inlet_rows)
+        assert inlet_map["Type"] == "boundary"
+        assert inlet_map["Center"] == "(0.1, 0.2) m"
+        assert inlet_map["Normal"] == "(1, 0)"
+        assert inlet_map["Radius"] == "0.05 m"
+        assert "WaterBody: emitter" in inlet_map["Fluid BC"]
+
+        zone_details = annotation_settings_rows(config, "geometries.oriented_boxes.1")
+        assert zone_details is not None
+        zone_title, zone_rows = zone_details
+        assert zone_title == "Oriented box: Zone"
+        zone_map = dict(zone_rows)
+        assert zone_map["Primitive"] == "RegionPrim"
+        assert zone_map["Half size"] == "(0.2, 0.1) m"
+        assert zone_map["Translation"] == "(0.5, 0.25) m"
+
+        obs_details = annotation_settings_rows(config, "observers.0")
+        assert obs_details is not None
+        obs_title, obs_rows = obs_details
+        assert obs_title == "Observer: PressureProbe"
+        obs_map = dict(obs_rows)
+        assert obs_map["Body"] == "WaterBody"
+        assert obs_map["Variable"] == "Pressure (scalar)"
+        assert obs_map["Position 1"] == "(0.2, 0.1) m"
+        assert obs_map["Position 2"] == "(0.4, 0.1) m"
+
+        assert annotation_settings_rows(config, "observers.9") is None
+        assert annotation_settings_rows(config, "geometries.shapes.0") is None
+        assert annotation_settings_rows(None, "gravity") is None
+
+    def test_populate_plotter_registers_gravity_and_observer_pick_targets(self):
+        from sphinxsim.config.schemas import SimulationConfig
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        payload = _minimal_fluid_config()
+        payload["observers"] = [
+            {
+                "name": "VelocityProbe",
+                "observed_body": "WaterBody",
+                "variable": {"vector_type": "Velocity"},
+                "positions": [[0.2, 0.2]],
+            }
+        ]
+        config = SimulationConfig(**payload)
+        viz = ConfigVisualizer(config, Path("."))
+
+        class _TrackingPlotter(_FakePlotter):
+            def add_mesh(self, mesh, **kwargs):
+                super().add_mesh(mesh, **kwargs)
+                actor = SimpleNamespace(
+                    mesh=mesh,
+                    kwargs=kwargs,
+                    SetVisibility=MagicMock(),
+                )
+                actor.GetAddressAsString = lambda _prefix: f"Addr={id(actor)}"
+                return actor
+
+        plotter = _TrackingPlotter()
+        with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
+            viz._populate_plotter(plotter, vtp_dir=None)
+
+        pick_paths = set(viz.preview_pick_paths.values())
+        assert "gravity" in pick_paths
+        assert "observers.0" in pick_paths

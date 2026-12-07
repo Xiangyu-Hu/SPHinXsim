@@ -358,6 +358,24 @@ def test_simulation_menu_preview_reloads_config_and_updates_scene(editor, monkey
     }
 
 
+def test_geometry_preview_rebuilds_after_particle_preview(editor):
+    _, runtime, _, path = editor
+    config = SimulationConfig.model_validate_json(path.read_text())
+
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=True
+    )
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
+    assert runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
+
+
 def test_clipboard_changes_do_not_update_a_destroyed_editor_tree(editor, monkeypatch):
     app, runtime, _, _ = editor
     tree = runtime._json_editor["tree"]

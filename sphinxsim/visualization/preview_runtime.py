@@ -2027,16 +2027,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         resolved_config_path: Path,
         with_particles: bool,
     ) -> bool:
-        if with_particles:
-            return False
-
         payload = {
             "config": config.model_dump(exclude_none=True),
             "config_path": str(resolved_config_path.resolve()),
             "with_particles": with_particles,
         }
         signature = json.dumps(payload, sort_keys=True)
-        unchanged = signature == self.last_signature
+        unchanged = not with_particles and signature == self.last_signature
         self.last_signature = signature
         return unchanged
 

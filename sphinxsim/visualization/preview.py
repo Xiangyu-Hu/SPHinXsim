@@ -1146,6 +1146,7 @@ class ConfigVisualizer:
             background_opacity: float | None = None,
             object_bounds: Any = None,
             visibility_keys: tuple[str, ...] = (),
+            movable: bool = True,
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1265,6 +1266,7 @@ class ConfigVisualizer:
                             else None
                         ),
                         "object_bounds": normalized_bounds,
+                        "movable": movable,
                     }
                 )
 
@@ -1631,6 +1633,7 @@ class ConfigVisualizer:
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
                 object_bounds=observer_bounds,
+                movable=False,
             )
 
         diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"

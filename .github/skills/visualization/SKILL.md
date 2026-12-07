@@ -116,6 +116,8 @@ Design rule:
   click, mapping widget coordinates to VTK display coordinates. Preserve the
   initial grab offset, clamp the label anchor to its object's projected bounds,
   and consume the drag so VTK's interactor style cannot take it over.
+  Observer labels are fixed and must not be draggable; their positions
+  represent configured observation points.
   Click-to-reveal occurs on release only if no drag happened. Right-clicking a
   gravity, oriented-box, or observer annotation or its 3D glyph opens a
   settings context menu with an **Edit in JSON editor** action (deferred via

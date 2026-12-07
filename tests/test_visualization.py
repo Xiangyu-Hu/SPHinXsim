@@ -1356,6 +1356,7 @@ class TestPreviewObservers:
                 self.point_label_calls.append(
                     {"points": points, "labels": labels, **kwargs}
                 )
+                return SimpleNamespace()
 
             def add_text(self, *args, **kwargs):
                 return None
@@ -1394,6 +1395,12 @@ class TestPreviewObservers:
             if call["labels"] and "Observer 1" in call["labels"][0]
         ]
         assert len(observer_label_calls) == 1
+        observer_annotation = next(
+            entry
+            for entry in viz.annotation_label_actors
+            if entry["config_path"] == "observers.0"
+        )
+        assert observer_annotation["movable"] is False
 
 
 def test_particle_label_uses_body_name():

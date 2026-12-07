@@ -1600,7 +1600,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             entry["ui_state_key"] = state_key
             state = self._annotation_ui_state.setdefault(state_key, {"visible": True})
             saved_point = state.get("point")
-            if isinstance(saved_point, (tuple, list)) and len(saved_point) == 3:
+            if (
+                entry.get("movable", True)
+                and isinstance(saved_point, (tuple, list))
+                and len(saved_point) == 3
+            ):
                 restored_point = tuple(float(value) for value in saved_point)
                 try:
                     display_x, display_y, depth = self._world_to_display(
@@ -1918,6 +1922,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             "index": spec_index,
                             "start_pos": event.pos(),
                             "grab_offset": (anchor_x - x, anchor_y - y),
+                            "movable": bool(
+                                spec_entries[spec_index].get("movable", True)
+                            ),
                             "active": False,
                         }
                         return True
@@ -1931,11 +1938,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         if coords is not None:
                             x, y = coords
                             offset_x, offset_y = drag_state["grab_offset"]
-                            _move_annotation(
-                                int(drag_state["index"]),
-                                x + offset_x,
-                                y + offset_y,
-                            )
+                            if drag_state["movable"]:
+                                _move_annotation(
+                                    int(drag_state["index"]),
+                                    x + offset_x,
+                                    y + offset_y,
+                                )
                     return True
                 elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
                     if event.button() == QtCore.Qt.MouseButton.LeftButton and drag_state is not None:
@@ -1947,7 +1955,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         ).manhattanLength()
                         moved = state["active"] or distance > _drag_threshold()
                         coords = _display_coords(event.pos())
-                        if moved and coords is not None:
+                        if moved and coords is not None and state["movable"]:
                             x, y = coords
                             offset_x, offset_y = state["grab_offset"]
                             _move_annotation(

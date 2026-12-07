@@ -97,43 +97,62 @@ def test_preview_hosts_the_shared_property_editor_widget(editor):
     assert not widget.save_shortcut.isEnabled()
 
 
-def test_simulation_properties_simulation_menu_runs_registered_controls(editor):
+def test_simulation_properties_menus_run_registered_controls(editor):
     app, runtime, _, _ = editor
     hooks = runtime._json_editor
     calls = []
+    hooks["set_preview_actions"](
+        [
+            ("with-geometry", "With geometry", lambda: calls.append("geometry"), lambda: True),
+            ("with-particles", "With particles", lambda: calls.append("particles"), lambda: True),
+        ]
+    )
     hooks["set_simulation_actions"](
         [
-            ("preview", "Preview", lambda: calls.append("preview"), lambda: True),
-            ("generate-particles", "Generate particles", lambda: calls.append("generate"), lambda: True),
-            ("initialize-simulation", "Initialize simulation", lambda: calls.append("initialize"), lambda: False),
-            ("continue-to-run", "Continue to run", lambda: calls.append("continue"), lambda: True),
+            ("run", "Run", lambda: calls.append("run"), lambda: True),
+            ("initialize-only", "Initialize only", lambda: calls.append("initialize"), lambda: False),
         ]
     )
     dock = hooks["dock"]
     app.processEvents()
     button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-simulation-menu-button")
     assert button is not None
-    assert button.text() == "Simulation ▾"
+    assert button.text() == "Run Simulation ▾"
+    preview_button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-preview-menu-button")
+    assert preview_button is not None
+    assert preview_button.text() == "Preview ▾"
     assert hooks["widget"].layout().indexOf(
         dock.findChild(QtWidgets.QWidget, "sphinxsim-simulation-menu-row")
     ) == 0
+    preview_button.click()
+    app.processEvents()
+    preview_menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-preview-menu"
+    )
+    assert preview_menu is not None
+    assert [action.text() for action in preview_menu.actions()] == [
+        "With geometry",
+        "With particles",
+    ]
+    assert [action.isEnabled() for action in preview_menu.actions()] == [True, True]
+    preview_menu.actions()[0].trigger()
+    assert calls == ["geometry"]
+    preview_menu.hide()
+
     button.click()
     app.processEvents()
-
     menu = runtime.plotter.app_window.findChild(
         QtWidgets.QMenu, "sphinxsim-simulation-properties-menu"
     )
     assert menu is not None
     assert menu.parentWidget() is runtime.plotter.app_window
     assert [action.text() for action in menu.actions()] == [
-        "Preview",
-        "Generate particles",
-        "Initialize simulation",
-        "Continue to run",
+        "Run",
+        "Initialize only",
     ]
-    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
+    assert [action.isEnabled() for action in menu.actions()] == [True, False]
     menu.actions()[0].trigger()
-    assert calls == ["preview"]
+    assert calls == ["geometry", "run"]
     menu.hide()
 
 
@@ -149,10 +168,15 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     monkeypatch.setattr(
         runtime, "initialize_simulation", lambda: calls.append("initialize")
     )
-    monkeypatch.setattr(runtime, "continue_to_run", lambda: calls.append("continue"))
     monkeypatch.setattr(runtime, "replay_animation", lambda: calls.append("replay"))
+    monkeypatch.setattr(
+        runtime,
+        "_run_simulation_from_editor",
+        lambda: calls.append("run"),
+    )
     runtime._pending_simulation = object()
     runtime._pending_initialized = True
+    runtime._json_editor["set_preview_actions"](runtime._preview_menu_actions())
     runtime._json_editor["set_simulation_actions"](
         runtime._simulation_properties_actions()
     )
@@ -166,17 +190,152 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     )
     assert menu is not None
     assert [action.text() for action in menu.actions()] == [
-        "Preview",
-        "Generate particles",
-        "Initialize simulation",
-        "Continue to run",
+        "Run",
+        "Initialize only",
     ]
-    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
+    preview_menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-preview-menu"
+    )
+    assert preview_menu is not None
+    assert [action.text() for action in preview_menu.actions()] == [
+        "With geometry",
+        "With particles",
+    ]
+    assert [action.isEnabled() for action in menu.actions()] == [True, False]
     for action in menu.actions():
         action.trigger()
 
-    assert calls == ["preview", "generate", "continue"]
+    assert calls == ["run"]
     menu.hide()
+    preview_menu.hide()
+
+
+@pytest.mark.parametrize(
+    ("has_particles", "initialized", "expected_calls"),
+    [
+        (False, False, ["particles", "initialize", "continue"]),
+        (True, False, ["initialize", "continue"]),
+        (True, True, ["continue"]),
+    ],
+)
+def test_run_simulation_from_editor_resumes_from_current_stage(
+    editor, monkeypatch, has_particles, initialized, expected_calls
+):
+    _, runtime, _, path = editor
+    calls = []
+
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    runtime._animation_config_path = path
+    if has_particles:
+        runtime._pending_simulation = object()
+    runtime._pending_initialized = initialized
+
+    def generate_particles():
+        calls.append("particles")
+        runtime._pending_simulation = object()
+        runtime._pending_initialized = False
+        return 0
+
+    def initialize():
+        calls.append("initialize")
+        runtime._pending_initialized = True
+        return 0
+
+    monkeypatch.setattr(
+        runtime,
+        "_generate_particles_from_editor",
+        generate_particles,
+    )
+    monkeypatch.setattr(runtime, "initialize_simulation", initialize)
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 0
+    assert calls == expected_calls
+
+
+def test_run_simulation_from_editor_regenerates_for_changed_config(editor, monkeypatch):
+    _, runtime, _, path = editor
+    runtime._pending_simulation = object()
+    runtime._pending_initialized = True
+    runtime._animation_config_path = path
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    payload = json.loads(path.read_text())
+    payload["solver_parameters"]["end_time"] += 1.0
+    path.write_text(json.dumps(payload))
+    calls = []
+
+    def generate_particles():
+        calls.append("particles")
+        runtime._pending_simulation = object()
+        runtime._pending_initialized = False
+        runtime._animation_config_path = path
+        runtime._animation_config = SimulationConfig.model_validate_json(
+            path.read_text()
+        )
+        return 0
+
+    monkeypatch.setattr(runtime, "_generate_particles_from_editor", generate_particles)
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 0,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 0
+    assert calls == ["particles", "initialize", "continue"]
+
+
+def test_run_simulation_from_editor_stops_after_failed_generation(editor, monkeypatch):
+    _, runtime, _, _ = editor
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "_generate_particles_from_editor",
+        lambda: calls.append("particles") or 1,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 0,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 1
+    assert calls == ["particles"]
+
+
+def test_run_simulation_from_editor_stops_after_failed_initialization(editor, monkeypatch):
+    _, runtime, _, path = editor
+    runtime._pending_simulation = object()
+    runtime._animation_config_path = path
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 1,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 1
+    assert calls == ["initialize"]
 
 
 def test_simulation_menu_preview_reloads_config_and_updates_scene(editor, monkeypatch):

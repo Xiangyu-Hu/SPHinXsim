@@ -2040,37 +2040,68 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.last_signature = signature
         return unchanged
 
+    def _preview_menu_actions(
+        self,
+    ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
+        return [
+            (
+                "with-geometry",
+                "With geometry",
+                self._preview_from_editor,
+                self._can_preview_config,
+            ),
+            (
+                "with-particles",
+                "With particles",
+                self._generate_particles_from_editor,
+                self._can_generate_particles,
+            ),
+        ]
+
     def _simulation_properties_actions(
         self,
     ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
         return [
             (
-                "preview",
-                "Preview",
-                self._preview_from_editor,
-                self._can_preview_config,
+                "run",
+                "Run",
+                self._run_simulation_from_editor,
+                self._can_run_simulation,
             ),
             (
-                "generate-particles",
-                "Generate particles",
-                self._generate_particles_from_editor,
-                self._can_generate_particles,
-            ),
-            (
-                "initialize-simulation",
-                "Initialize simulation",
+                "initialize-only",
+                "Initialize only",
                 self.initialize_simulation,
                 lambda: self._pending_simulation is not None
-                and not self._pending_initialized,
-            ),
-            (
-                "continue-to-run",
-                "Continue to run",
-                self.continue_to_run,
-                lambda: self._pending_simulation is not None
-                and self._pending_initialized,
+                and not self._pending_initialized
+                and self._pending_simulation_matches_editor(),
             ),
         ]
+
+    def _can_run_simulation(self) -> bool:
+        if not self._can_preview_config():
+            return False
+        if self._active_run_simulation is not None:
+            return False
+        return self._live_run_thread is None or not self._live_run_thread.is_alive()
+
+    def _pending_simulation_matches_editor(self) -> bool:
+        editor = self._json_editor
+        get_config_path = editor.get("config_path") if isinstance(editor, dict) else None
+        if not callable(get_config_path):
+            return False
+        try:
+            config_path = Path(get_config_path()).resolve()
+            config = SimulationConfig.model_validate_json(
+                config_path.read_text(encoding="utf-8")
+            )
+        except (OSError, TypeError, ValueError):
+            return False
+        return (
+            self._animation_config_path is not None
+            and self._animation_config_path.resolve() == config_path
+            and self._animation_config == config
+        )
 
     def _render_menu_actions(
         self,
@@ -2292,6 +2323,38 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             force=True,
         )
 
+    def _run_simulation_from_editor(self) -> int:
+        if not self._can_run_simulation():
+            print(
+                "A simulation is already running or no configuration is available.",
+                file=sys.stderr,
+            )
+            return 1
+        needs_particle_generation = self._pending_simulation is None
+        if (
+            self._pending_simulation is not None
+            and not self._pending_simulation_matches_editor()
+        ):
+            print(
+                "The configuration changed since particle generation; regenerating particles."
+            )
+            needs_particle_generation = True
+        if needs_particle_generation:
+            result = self._generate_particles_from_editor()
+            if result != 0:
+                return result
+            if self._pending_simulation is None:
+                print(
+                    "Particle generation completed without a retained simulation to run.",
+                    file=sys.stderr,
+                )
+                return 1
+        if not self._pending_initialized:
+            result = self.initialize_simulation()
+            if result != 0:
+                return result
+        return self.continue_to_run()
+
     def _capture_camera_state(self) -> dict[str, Any] | None:
         if self.plotter is None:
             return None
@@ -2349,6 +2412,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 config,
                 config_path=resolved_config_path,
                 with_particles=with_particles,
+                preview_actions=self._preview_menu_actions(),
                 simulation_actions=self._simulation_properties_actions(),
                 render_actions=self._render_menu_actions(),
             )
@@ -2463,6 +2527,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     config,
                     config_path=resolved_config_path,
                     with_particles=with_particles,
+                    preview_actions=self._preview_menu_actions(),
                     simulation_actions=self._simulation_properties_actions(),
                     render_actions=self._render_menu_actions(),
                 )

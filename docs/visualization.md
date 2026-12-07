@@ -200,10 +200,12 @@ Both the Qt-backed shell Preview (**Simulation Properties** dock) and [AI Workbe
 
 In the shell Preview dock, two action menus sit above the tree:
 
-* **Simulation ▾**: **Preview** displays the configuration geometry;
-  **Generate particles** builds and displays particles; **Initialize
-  simulation** builds and initializes the retained solver state; **Continue to
-  run** starts that initialized simulation.
+* **Preview ▾**: **With geometry** displays the configuration geometry;
+  **With particles** generates and displays particles.
+* **Run Simulation ▾**: **Run** generates particles when there is no matching
+  retained simulation, initializes only if needed, then starts the simulation;
+  **Initialize only** builds and initializes the retained solver state. Use
+  **Run** again to start an initialized simulation.
 * **Render ▾**: **Render with Cycles…**, **Render fluid surface with Cycles…**, **Export Cycles scene bundle…** (capturing the live camera, hidden bodies, clip planes, active `Color by` field, palette, and rescale range).
 
 Replay is controlled separately from the Simulation menu. Once simulation

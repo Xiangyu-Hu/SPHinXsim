@@ -395,6 +395,7 @@ def _new_json_editor_list_item(
             "variable": {"real_type": "Pressure"},
             "positions": [vector],
         },
+        ("observers", "positions"): vector,
         ("fluid_boundary_conditions",): {
             "body_name": "",
             "oriented_box": "",
@@ -536,6 +537,8 @@ def _schema_model_for_path(path: tuple[Any, ...]) -> type[BaseModel] | None:
 
 def _schema_is_fixed_vector(path: tuple[Any, ...]) -> bool:
     """Whether a field is a bounded numeric vector rather than an entry list."""
+    if _is_observer_position(path):
+        return True
     parent_model = _schema_model_for_path(path[:-1])
     if parent_model is None:
         return False
@@ -550,6 +553,16 @@ def _schema_is_fixed_vector(path: tuple[Any, ...]) -> bool:
         return False
     item_type = _unwrap_schema_type((get_args(annotation) or (Any,))[0])
     return item_type in (int, float)
+
+
+def _is_observer_position(path: tuple[Any, ...]) -> bool:
+    return (
+        len(path) == 4
+        and path[0] == "observers"
+        and isinstance(path[1], int)
+        and path[2] == "positions"
+        and isinstance(path[3], int)
+    )
 
 
 def _schema_field_is_removable(path: tuple[Any, ...]) -> bool:
@@ -2010,7 +2023,9 @@ class JsonPropertyEditor(QtWidgets.QWidget):
             item.setData(0, PATH_ROLE, path)
             item.setToolTip(0, ".".join(map(str, path)))
             self._items[path] = item
-            if isinstance(value, (dict, list)):
+            if isinstance(value, (dict, list)) and not (
+                isinstance(value, list) and _is_observer_position(path)
+            ):
                 item.setText(1, f"{'Object' if isinstance(value, dict) else 'List'} · {len(value)}")
                 font = item.font(0)
                 font.setBold(True)
@@ -2035,7 +2050,11 @@ class JsonPropertyEditor(QtWidgets.QWidget):
                 widget.setCurrentText(value)
                 signal = widget.currentTextChanged
             else:
-                widget = QtWidgets.QLineEdit(str(value) if value is not None else "null")
+                widget = QtWidgets.QLineEdit(
+                    json.dumps(value, ensure_ascii=False)
+                    if isinstance(value, list)
+                    else str(value) if value is not None else "null"
+                )
                 signal = widget.textChanged
             widget.setToolTip(".".join(map(str, path)))
             self.tree.setItemWidget(item, 1, widget)

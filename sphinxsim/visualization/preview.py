@@ -551,6 +551,14 @@ class ConfigVisualizer:
                             or particle_visibility.scalar_bar_at(x, y) is not None
                         ):
                             return False
+                    annotation_target_at = getattr(
+                        widget, "_sphinxsim_annotation_context_target_at", None
+                    )
+                    if (
+                        callable(annotation_target_at)
+                        and annotation_target_at(position) is not None
+                    ):
+                        return False
                     from vtkmodules.vtkRenderingCore import vtkPropPicker
 
                     picker = vtkPropPicker()
@@ -1138,6 +1146,7 @@ class ConfigVisualizer:
             background_opacity: float | None = None,
             object_bounds: Any = None,
             visibility_keys: tuple[str, ...] = (),
+            movable: bool = True,
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1257,6 +1266,7 @@ class ConfigVisualizer:
                             else None
                         ),
                         "object_bounds": normalized_bounds,
+                        "movable": movable,
                     }
                 )
 
@@ -1613,6 +1623,7 @@ class ConfigVisualizer:
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
             )
+            self._register_preview_pick_target(actor, ("observers", observer_index - 1))
             _add_annotation_label(
                 [points[0]],
                 [observer_short_label(observer_index)],
@@ -1622,6 +1633,7 @@ class ConfigVisualizer:
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
                 object_bounds=observer_bounds,
+                movable=False,
             )
 
         diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"
@@ -1800,6 +1812,7 @@ class ConfigVisualizer:
             line_width=4,
             label="Gravity",
         )
+        self._register_preview_pick_target(actor, ("gravity",))
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
         if ndim == 2:

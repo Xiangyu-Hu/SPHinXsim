@@ -124,6 +124,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._hover_interactor: Any | None = None
         self._hover_observer_tag: Any | None = None
         self._annotation_interaction_filter: Any | None = None
+        self._annotation_settings_menu: Any | None = None
         self._annotation_ui_state: dict[str, dict[str, Any]] = {}
         self._annotation_ui_state_path: str | None = None
         self._json_editor: Any | None = None
@@ -1512,6 +1513,15 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         )
 
     def _remove_hover_observer(self) -> None:
+        menu = self._annotation_settings_menu
+        self._annotation_settings_menu = None
+        if menu is not None:
+            menu.close()
+            menu.deleteLater()
+        if self.plotter is not None and hasattr(
+            self.plotter, "_sphinxsim_annotation_context_target_at"
+        ):
+            self.plotter._sphinxsim_annotation_context_target_at = None
         if self._annotation_interaction_filter is not None and self.plotter is not None:
             remove_filter = getattr(self.plotter, "removeEventFilter", None)
             if callable(remove_filter):
@@ -1590,7 +1600,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             entry["ui_state_key"] = state_key
             state = self._annotation_ui_state.setdefault(state_key, {"visible": True})
             saved_point = state.get("point")
-            if isinstance(saved_point, (tuple, list)) and len(saved_point) == 3:
+            if (
+                entry.get("movable", True)
+                and isinstance(saved_point, (tuple, list))
+                and len(saved_point) == 3
+            ):
                 restored_point = tuple(float(value) for value in saved_point)
                 try:
                     display_x, display_y, depth = self._world_to_display(
@@ -1619,7 +1633,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     set_visibility(bool(state.get("visible", True)))
             _apply_size(spec_index, base_size)
 
-        if not spec_entries:
+        if not spec_entries and not pick_paths:
             return
 
         active_spec_index: int | None = None
@@ -1708,6 +1722,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         drag_state: dict[str, Any] | None = None
         scene_press: tuple[Any, str] | None = None
+        right_press: tuple[Any, str] | None = None
         def _drag_threshold() -> float:
             try:
                 threshold = float(QtWidgets.QApplication.startDragDistance())
@@ -1760,19 +1775,127 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if not picker.Pick(*coords, 0, renderer):
                 return None
             actor = picker.GetActor()
+            get_visibility = getattr(actor, "GetVisibility", None)
+            if callable(get_visibility) and not get_visibility():
+                return None
             get_address = getattr(actor, "GetAddressAsString", None)
             if not callable(get_address):
                 return None
             return pick_paths.get(get_address(""))
+
+        from sphinxsim.visualization.annotations import (
+            annotation_settings_rows,
+            parse_annotation_settings_target,
+        )
+
+        def _annotation_settings_target_at(pos: Any) -> str | None:
+            coords = _display_coords(pos)
+            if coords is None:
+                return None
+            x, y = coords
+            pv_controller = (
+                getattr(visualizer, "particle_visibility", None)
+                or getattr(runtime, "_particle_visibility", None)
+            )
+            if pv_controller is not None:
+                if (
+                    pv_controller.body_at(x, y) is not None
+                    or pv_controller.scalar_bar_at(x, y) is not None
+                ):
+                    return None
+            spec_index = _annotation_at_position(x, y)
+            if spec_index is not None:
+                config_path = spec_entries[spec_index].get("config_path")
+                if parse_annotation_settings_target(config_path) is not None:
+                    return str(config_path)
+                return None
+            scene_path = _preview_path_at(pos)
+            if parse_annotation_settings_target(scene_path) is not None:
+                return str(scene_path)
+            return None
+
+        def _resolve_annotation_config() -> Any:
+            cfg = getattr(visualizer, "config", None) or runtime._last_config
+            if cfg is not None:
+                return cfg
+            editor = runtime._json_editor
+            payload_fn = editor.get("payload") if isinstance(editor, dict) else None
+            if callable(payload_fn):
+                try:
+                    return runtime.config_type(**payload_fn())
+                except Exception:
+                    return None
+            return None
+
+        def _show_annotation_settings_menu(config_path: str, global_pos: Any) -> None:
+            cfg = _resolve_annotation_config()
+            details = annotation_settings_rows(cfg, config_path)
+            if details is None:
+                return
+            title, rows = details
+            if runtime._annotation_settings_menu is not None:
+                runtime._annotation_settings_menu.close()
+                runtime._annotation_settings_menu.deleteLater()
+            parent = (
+                widget.window()
+                if callable(getattr(widget, "window", None))
+                else widget
+            )
+            menu = QtWidgets.QMenu(parent)
+            menu.setObjectName("sphinxsim-annotation-settings-menu")
+            title_action = menu.addAction(title)
+            title_action.setObjectName("sphinxsim-annotation-settings-title")
+            title_action.setEnabled(False)
+            menu.addSeparator()
+            for index, (label, value) in enumerate(rows):
+                row_action = menu.addAction(f"{label}: {value}")
+                row_action.setObjectName(f"sphinxsim-annotation-settings-row-{index}")
+                row_action.setEnabled(False)
+
+            editor = runtime._json_editor
+            reveal_path = editor.get("reveal_path") if isinstance(editor, dict) else None
+            if callable(reveal_path):
+                menu.addSeparator()
+                edit_action = menu.addAction("Edit in JSON editor")
+                edit_action.setObjectName("sphinxsim-annotation-edit-json")
+                can_reveal = editor.get("can_reveal")
+                if callable(can_reveal):
+                    edit_action.setEnabled(bool(can_reveal()))
+                else:
+                    tree = editor.get("tree")
+                    if tree is not None and hasattr(tree, "isEnabled"):
+                        edit_action.setEnabled(bool(tree.isEnabled()))
+
+                def _open_in_editor() -> None:
+                    dock = editor.get("dock")
+                    if dock is not None:
+                        if hasattr(dock, "show"):
+                            dock.show()
+                        if hasattr(dock, "raise_"):
+                            dock.raise_()
+                    reveal_path(config_path)
+
+                edit_action.triggered.connect(_open_in_editor)
+
+            runtime._annotation_settings_menu = menu
+            menu.popup(global_pos)
 
         class PreviewInteractionFilter(QtCore.QObject):
             def __init__(self) -> None:
                 super().__init__(widget)
 
             def eventFilter(self, watched: Any, event: Any) -> bool:
-                nonlocal drag_state, scene_press
+                nonlocal drag_state, scene_press, right_press
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.MouseButtonPress:
+                    if event.button() == QtCore.Qt.MouseButton.RightButton:
+                        target_path = _annotation_settings_target_at(event.pos())
+                        right_press = (
+                            (event.pos(), target_path)
+                            if target_path is not None
+                            else None
+                        )
+                        return False
                     if event.button() == QtCore.Qt.MouseButton.LeftButton:
                         scene_press = None
                     coords = _display_coords(event.pos())
@@ -1799,6 +1922,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             "index": spec_index,
                             "start_pos": event.pos(),
                             "grab_offset": (anchor_x - x, anchor_y - y),
+                            "movable": bool(
+                                spec_entries[spec_index].get("movable", True)
+                            ),
                             "active": False,
                         }
                         return True
@@ -1812,11 +1938,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         if coords is not None:
                             x, y = coords
                             offset_x, offset_y = drag_state["grab_offset"]
-                            _move_annotation(
-                                int(drag_state["index"]),
-                                x + offset_x,
-                                y + offset_y,
-                            )
+                            if drag_state["movable"]:
+                                _move_annotation(
+                                    int(drag_state["index"]),
+                                    x + offset_x,
+                                    y + offset_y,
+                                )
                     return True
                 elif event_type == QtCore.QEvent.Type.MouseButtonRelease:
                     if event.button() == QtCore.Qt.MouseButton.LeftButton and drag_state is not None:
@@ -1828,7 +1955,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                         ).manhattanLength()
                         moved = state["active"] or distance > _drag_threshold()
                         coords = _display_coords(event.pos())
-                        if moved and coords is not None:
+                        if moved and coords is not None and state["movable"]:
                             x, y = coords
                             offset_x, offset_y = state["grab_offset"]
                             _move_annotation(
@@ -1867,8 +1994,29 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                             )
                             if callable(reveal_path):
                                 reveal_path(start_path)
+                    if (
+                        event.button() == QtCore.Qt.MouseButton.RightButton
+                        and right_press is not None
+                    ):
+                        start_pos, start_path = right_press
+                        right_press = None
+                        if (
+                            start_path == _annotation_settings_target_at(event.pos())
+                            and (event.pos() - start_pos).manhattanLength()
+                            <= _drag_threshold()
+                        ):
+                            global_pos = widget.mapToGlobal(event.pos())
+                            QtCore.QTimer.singleShot(
+                                0,
+                                lambda path=start_path, pos=global_pos: _show_annotation_settings_menu(
+                                    path, pos
+                                ),
+                            )
                 return False
 
+        self.plotter._sphinxsim_annotation_context_target_at = (
+            _annotation_settings_target_at
+        )
         self._annotation_interaction_filter = PreviewInteractionFilter()
         self.plotter.installEventFilter(self._annotation_interaction_filter)
 
@@ -1879,50 +2027,78 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         resolved_config_path: Path,
         with_particles: bool,
     ) -> bool:
-        if with_particles:
-            return False
-
         payload = {
             "config": config.model_dump(exclude_none=True),
             "config_path": str(resolved_config_path.resolve()),
             "with_particles": with_particles,
         }
         signature = json.dumps(payload, sort_keys=True)
-        unchanged = signature == self.last_signature
+        unchanged = not with_particles and signature == self.last_signature
         self.last_signature = signature
         return unchanged
+
+    def _preview_menu_actions(
+        self,
+    ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
+        return [
+            (
+                "with-geometry",
+                "With geometry",
+                self._preview_from_editor,
+                self._can_preview_config,
+            ),
+            (
+                "with-particles",
+                "With particles",
+                self._generate_particles_from_editor,
+                self._can_generate_particles,
+            ),
+        ]
 
     def _simulation_properties_actions(
         self,
     ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
         return [
             (
-                "preview",
-                "Preview",
-                self._preview_from_editor,
-                self._can_preview_config,
+                "run",
+                "Run",
+                self._run_simulation_from_editor,
+                self._can_run_simulation,
             ),
             (
-                "generate-particles",
-                "Generate particles",
-                self._generate_particles_from_editor,
-                self._can_generate_particles,
-            ),
-            (
-                "initialize-simulation",
-                "Initialize simulation",
+                "initialize-only",
+                "Initialize only",
                 self.initialize_simulation,
                 lambda: self._pending_simulation is not None
-                and not self._pending_initialized,
-            ),
-            (
-                "continue-to-run",
-                "Continue to run",
-                self.continue_to_run,
-                lambda: self._pending_simulation is not None
-                and self._pending_initialized,
+                and not self._pending_initialized
+                and self._pending_simulation_matches_editor(),
             ),
         ]
+
+    def _can_run_simulation(self) -> bool:
+        if not self._can_preview_config():
+            return False
+        if self._active_run_simulation is not None:
+            return False
+        return self._live_run_thread is None or not self._live_run_thread.is_alive()
+
+    def _pending_simulation_matches_editor(self) -> bool:
+        editor = self._json_editor
+        get_config_path = editor.get("config_path") if isinstance(editor, dict) else None
+        if not callable(get_config_path):
+            return False
+        try:
+            config_path = Path(get_config_path()).resolve()
+            config = SimulationConfig.model_validate_json(
+                config_path.read_text(encoding="utf-8")
+            )
+        except (OSError, TypeError, ValueError):
+            return False
+        return (
+            self._animation_config_path is not None
+            and self._animation_config_path.resolve() == config_path
+            and self._animation_config == config
+        )
 
     def _render_menu_actions(
         self,
@@ -2144,6 +2320,38 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             force=True,
         )
 
+    def _run_simulation_from_editor(self) -> int:
+        if not self._can_run_simulation():
+            print(
+                "A simulation is already running or no configuration is available.",
+                file=sys.stderr,
+            )
+            return 1
+        needs_particle_generation = self._pending_simulation is None
+        if (
+            self._pending_simulation is not None
+            and not self._pending_simulation_matches_editor()
+        ):
+            print(
+                "The configuration changed since particle generation; regenerating particles."
+            )
+            needs_particle_generation = True
+        if needs_particle_generation:
+            result = self._generate_particles_from_editor()
+            if result != 0:
+                return result
+            if self._pending_simulation is None:
+                print(
+                    "Particle generation completed without a retained simulation to run.",
+                    file=sys.stderr,
+                )
+                return 1
+        if not self._pending_initialized:
+            result = self.initialize_simulation()
+            if result != 0:
+                return result
+        return self.continue_to_run()
+
     def _capture_camera_state(self) -> dict[str, Any] | None:
         if self.plotter is None:
             return None
@@ -2201,6 +2409,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 config,
                 config_path=resolved_config_path,
                 with_particles=with_particles,
+                preview_actions=self._preview_menu_actions(),
                 simulation_actions=self._simulation_properties_actions(),
                 render_actions=self._render_menu_actions(),
             )
@@ -2315,6 +2524,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     config,
                     config_path=resolved_config_path,
                     with_particles=with_particles,
+                    preview_actions=self._preview_menu_actions(),
                     simulation_actions=self._simulation_properties_actions(),
                     render_actions=self._render_menu_actions(),
                 )

@@ -210,6 +210,15 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.editor.textChanged.connect(self._edited)
         self.editor.tree.setColumnWidth(0, 190)
         self.tabs.addTab(properties, "Properties")
+        self.viewport_runtime = _ShellPreviewRuntime()
+        self.viewport_runtime.plotter = self.viewport
+        self.viewport_runtime._using_background_plotter = True
+        self.viewport_runtime._particle_visibility = self.particle_visibility
+        self.viewport_runtime._json_editor = {
+            "reveal_path": self._reveal_editor_path,
+            "can_reveal": lambda: self.observer is None,
+            "tree": self.editor.tree,
+        }
         self.diff = QtWidgets.QPlainTextEdit()
         self.diff.setReadOnly(True)
         self.diff.setFont(QtGui.QFont("Consolas", 10))
@@ -252,6 +261,28 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.horizontal_split.setStretchFactor(1, 1)
         self.horizontal_split.setSizes([950, 550])
         self.statusBar().showMessage("Preparing workbench…")
+
+    def _reveal_editor_path(self, path_key):
+        if self.observer is not None:
+            return False
+        reveal = self.editor_runtime._json_editor.get("reveal_path")
+        if not callable(reveal):
+            return False
+        self.side_tabs.setCurrentWidget(self.editor_panel)
+        self.tabs.setCurrentIndex(0)
+        revealed = reveal(path_key)
+        if revealed:
+            self.editor.tree.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
+        return revealed
+
+    def _attach_viewport_annotations(self, visualizer):
+        if visualizer is None:
+            return
+        visualizer.particle_visibility = self.particle_visibility
+        self.viewport_runtime._preview_visualizer = visualizer
+        self.viewport_runtime._last_config = getattr(visualizer, "config", None)
+        self.viewport_runtime._last_config_path = getattr(visualizer, "config_path", None)
+        self.viewport_runtime._install_annotation_hover(visualizer)
 
     def _sidebar_changed(self, index):
         if self.side_tabs.widget(index) is self.chat_panel:
@@ -434,6 +465,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
             if camera is not None:
                 self.plotter.camera_position = camera
             self.observer = None
+            self._attach_viewport_annotations(visualizer)
             self.preview_dimension = dimension
             self._set_display("Draft preview • " + Path(snapshot["config_path"]).name)
             self.plotter.render()
@@ -467,6 +499,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
             self.particle_visibility.set_scene(("workflow", workflow_id), None)
             self.preview_requested = False
             self.selection.setCurrentIndex(0)
+            self.viewport_runtime._remove_hover_observer()
             self.plotter.clear()
             self.run_config.clear()
             self.workflow_input.setText(workflow_id)
@@ -510,6 +543,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
             source, self.plotter, self.root, self.particle_visibility
         )
         self.particle_visibility.set_scene(("run", case, output), None)
+        self.viewport_runtime._remove_hover_observer()
         self.preview_requested = False
         with self.document.lock:
             self.document.manual_run_active = True
@@ -572,7 +606,13 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
             pass
         if self.observer:
             try:
+                previous_visualizer = self.observer.visualizer
                 self.observer.tick()
+                if (
+                    self.observer.visualizer is not None
+                    and self.observer.visualizer is not previous_visualizer
+                ):
+                    self._attach_viewport_annotations(self.observer.visualizer)
                 run = self.observer.source.poll()
                 if run:
                     self._set_display(f"{run.label} • {run.status} • {run.config_path.name}")
@@ -624,6 +664,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         if self.chat_server:
             self.chat_server.close()
         self.bridge.close()
+        self.viewport_runtime._remove_hover_observer()
         self.viewport.close()
         event.accept()
 

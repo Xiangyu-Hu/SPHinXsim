@@ -53,6 +53,12 @@ class _ClipboardUpdateReceiver(QtCore.QObject):
 class _SimulationPropertiesDock(QtWidgets.QDockWidget):
     def __init__(self, title: str, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(title, parent)
+        self._preview_menu = QtWidgets.QMenu(self.window())
+        self._preview_menu.setObjectName("sphinxsim-preview-menu")
+        self._preview_menu.aboutToShow.connect(self._update_preview_actions)
+        self._preview_actions: list[
+            tuple[QtWidgets.QAction, Callable[[], bool]]
+        ] = []
         self._simulation_menu = QtWidgets.QMenu(self.window())
         self._simulation_menu.setObjectName("sphinxsim-simulation-properties-menu")
         self._simulation_menu.aboutToShow.connect(self._update_simulation_actions)
@@ -67,13 +73,30 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
         ] = []
         self._editor_content: QtWidgets.QWidget | None = None
         self._simulation_row: QtWidgets.QWidget | None = None
+        self._preview_button: QtWidgets.QToolButton | None = None
         self._simulation_button: QtWidgets.QToolButton | None = None
         self._render_button: QtWidgets.QToolButton | None = None
 
     def set_editor_content(self, content: QtWidgets.QWidget) -> None:
         self._editor_content = content
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
+
+    def set_preview_actions(
+        self,
+        actions: list[tuple[str, str, Callable[[], Any], Callable[[], bool]]],
+    ) -> None:
+        self._preview_menu.clear()
+        self._preview_actions.clear()
+        for action_id, label, callback, enabled in actions:
+            action = self._preview_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-preview-{action_id}")
+            action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
+            self._preview_actions.append((action, enabled))
+        if self._preview_actions or self._simulation_actions or self._render_actions:
+            self._install_simulation_button()
+        elif self._simulation_row is not None:
+            self._simulation_row.hide()
 
     def set_simulation_actions(
         self,
@@ -86,7 +109,7 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             action.setObjectName(f"sphinxsim-simulation-{action_id}")
             action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
             self._simulation_actions.append((action, enabled))
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
         elif self._simulation_row is not None:
             self._simulation_row.hide()
@@ -102,7 +125,7 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             action.setObjectName(f"sphinxsim-render-{action_id}")
             action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
             self._render_actions.append((action, enabled))
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
         elif self._simulation_row is not None:
             self._simulation_row.hide()
@@ -123,9 +146,18 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             layout = QtWidgets.QHBoxLayout(row)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(6)
+            preview_btn = QtWidgets.QToolButton(row)
+            preview_btn.setObjectName("sphinxsim-preview-menu-button")
+            preview_btn.setText("Preview ▾")
+            preview_btn.setStyleSheet(button_style)
+            preview_btn.clicked.connect(
+                lambda: self._preview_menu.popup(
+                    preview_btn.mapToGlobal(QtCore.QPoint(0, preview_btn.height()))
+                )
+            )
             button = QtWidgets.QToolButton(row)
             button.setObjectName("sphinxsim-simulation-menu-button")
-            button.setText("Simulation ▾")
+            button.setText("Run Simulation ▾")
             button.setStyleSheet(button_style)
             button.clicked.connect(
                 lambda: self._simulation_menu.popup(
@@ -141,18 +173,26 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
                     render_btn.mapToGlobal(QtCore.QPoint(0, render_btn.height()))
                 )
             )
+            layout.addWidget(preview_btn, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addWidget(button, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addWidget(render_btn, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addStretch(1)
             self._editor_content.layout().insertWidget(0, row)
             self._simulation_row = row
+            self._preview_button = preview_btn
             self._simulation_button = button
             self._render_button = render_btn
+        if self._preview_button is not None:
+            self._preview_button.setVisible(bool(self._preview_actions))
         if self._simulation_button is not None:
             self._simulation_button.setVisible(bool(self._simulation_actions))
         if self._render_button is not None:
             self._render_button.setVisible(bool(self._render_actions))
         self._simulation_row.show()
+
+    def _update_preview_actions(self) -> None:
+        for action, enabled in self._preview_actions:
+            action.setEnabled(enabled())
 
     def _update_simulation_actions(self) -> None:
         for action, enabled in self._simulation_actions:
@@ -562,6 +602,9 @@ class JsonEditorMixin:
         *,
         config_path: Path,
         with_particles: bool,
+        preview_actions: list[
+            tuple[str, str, Callable[[], Any], Callable[[], bool]]
+        ] | None = None,
         simulation_actions: list[
             tuple[str, str, Callable[[], Any], Callable[[], bool]]
         ] | None = None,
@@ -578,6 +621,9 @@ class JsonEditorMixin:
             return True
 
         if self._json_editor is not None:
+            set_preview_actions = self._json_editor.get("set_preview_actions")
+            if preview_actions is not None and callable(set_preview_actions):
+                set_preview_actions(preview_actions)
             set_simulation_actions = self._json_editor.get("set_simulation_actions")
             if simulation_actions is not None and callable(set_simulation_actions):
                 set_simulation_actions(simulation_actions)
@@ -614,6 +660,8 @@ class JsonEditorMixin:
 
         editor_host = getattr(self, "json_editor_host", None)
         dock = _SimulationPropertiesDock("Simulation Properties", app_window)
+        if preview_actions is not None:
+            dock.set_preview_actions(preview_actions)
         if simulation_actions is not None:
             dock.set_simulation_actions(simulation_actions)
         if render_actions is not None:
@@ -1738,6 +1786,7 @@ class JsonEditorMixin:
             "settings_actions": settings_actions,
             "settings_menu": settings_menu,
             "settings_property_menu": settings_property_menu,
+            "set_preview_actions": dock.set_preview_actions,
             "set_simulation_actions": dock.set_simulation_actions,
             "set_render_actions": dock.set_render_actions,
             "config_path": lambda: editor_state["config_path"],

@@ -45,11 +45,12 @@ sphinxsim preview path/to/config.json --screenshot preview.png
 
 Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when `gravity` is configured.
 
-In the Qt-backed shell Preview and desktop session:
+In the Qt-backed shell Preview, desktop session, and Workbench:
 
 * Hovering an annotation enlarges it.
-* Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). *(These annotation-to-tree links are not currently connected in the Workbench.)*
-* Clicking a rendered shape or oriented box also reveals and selects its corresponding JSON entry, expanding collapsed ancestors as needed.
+* Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed; in Workbench, switches to **JSON Editor → Properties** during draft preview).
+* Right-clicking a gravity, oriented-box, or observer annotation (or its 3D arrow, box, or observer points) opens a context menu summarizing its settings and providing **Edit in JSON editor** to jump to its configuration entry.
+* Clicking a rendered shape, oriented box, gravity arrow, or observer point also reveals and selects its corresponding JSON entry, expanding collapsed ancestors as needed.
 * Drag a label to reposition it within the projected bounds of its annotated object. Position is retained when the same preview is rebuilt. Labels associated with a body, shape, or region follow that item's toggle in the view's **Visibility** context menu. The JSON editor does not provide per-actor visibility controls.
 
 ## Composite surfaces and offset references
@@ -199,10 +200,12 @@ Both the Qt-backed shell Preview (**Simulation Properties** dock) and [AI Workbe
 
 In the shell Preview dock, two action menus sit above the tree:
 
-* **Simulation ▾**: **Preview** displays the configuration geometry;
-  **Generate particles** builds and displays particles; **Initialize
-  simulation** builds and initializes the retained solver state; **Continue to
-  run** starts that initialized simulation.
+* **Preview ▾**: **With geometry** displays the configuration geometry;
+  **With particles** generates and displays particles.
+* **Run Simulation ▾**: **Run** generates particles when there is no matching
+  retained simulation, initializes only if needed, then starts the simulation;
+  **Initialize only** builds and initializes the retained solver state. Use
+  **Run** again to start an initialized simulation.
 * **Render ▾**: **Render with Cycles…**, **Render fluid surface with Cycles…**, **Export Cycles scene bundle…** (capturing the live camera, hidden bodies, clip planes, active `Color by` field, palette, and rescale range).
 
 Replay is controlled separately from the Simulation menu. Once simulation

@@ -1011,6 +1011,8 @@ class JsonEditorMixin:
                         widget = tree.itemWidget(item, column)
                         if widget is not None:
                             tree.removeItemWidget(item, column)
+                            widget.hide()
+                            widget.deleteLater()
                     iterator += 1
 
             detach_item_widgets()

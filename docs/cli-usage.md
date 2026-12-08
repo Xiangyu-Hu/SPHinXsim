@@ -38,7 +38,7 @@ sphinxsim results case.json --output-dir runs/run_01 --screenshot final.png --co
 
 ```bash
 sphinxsim shell
-# Or load a configuration immediately on startup:
+# Or load a configuration and open its preview immediately in an interactive terminal:
 sphinxsim shell path/to/config.json --root /workspace
 ```
 
@@ -150,7 +150,7 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 
 | Shell Command | Behavior |
 | --- | --- |
-| `load FILE` | Load and validate a configuration file into the shell session. |
+| `load FILE` | Load and validate a configuration file; in an interactive terminal, immediately open or update its persistent preview and JSON editor. |
 | `undo` | Alias for `restore` on the currently loaded file. |
 | `run --detach` | Submit a detached job and save its reference to `.sphinxsim/last-job.json` (used as default by `job ...` in shell mode). |
 | `run --with-animation` | Run particle generation (`preview --with-particles`), `initialize-simulation`, and `continue-to-run` with live 75 ms VTP polling. |

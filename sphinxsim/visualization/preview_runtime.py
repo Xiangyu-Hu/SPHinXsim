@@ -176,6 +176,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_shape_bounds: dict[str, Any] | None = None
         self._last_config: SimulationConfig | None = None
         self._last_config_path: Path | None = None
+        self._preview_refresh_cancelled = False
 
     def _reset_preview_state(self) -> None:
         """Forget all state associated with a closed preview window."""
@@ -212,6 +213,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_shape_bounds = None
         self._last_config = None
         self._last_config_path = None
+        self._preview_refresh_cancelled = False
         self._annotation_ui_state.clear()
         self._annotation_ui_state_path = None
 
@@ -2393,6 +2395,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         with_particles: bool,
         force: bool = False,
     ) -> int:
+        self._preview_refresh_cancelled = False
         resolved_config_path = Path(resolved_config_path).resolve()
         try:
             import pyvista as pv  # noqa: F401
@@ -2414,6 +2417,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 render_actions=self._render_menu_actions(),
             )
             if not editor_refreshed:
+                self._preview_refresh_cancelled = True
                 print("Preview canceled; unapplied editor changes were preserved.")
                 return 0
         unchanged = self._is_unchanged(

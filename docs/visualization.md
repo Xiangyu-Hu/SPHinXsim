@@ -197,6 +197,8 @@ sphinxsim> plot                       # opens recorded .dat series beside the sp
 ## JSON Editor Menus
 
 Both the Qt-backed shell Preview (**Simulation Properties** dock) and [AI Workbench](workbench.md) provide a searchable **Setting / Value** property tree.
+Observer positions are editable as bracketed vectors, such as `[0.1, 0.2]`;
+the enclosing positions list can still contain multiple points.
 
 In the shell Preview dock, two action menus sit above the tree:
 

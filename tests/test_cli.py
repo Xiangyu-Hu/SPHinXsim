@@ -248,6 +248,75 @@ class TestJsonEditorListItems:
 
         assert item == {"variable": {"real_type": "Pressure"}, "value": 0.0}
 
+    @pytest.mark.parametrize("dimension", [2, 3])
+    def test_observer_positions_are_editable_vectors(self, tmp_path, monkeypatch, dimension):
+        pytest.importorskip("qtpy")
+        from qtpy import QtWidgets
+        from sphinxsim import cli as cli_mod
+
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        data = _valid_data() if dimension == 2 else _valid_3d_data()
+        data["observers"][0]["positions"] = []
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(data), encoding="utf-8")
+        from sphinxsim.json_editor import JsonPropertyEditor
+
+        workbench = JsonPropertyEditor()
+        workbench.set_text(json.dumps(data), config_path=config_path)
+        positions = ("observers", 0, "positions")
+        workbench.tree.setCurrentItem(workbench._items[positions])
+        workbench.buttons["Add"].click()
+        position = (*positions, 0)
+        assert workbench._fields[position].text() == json.dumps([0.0] * dimension)
+        workbench._fields[position].setText(json.dumps([0.2] * dimension))
+        assert workbench.validate_config().observers[0].positions == [[0.2] * dimension]
+        workbench.revert()
+        assert json.loads(workbench.text())["observers"][0]["positions"] == [[0.0] * dimension]
+        workbench.close()
+
+        window = QtWidgets.QMainWindow()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = type("FakePlotter", (), {"app_window": window})()
+        updates = []
+        runtime.show_or_update = lambda config, **kwargs: updates.append(config) or 0
+        assert runtime._install_json_editor(
+            sphinxsim.SimulationConfig.model_validate(data),
+            config_path=config_path,
+            with_particles=False,
+        )
+        editor = runtime._json_editor
+        content = editor["widget"]
+        editor["tree"].setCurrentItem(content._items[positions])
+        editor["context_actions"]["add"].trigger()
+        app.processEvents()
+        assert editor["payload"]()["observers"][0]["positions"] == [[0.0] * dimension]
+        assert isinstance(content._fields[position], QtWidgets.QLineEdit)
+        assert content._items[position].childCount() == 0
+        editor["tree"].setCurrentItem(content._items[position])
+        editor["context_actions"]["duplicate"].trigger()
+        app.processEvents()
+        editor["tree"].setCurrentItem(content._items[position])
+        QtWidgets.QApplication.clipboard().setText("[0.1]")
+        editor["value_actions"]["paste"].trigger()
+        assert "expected a vector" in editor["status"].text()
+        content._fields[position].setText("[0.1]")
+        editor["shortcut"].activated.emit()
+        assert not updates
+        assert json.loads(config_path.read_text(encoding="utf-8"))["observers"][0][
+            "positions"
+        ] == []
+        vector = [0.1] * dimension
+        content._fields[position].setText(json.dumps(vector))
+        editor["shortcut"].activated.emit()
+        assert json.loads(config_path.read_text(encoding="utf-8"))["observers"][0][
+            "positions"
+        ] == [vector, [0.0] * dimension]
+        assert len(updates) == 1
+        runtime.close()
+        window.close()
+        app.processEvents()
+
     def test_editor_preserves_sparse_dambreak_json_and_hides_nulls(
         self, tmp_path, monkeypatch
     ):

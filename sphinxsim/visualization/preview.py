@@ -100,6 +100,22 @@ def _particle_label(body_name: str) -> str:
     return body_name
 
 
+def _ordered_body_names(
+    config: "SimulationConfig", body_names: set[str]
+) -> list[str]:
+    configured_bodies = [
+        *config.fluid_bodies,
+        *config.solid_bodies,
+        *config.continuum_bodies,
+    ]
+    ordered_names = [
+        body.name for body in configured_bodies if body.name in body_names
+    ]
+    known_names = {body.name for body in configured_bodies}
+    ordered_names.extend(sorted(body_names - known_names))
+    return ordered_names
+
+
 def _oriented_box_direction(
     ob: "OrientedBoxConfig", config: "SimulationConfig"
 ) -> tuple[float, float, float] | None:
@@ -224,18 +240,18 @@ def _legend_entries_for_config(
     """Return name-and-colour legend entries in configured body order."""
     entries: list[tuple[str, tuple[float, float, float]]] = []
     seen: set[tuple[str, tuple[float, float, float]]] = set()
-    configured_bodies = [
-        *config.fluid_bodies,
-        *config.solid_bodies,
-        *config.continuum_bodies,
-    ]
     particle_names = particle_body_names or set()
-    ordered_names = [
-        body.name for body in configured_bodies
-        if not particle_names or body.name in particle_names
-    ]
-    known_names = {body.name for body in configured_bodies}
-    ordered_names.extend(sorted(particle_names - known_names))
+    configured_names = {
+        body.name
+        for body in (
+            *config.fluid_bodies,
+            *config.solid_bodies,
+            *config.continuum_bodies,
+        )
+    }
+    ordered_names = _ordered_body_names(
+        config, particle_names if particle_names else configured_names
+    )
 
     for body_name in ordered_names:
         label = _particle_label(body_name) if particle_names else body_name

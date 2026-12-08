@@ -850,6 +850,61 @@ class TestPreviewLegend:
         assert set(labels) == expected_names
         assert len(labels) == len(expected_names)
 
+    def test_particle_legend_colours_and_hit_testing_follow_configured_order(
+        self, fluid_config
+    ):
+        from sphinxsim.visualization.particle_visibility import ParticleVisibility
+        from sphinxsim.visualization.preview import (
+            _body_colour,
+            _ordered_body_names,
+        )
+
+        config = fluid_config
+
+        class Coordinate:
+            def __init__(self, value):
+                self.value = value
+
+            def GetComputedDoubleDisplayValue(self, _renderer):
+                return self.value
+
+        class Legend:
+            def __init__(self):
+                self.colours = {}
+
+            def GetPositionCoordinate(self):
+                return Coordinate((0.0, 0.0))
+
+            def GetPosition2Coordinate(self):
+                return Coordinate((100.0, 100.0))
+
+            def GetPadding(self):
+                return 0.0
+
+            def SetEntryColor(self, index, *colour):
+                self.colours[index] = colour
+
+        controller = ParticleVisibility(MagicMock())
+        controller.config = config
+        controller.bodies = {"WallBoundary", "WaterBody"}
+        controller.hidden.add("WallBoundary")
+        controller.legend = Legend()
+
+        ordered_names = _ordered_body_names(config, controller.bodies)
+        assert ordered_names == ["WaterBody", "WallBoundary"]
+
+        controller._update_legend_colours()
+        assert controller.legend.colours[0] == _body_colour("WaterBody", config)
+        assert controller.legend.colours[1] == pytest.approx(
+            tuple(
+                component * 0.75
+                for component in _body_colour("WallBoundary", config)
+            )
+        )
+
+        assert controller.body_at(50.0, 75.0) == "WaterBody"
+        assert controller.body_at(50.0, 25.0) == "WallBoundary"
+
     def test_multiple_fluid_bodies_have_distinct_render_and_legend_colours(
         self, fluid_config, tmp_path
     ):

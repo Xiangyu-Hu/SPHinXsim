@@ -1654,10 +1654,12 @@ class ParticleVisibility:
         self._update_legend_colours()
 
     def _update_legend_colours(self) -> None:
-        from sphinxsim.visualization.preview import _body_colour
+        from sphinxsim.visualization.preview import _body_colour, _ordered_body_names
 
         if self.legend is not None:
-            for index, body in enumerate(sorted(self.bodies)):
+            for index, body in enumerate(
+                _ordered_body_names(self.config, self.bodies)
+            ):
                 colour = _body_colour(body, self.config)
                 scale = 1.0 if self._particles_visible(body) else 0.75
                 self.legend.SetEntryColor(index, *(component * scale for component in colour))
@@ -1676,7 +1678,9 @@ class ParticleVisibility:
         top -= padding
         if not (left <= x <= right and bottom <= y <= top) or top <= bottom:
             return None
-        names = sorted(self.bodies)
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        names = _ordered_body_names(self.config, self.bodies)
         index = min(int((top - y) * len(names) / (top - bottom)), len(names) - 1)
         return names[index]
 

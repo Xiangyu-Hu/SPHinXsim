@@ -37,8 +37,18 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
         left, bottom = controller.legend.GetPositionCoordinate().GetComputedDisplayValue(renderer)
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDisplayValue(renderer)
         height = before.shape[0]
-        second_row = np.s_[height - (top + bottom) // 2:height - bottom, left:right]
-        assert np.array_equal(before[second_row], after[second_row])
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        names = _ordered_body_names(config, controller.bodies)
+        unchanged_index = names.index("WallBoundary")
+        row_height = (top - bottom) / len(names)
+        row_top = top - unchanged_index * row_height
+        row_bottom = row_top - row_height
+        row = np.s_[
+            max(0, int(height - row_top)):min(height, int(height - row_bottom)),
+            int(left):int(right),
+        ]
+        assert np.array_equal(before[row], after[row])
     finally:
         plotter.close()
 
@@ -289,9 +299,19 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
         x = (left + right) / 2
         y = top - (top - bottom) / 4
-        assert controller.body_at(x, y) == "GranularBody"
-        assert controller.body_at(x, bottom + (top - bottom) / 4) == "WallBoundary"
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        ordered_bodies = _ordered_body_names(config, controller.bodies)
+        granular_legend_index = ordered_bodies.index("GranularBody")
+        assert controller.body_at(x, y) == ordered_bodies[0]
+        assert controller.body_at(
+            x, bottom + (top - bottom) / 4
+        ) == ordered_bodies[-1]
         assert controller.body_at(left - 1, y) is None
+        y = top - (top - bottom) * (
+            granular_legend_index + 0.5
+        ) / len(ordered_bodies)
+        assert controller.body_at(x, y) == "GranularBody"
         width, height = plotter.render_window.GetSize()
         pos = QtCore.QPoint(round(x * plotter.width() / width),
                             round((height - y) * plotter.height() / height))
@@ -379,7 +399,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert "background: #202329" in dialog_styles[0]
         assert controller.clip_normals["GranularBody"] == (0.0, 0.0, 1.0)
         legend = controller.legend
-        initial_colour = legend.GetEntryColor(0)
+        initial_colour = legend.GetEntryColor(granular_legend_index)
         text = [legend.GetEntryString(i) for i in range(2)]
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -390,7 +410,9 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert second.GetVisibility()
         assert controller.legend is legend
         assert [legend.GetEntryString(i) for i in range(2)] == text
-        assert legend.GetEntryColor(0) == pytest.approx(tuple(c * 0.75 for c in initial_colour))
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            tuple(c * 0.75 for c in initial_colour)
+        )
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -398,7 +420,9 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert not action.isChecked()
         action.trigger()
         assert first.GetVisibility()
-        assert legend.GetEntryColor(0) == pytest.approx(initial_colour)
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            initial_colour
+        )
         event_filter.menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)

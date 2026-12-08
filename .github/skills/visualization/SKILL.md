@@ -146,6 +146,10 @@ Design rule:
   current-range rescaling pools finite data extrema across matching bodies
   (vector magnitudes for vectors), not the current mapper range or scaling
   reference.
+- Keep particle legend entries, swatch-color updates, and row hit-testing on
+  the same configured-body order helper (fluids, solids, then continuum
+  bodies); do not independently sort those body names. Test mixed-category,
+  non-alphabetical configurations in both headless and desktop coverage.
 - In the persistent shell preview, use the resolved config path as the scene
   identity for particle display choices. Rebuilding or editing the config at
   that path must not reset particle controls; switching paths starts a new

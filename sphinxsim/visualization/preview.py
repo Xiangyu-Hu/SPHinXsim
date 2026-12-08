@@ -221,28 +221,18 @@ def _legend_entries_for_config(
     config: "SimulationConfig",
     particle_body_names: set[str] | None = None,
 ) -> list[tuple[str, tuple[float, float, float]]]:
-    """Return semantic legend entries for the bodies currently displayed.
-
-    The legend must describe the validated configuration rather than infer a
-    material class from a colour. In particular, a fluid body with material
-    type ``weakly_compressible_fluid`` is not a granular body.
-    """
-    from sphinxsim.visualization.annotations import collect_preview_body_information
-
+    """Return one name-and-colour legend entry for each displayed body."""
     entries: list[tuple[str, tuple[float, float, float]]] = []
     seen: set[tuple[str, tuple[float, float, float]]] = set()
 
     if not particle_body_names:
-        for info in collect_preview_body_information(config):
-            body_type = str(info.get("body_type", ""))
-            material_model = str(info.get("material_model") or "Material")
-            if body_type == "Fluid body" and len(config.fluid_bodies) > 1:
-                label = str(info["name"])
-                colour = _body_colour(label, config)
-            else:
-                label = material_model
-                colour = _FLUID_COLOUR if body_type == "Fluid body" else _CONTINUUM_COLOUR
-            key = (label, colour)
+        configured_bodies = [
+            *config.fluid_bodies,
+            *config.solid_bodies,
+            *config.continuum_bodies,
+        ]
+        for body in configured_bodies:
+            key = (body.name, _body_colour(body.name, config))
             if key not in seen:
                 entries.append(key)
                 seen.add(key)
@@ -253,9 +243,6 @@ def _legend_entries_for_config(
         if key not in seen:
             entries.append(key)
             seen.add(key)
-
-    if not particle_body_names and config.solid_bodies:
-        entries.append(("Solid", _SOLID_COLOUR))
 
     return entries
 

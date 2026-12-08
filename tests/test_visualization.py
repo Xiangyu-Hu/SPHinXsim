@@ -836,15 +836,19 @@ class TestPreviewMaterialInformation:
 
 
 class TestPreviewLegend:
-    def test_fluid_legend_uses_material_model_not_granular_label(self, fluid_config):
+    def test_geometry_legend_names_each_configured_body(self, fluid_config):
         from sphinxsim.visualization.preview import _legend_entries_for_config
 
         entries = _legend_entries_for_config(fluid_config)
         labels = [label for label, _ in entries]
 
-        assert "Weakly compressible fluid" in labels
-        assert "Granular material" not in labels
-        assert "Solid" in labels
+        expected_names = {
+            *(body.name for body in fluid_config.fluid_bodies),
+            *(body.name for body in fluid_config.solid_bodies),
+            *(body.name for body in fluid_config.continuum_bodies),
+        }
+        assert set(labels) == expected_names
+        assert len(labels) == len(expected_names)
 
     def test_multiple_fluid_bodies_have_distinct_render_and_legend_colours(
         self, fluid_config, tmp_path

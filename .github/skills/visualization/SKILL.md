@@ -194,6 +194,10 @@ Design rule:
   a completed simulation. Plain replay is available after a continued run ends,
   even if the solver failed, so partial snapshots can be inspected. Both read
   the shared output directory, which can contain older files of the same kind.
+- Show replay controls during automatic relaxation playback. Keep their mode
+  selector in sync with shell replay commands; disable unavailable sequences
+  and pause and show the first step when switching in the GUI. A GUI switch
+  must not discard the retained simulation or interrupt a running solver.
 - Other shell commands release the retained simulation and delete its temporary
   runtime config. Replacing a preview also releases the previous simulation
   and config before adopting a newly generated one.

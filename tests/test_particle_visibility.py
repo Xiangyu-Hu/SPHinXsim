@@ -1122,6 +1122,85 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
         off_plotter.close()
 
 
+def test_replay_mode_selector_switches_paused_sequences(tmp_path):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(960, 620), auto_update=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    runtime._animation_output_dir = tmp_path
+    runtime._animation_particle_body_names = {"GranularBody"}
+    pending = MagicMock()
+    runtime._pending_simulation = pending
+    mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
+    for filename in ("GranularBody_ite_1.vtp", "GranularBody_0.vtp"):
+        mesh.save(str(tmp_path / filename))
+
+    try:
+        assert runtime.replay_animation(relaxation=True, _automatic=True) == 0
+        app.processEvents()
+        toolbar = runtime._replay_toolbar
+        assert toolbar is not None and toolbar.isVisible()
+        mode = toolbar.findChild(QtWidgets.QComboBox, "sphinxsim-replay-mode")
+        assert mode.currentText() == "Particle relaxation"
+        assert not mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+        assert runtime._live_replay_mode
+        assert runtime._pending_simulation is pending
+
+        runtime._animation_run_completed = True
+        simulation_snapshot = tmp_path / "GranularBody_0.vtp"
+        simulation_snapshot.unlink()
+        assert runtime.replay_animation(relaxation=True, _autoplay=False) == 0
+        assert not mode.model().item(0).isEnabled()
+        mesh.save(str(simulation_snapshot))
+        assert runtime.replay_animation() == 0
+        assert mode.currentText() == "Simulation"
+        assert mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+
+        mode.setCurrentIndex(1)
+        assert runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_ite_1.vtp"
+        assert runtime._pending_simulation is pending
+
+        mode.setCurrentIndex(0)
+        assert not runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_0.vtp"
+
+        runtime._live_run_thread = MagicMock()
+        runtime._live_run_thread.is_alive.return_value = True
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not mode.isEnabled()
+        assert not runtime._replay_relaxation
+        runtime._live_run_thread = None
+        runtime._sync_replay_toolbar_ui()
+
+        (tmp_path / "GranularBody_ite_1.vtp").unlink()
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not runtime._live_replay_mode
+        assert not mode.model().item(1).isEnabled()
+        assert "Replay unavailable" in plotter.app_window.statusBar().currentMessage()
+    finally:
+        runtime._stop_live_refresh()
+        plotter.close()
+        app.processEvents()
+
+
 def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):
     np = pytest.importorskip("numpy")
     pv = pytest.importorskip("pyvista")

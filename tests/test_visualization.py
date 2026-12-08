@@ -2287,6 +2287,36 @@ class TestShellPreview:
         show_time_series.assert_called_once_with(tmp_path, activate=False)
         assert runtime._live_run_thread is None
 
+    def test_finished_run_offers_relaxation_if_simulation_snapshots_are_missing(
+        self, tmp_path
+    ):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        (tmp_path / "WaterBody_ite_1.vtp").touch()
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(runtime, "replay_animation", return_value=0) as replay:
+            runtime._refresh_live_particles()
+
+        replay.assert_called_once_with(relaxation=True, _autoplay=False)
+
     def test_shell_runtime_skips_time_series_when_no_dat_files_exist(self, tmp_path):
         from sphinxsim import cli as cli_mod
 
@@ -2844,7 +2874,8 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                  "qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTimer=lambda: timer)),
              }), \
              patch.object(runtime, "_install_json_editor", return_value=True), \
-             patch.object(runtime, "_install_annotation_hover"):
+             patch.object(runtime, "_install_annotation_hover"), \
+             patch.object(runtime, "_ensure_replay_toolbar") as ensure_toolbar:
             assert runtime.show_or_update(
                 fluid_config, resolved_config_path=tmp_path / "case.json", with_particles=True
             ) == 0
@@ -2854,6 +2885,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         assert runtime._live_replay_mode
         assert runtime._live_playback_queue[0][1]["WaterBody"].name == "WaterBody_ite_1.vtp"
         timer.start.assert_called_once()
+        ensure_toolbar.assert_called_once_with()
 
     def test_relaxation_replay_reports_missing_snapshots(self, tmp_path, capsys):
         from sphinxsim import cli as cli_mod

@@ -886,8 +886,8 @@ class TestPreviewLegend:
             config, {"WaterBody", "AirBody"}
         )
         assert particle_entries == [
-            ("AirBody", air_colour),
             ("WaterBody", water_colour),
+            ("AirBody", air_colour),
         ]
 
         visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)

@@ -111,12 +111,13 @@ auxiliary shape and oriented box. Hiding an item also hides its associated
 in-scene annotations. Construction-only inputs are initially hidden when a
 final body uses them; they remain available in the menu. Plain PyVista windows
 provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. The legend names each fluid, solid, and continuum body;
-body colors still follow their existing visual categories. When particle
+interactive controls. The legend names each fluid, solid, and continuum body
+in category order, preserving each category's configuration order; body colors
+still follow their existing visual categories. Particle-mode entries use the
+same body order for the bodies with generated particles. When particle
 snapshots are displayed, geometry surfaces start hidden but remain available in
-the menu to turn on individually. Particle legend entries use the body name;
-right-click a body entry to toggle its particles and independently enable that
-body's geometry.
+the menu to turn on individually. Right-click a body entry to toggle its
+particles and independently enable that body's geometry.
 
 Refreshing the same resolved configuration path in the persistent shell preserves
 camera and display choices by stable shape, region, and body name, including

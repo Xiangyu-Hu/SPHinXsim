@@ -221,25 +221,25 @@ def _legend_entries_for_config(
     config: "SimulationConfig",
     particle_body_names: set[str] | None = None,
 ) -> list[tuple[str, tuple[float, float, float]]]:
-    """Return one name-and-colour legend entry for each displayed body."""
+    """Return name-and-colour legend entries in configured body order."""
     entries: list[tuple[str, tuple[float, float, float]]] = []
     seen: set[tuple[str, tuple[float, float, float]]] = set()
+    configured_bodies = [
+        *config.fluid_bodies,
+        *config.solid_bodies,
+        *config.continuum_bodies,
+    ]
+    particle_names = particle_body_names or set()
+    ordered_names = [
+        body.name for body in configured_bodies
+        if not particle_names or body.name in particle_names
+    ]
+    known_names = {body.name for body in configured_bodies}
+    ordered_names.extend(sorted(particle_names - known_names))
 
-    if not particle_body_names:
-        configured_bodies = [
-            *config.fluid_bodies,
-            *config.solid_bodies,
-            *config.continuum_bodies,
-        ]
-        for body in configured_bodies:
-            key = (body.name, _body_colour(body.name, config))
-            if key not in seen:
-                entries.append(key)
-                seen.add(key)
-
-    for body_name in sorted(particle_body_names or set()):
-        colour = _body_colour(body_name, config)
-        key = (_particle_label(body_name), colour)
+    for body_name in ordered_names:
+        label = _particle_label(body_name) if particle_names else body_name
+        key = (label, _body_colour(body_name, config))
         if key not in seen:
             entries.append(key)
             seen.add(key)

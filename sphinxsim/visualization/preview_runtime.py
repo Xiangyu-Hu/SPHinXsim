@@ -150,6 +150,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_index: int = -1
         self._replay_loop = False
         self._replay_relaxation = False
+        self._replay_available_modes: set[bool] = set()
         self._replay_toolbar: Any | None = None
         self._replay_ui: dict[str, Any] | None = None
         self._time_series_toolbar_visibility: dict[Any, bool] | None = None
@@ -176,6 +177,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_shape_bounds: dict[str, Any] | None = None
         self._last_config: SimulationConfig | None = None
         self._last_config_path: Path | None = None
+        self._preview_refresh_cancelled = False
 
     def _reset_preview_state(self) -> None:
         """Forget all state associated with a closed preview window."""
@@ -197,6 +199,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_index = -1
         self._replay_loop = False
         self._replay_relaxation = False
+        self._replay_available_modes.clear()
         self._particle_time_display = None
         self._json_editor = None
         self._preview_visualizer = None
@@ -212,6 +215,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_shape_bounds = None
         self._last_config = None
         self._last_config_path = None
+        self._preview_refresh_cancelled = False
         self._annotation_ui_state.clear()
         self._annotation_ui_state_path = None
 
@@ -747,6 +751,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 "QToolBar#sphinxsim-replay-toolbar QSpinBox { "
                 "min-height: 22px; min-width: 84px; padding: 1px 6px; "
                 "background: #181a1f; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
+                "QToolBar#sphinxsim-replay-toolbar QComboBox { "
+                "min-height: 22px; padding: 1px 6px; "
+                "background: #181a1f; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
+                "QToolBar#sphinxsim-replay-toolbar QComboBox QAbstractItemView { "
+                "background: #181a1f; color: #f0f2f5; selection-background-color: #315f8c; }"
                 "QToolBar#sphinxsim-replay-toolbar QSlider::groove:horizontal { "
                 "height: 6px; background: #15171c; border: 1px solid #3b4049; border-radius: 3px; }"
                 "QToolBar#sphinxsim-replay-toolbar QSlider::sub-page:horizontal { "
@@ -756,9 +765,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 "border: 1px solid #5794cf; border-radius: 6px; }"
             )
 
-            mode_label = QtWidgets.QLabel("Replay:", toolbar)
-            mode_label.setObjectName("sphinxsim-replay-mode-label")
-            toolbar.addWidget(mode_label)
+            mode = QtWidgets.QComboBox(toolbar)
+            mode.setObjectName("sphinxsim-replay-mode")
+            mode.setToolTip("Choose which particle snapshots to replay")
+            mode.addItem("Simulation", False)
+            mode.addItem("Particle relaxation", True)
+            mode.currentIndexChanged.connect(self._select_replay_mode)
+            toolbar.addWidget(mode)
 
             def _make_btn(
                 obj_name: str,
@@ -840,7 +853,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             app_window.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
             self._replay_toolbar = toolbar
             self._replay_ui = {
-                "mode_label": mode_label,
+                "mode": mode,
                 "first": first_btn,
                 "prev": prev_btn,
                 "play": play_btn,
@@ -883,7 +896,21 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         playing = bool(self._live_replay_mode)
 
         ui = self._replay_ui
-        ui["mode_label"].setText("Relaxation:" if self._replay_relaxation else "Replay:")
+        mode = ui["mode"]
+        with QtCore.QSignalBlocker(mode):
+            mode.setCurrentIndex(1 if self._replay_relaxation else 0)
+        running = self._live_run_thread is not None and self._live_run_thread.is_alive()
+        mode.setEnabled(not running)
+        for index, relaxation in enumerate((False, True)):
+            item = mode.model().item(index)
+            available = relaxation in self._replay_available_modes
+            item.setEnabled(available and not running)
+            item.setToolTip(
+                "" if available else (
+                    "No relaxation snapshots available" if relaxation
+                    else "Simulation replay requires a completed run and snapshots"
+                )
+            )
         ui["first"].setEnabled(total > 0 and (not has_frame or cur_idx > 0))
         ui["prev"].setEnabled(total > 0 and cur_idx > 0)
         ui["play"].setEnabled(total > 0)
@@ -916,6 +943,26 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             ui["info"].setText(f"({prefix} {seq_str})")
         else:
             ui["info"].setText("")
+
+    def _select_replay_mode(self, index: int) -> None:
+        if self._replay_ui is None or index not in (0, 1):
+            return
+        relaxation = index == 1
+        if relaxation == self._replay_relaxation:
+            return
+        if self._live_run_thread is not None and self._live_run_thread.is_alive():
+            self._sync_replay_toolbar_ui()
+            return
+        self.replay_pause()
+        if self.replay_animation(relaxation=relaxation, _autoplay=False) != 0:
+            self._sync_replay_toolbar_ui()
+            window = getattr(self.plotter, "app_window", None)
+            if window is not None:
+                window.statusBar().showMessage(
+                    "Replay unavailable; check the shell for details.", 5000
+                )
+            return
+        self.replay_go_to_step(0)
 
     def replay_pause(self) -> None:
         """Pause active replay playback while keeping the current frame and controls."""
@@ -1031,7 +1078,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._stop_live_refresh()
                 self._live_run_thread = None
                 if self._animation_run_completed:
-                    self.replay_animation(_autoplay=False)
+                    snapshots = self._replay_snapshots()
+                    if not snapshots[False] and snapshots[True]:
+                        self.replay_animation(relaxation=True, _autoplay=False)
+                    else:
+                        self.replay_animation(_autoplay=False)
                 if self._animation_run_succeeded and output_dir is not None:
                     from sphinxsim.results import (
                         NoTimeSeriesError,
@@ -1092,6 +1143,27 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         timer.start()
         self._live_refresh_timer = timer
 
+    def _replay_snapshots(self) -> dict[bool, dict[float, dict[str, Path]]]:
+        snapshots: dict[bool, dict[float, dict[str, Path]]] = {False: {}, True: {}}
+        if self._animation_output_dir is None:
+            return snapshots
+        names = sorted(self._animation_particle_body_names, key=len, reverse=True)
+        for vtp_path in self._animation_output_dir.glob("*.vtp"):
+            for body_name in names:
+                prefix = f"{body_name}_"
+                if not vtp_path.stem.startswith(prefix):
+                    continue
+                suffix = vtp_path.stem[len(prefix):]
+                generation = suffix.startswith("ite_")
+                try:
+                    sequence = float(suffix[4:] if generation else suffix)
+                except ValueError:
+                    break
+                if math.isfinite(sequence):
+                    snapshots[generation].setdefault(sequence, {})[body_name] = vtp_path
+                break
+        return snapshots
+
     def replay_animation(
         self,
         *,
@@ -1116,23 +1188,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 "or run 'preview --with-particles', 'initialize-simulation', "
                 "and 'continue-to-run'."
             )
-        snapshots: dict[float, dict[str, Path]] = {}
-        for vtp_path in self._animation_output_dir.glob("*.vtp"):
-            for body_name in sorted(self._animation_particle_body_names, key=len, reverse=True):
-                prefix = f"{body_name}_"
-                if not vtp_path.stem.startswith(prefix):
-                    continue
-                suffix = vtp_path.stem[len(prefix):]
-                generation = suffix.startswith("ite_")
-                if generation != relaxation:
-                    break
-                try:
-                    sequence = float(suffix[4:] if generation else suffix)
-                except ValueError:
-                    break
-                if math.isfinite(sequence):
-                    snapshots.setdefault(sequence, {})[body_name] = vtp_path
-                break
+        all_snapshots = self._replay_snapshots()
+        snapshots = all_snapshots[relaxation]
+        self._replay_available_modes = {
+            mode for mode, mode_snapshots in all_snapshots.items()
+            if mode_snapshots and (mode or self._animation_run_completed)
+        }
 
         if not snapshots:
             kind = "relaxation" if relaxation else "simulation"
@@ -1176,8 +1237,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._replay_index = -1
         self._live_playback_queue = list(frames) if _autoplay else []
         self._live_replay_mode = _autoplay
-        if not _automatic:
-            self._ensure_replay_toolbar()
+        self._ensure_replay_toolbar()
         if not _autoplay:
             self._sync_replay_toolbar_ui()
             print(
@@ -2393,6 +2453,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         with_particles: bool,
         force: bool = False,
     ) -> int:
+        self._preview_refresh_cancelled = False
         resolved_config_path = Path(resolved_config_path).resolve()
         try:
             import pyvista as pv  # noqa: F401
@@ -2414,6 +2475,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 render_actions=self._render_menu_actions(),
             )
             if not editor_refreshed:
+                self._preview_refresh_cancelled = True
                 print("Preview canceled; unapplied editor changes were preserved.")
                 return 0
         unchanged = self._is_unchanged(

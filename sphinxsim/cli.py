@@ -1249,11 +1249,13 @@ def cmd_shell(args: argparse.Namespace) -> int:
     print("Note: relative paths are resolved from the current directory first, then .build-temp/.")
 
     config_path: Path | None = None
+    initial_config: SimulationConfig | None = None
     if getattr(args, "config_file", None):
         initial_cfg = _shell_resolve_config_path(str(args.config_file))
         cfg_obj, rc_init = _load_config(initial_cfg)
         if rc_init == 0 and cfg_obj is not None:
             config_path = initial_cfg
+            initial_config = cfg_obj
             print(f"✅ Loaded config: {config_path}")
         else:
             print(
@@ -1271,6 +1273,13 @@ def cmd_shell(args: argparse.Namespace) -> int:
     shell_rl_env: Any = None
     shell_rl_episode = 0
     preview_runtime = _ShellPreviewRuntime()
+    if initial_config is not None and config_path is not None and sys.stdin.isatty():
+        print(f"🖼  Building configuration preview for: {config_path}")
+        preview_runtime.show_or_update(
+            initial_config,
+            resolved_config_path=config_path,
+            with_particles=False,
+        )
 
     def _close_shell_resources() -> None:
         nonlocal shell_rl_env
@@ -1475,6 +1484,18 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 if config_path is not None:
                     print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
                 continue
+            if preview_runtime.plotter is not None or sys.stdin.isatty():
+                print(f"🖼  Building configuration preview for: {candidate_path}")
+                preview_runtime.show_or_update(
+                    cfg,
+                    resolved_config_path=candidate_path,
+                    with_particles=False,
+                )
+                if preview_runtime._preview_refresh_cancelled:
+                    print("Load canceled; keeping the current config.", file=sys.stderr)
+                    if config_path is not None:
+                        print(f"ℹ️ Keeping current config: {config_path}", file=sys.stderr)
+                    continue
             config_path = candidate_path
             print(f"✅ Loaded config: {config_path}")
             shell_sim = None

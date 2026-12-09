@@ -111,9 +111,12 @@ auxiliary shape and oriented box. Hiding an item also hides its associated
 in-scene annotations. Construction-only inputs are initially hidden when a
 final body uses them; they remain available in the menu. Plain PyVista windows
 provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. When particle snapshots are displayed, geometry surfaces
-start hidden but remain available in the menu to turn on individually. Particle
-legend entries use the body name; right-click a body entry to toggle its
+interactive controls. The legend names each fluid, solid, and continuum body
+in category order, preserving each category's configuration order; body colors
+still follow their existing visual categories. Particle-mode entries use the
+same body order for the bodies with generated particles. When particle
+snapshots are displayed, geometry surfaces start hidden but remain available in
+the menu to turn on individually. Right-click a body entry to toggle its
 particles and independently enable that body's geometry.
 
 Refreshing the same resolved configuration path in the persistent shell preserves
@@ -185,6 +188,8 @@ sphinxsim> plot                       # opens recorded .dat series beside the sp
 
 * `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command. After a successful run, the shell adds a **Time Series** tab when `.dat` recordings are available but leaves the current view selected; users can switch to the new tab or run `plot` to open it immediately.
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
+* The replay toolbar appears during automatic relaxation playback and after an animated run. Its **Simulation / Particle relaxation** selector switches between available saved sequences, pauses playback, and displays the first step. Unavailable sequences are disabled; simulation replay requires a finished run. Use the play/pause, step, slider, and loop controls for either sequence. The shell replay commands select and play their respective sequences as before.
+* Both sequences use the shared output directory, which may contain older matching snapshots. The mode selector does not isolate snapshots from a particular run.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
 * `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.
 * The shell preview window creates its tab host before displaying the VTK viewport. The 3D view stays mounted while time-series tabs are added, so switching views does not replace the active render window.

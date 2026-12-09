@@ -219,6 +219,73 @@ class TestSpatialDimension:
 
 
 class TestJsonEditorListItems:
+    def test_shell_editor_refresh_replaces_entries_for_new_config(self, tmp_path, monkeypatch):
+        pytest.importorskip("qtpy")
+        from qtpy import QtCore, QtWidgets
+        from sphinxsim import cli as cli_mod
+        from sphinxsim.config.schemas import SimulationConfig
+
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        config_a_path = tmp_path / "case-a.json"
+        config_b_path = tmp_path / "case-b.json"
+        data_a = _valid_data()
+        data_b = _valid_3d_data()
+        config_a_path.write_text(json.dumps(data_a), encoding="utf-8")
+        config_b_path.write_text(json.dumps(data_b), encoding="utf-8")
+        window = QtWidgets.QMainWindow()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = type("FakePlotter", (), {"app_window": window})()
+
+        assert runtime._install_json_editor(
+            SimulationConfig.model_validate(data_a),
+            config_path=config_a_path,
+            with_particles=False,
+        )
+        editor = runtime._json_editor
+        assert editor["refresh"](
+            SimulationConfig.model_validate(data_b),
+            config_b_path,
+            False,
+        )
+        app.processEvents()
+
+        assert editor["config_path"]() == config_b_path
+        assert editor["payload"]()["geometries"]["system_domain"]["lower_bound"] == [
+            0.0,
+            0.0,
+            0.0,
+        ]
+        iterator = QtWidgets.QTreeWidgetItemIterator(editor["tree"])
+        while iterator.value() is not None:
+            item = iterator.value()
+            if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == (
+                "geometries.system_domain.lower_bound"
+            ):
+                widget = editor["tree"].itemWidget(item, 1)
+                assert widget.text() == "[0.0, 0.0, 0.0]"
+                break
+            iterator += 1
+        else:
+            raise AssertionError("The refreshed editor is missing system_domain.lower_bound")
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        active_input_widgets = 0
+        iterator = QtWidgets.QTreeWidgetItemIterator(editor["tree"])
+        while iterator.value() is not None:
+            if isinstance(
+                editor["tree"].itemWidget(iterator.value(), 1),
+                QtWidgets.QLineEdit,
+            ):
+                active_input_widgets += 1
+            iterator += 1
+        assert len(editor["tree"].findChildren(QtWidgets.QLineEdit)) == active_input_widgets
+
+        runtime.close()
+        window.close()
+        app.processEvents()
+
     def test_circle_primitive_variant_gets_editable_fields(self):
         from sphinxsim.config.schemas import PrimitiveConfig
         from sphinxsim.json_editor.editor import _schema_list_variants
@@ -775,6 +842,7 @@ class TestCLIShell:
             patch("builtins.input", side_effect=inputs),
             patch("sphinxsim.cli.load_sphinxsys_core_nd", return_value=_FakeNativeModule) as load_native,
             patch("sphinxsim.cli._ShellPreviewRuntime", return_value=preview_runtime),
+            patch.object(preview_runtime, "show_or_update", return_value=0),
         ):
             rc = main(["shell"])
 
@@ -1049,7 +1117,10 @@ class TestShellCompletion:
         config = tmp_path / filename
         config.write_text(json.dumps(_valid_data()))
         path = f'"{config}"' if " " in str(config) else str(config)
-        with patch("builtins.input", side_effect=[f"{command} {path}", "exit"]):
+        with (
+            patch("builtins.input", side_effect=[f"{command} {path}", "exit"]),
+            patch("sphinxsim.cli._ShellPreviewRuntime.show_or_update", return_value=0),
+        ):
             assert main(["shell"]) == 0
         assert f"Loaded config: {config}" in capsys.readouterr().out
 
@@ -1102,7 +1173,10 @@ class TestShellResilienceAndNativeIsolation:
             "validate",
             "exit",
         ]
-        with patch("builtins.input", side_effect=inputs):
+        with (
+            patch("builtins.input", side_effect=inputs),
+            patch("sphinxsim.cli._ShellPreviewRuntime.show_or_update", return_value=0),
+        ):
             assert main(["shell"]) == 0
 
         captured = capsys.readouterr()
@@ -1122,12 +1196,80 @@ class TestShellResilienceAndNativeIsolation:
         valid_cfg = tmp_path / "recovered.json"
         valid_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
 
-        with patch("builtins.input", side_effect=[f"load {valid_cfg.name}", "exit"]):
+        with (
+            patch("builtins.input", side_effect=[f"load {valid_cfg.name}", "exit"]),
+            patch("sphinxsim.cli._ShellPreviewRuntime.show_or_update", return_value=0),
+        ):
             assert main(["shell", "nonexistent_startup.json"]) == 0
 
         captured = capsys.readouterr()
         assert "Starting shell without an active config" in captured.err
         assert f"Loaded config: {valid_cfg}" in captured.out
+
+    def test_interactive_stdin_replaces_read_only_stream(self, monkeypatch, request):
+        class ReadOnlyStdin:
+            __slots__ = ()
+
+            def isatty(self):
+                return False
+
+        original_stream = ReadOnlyStdin()
+        monkeypatch.setattr(sys, "stdin", original_stream)
+        with pytest.raises(AttributeError):
+            original_stream.isatty = lambda: True
+
+        stream = request.getfixturevalue("interactive_stdin")
+        assert sys.stdin is stream
+        assert stream.isatty()
+        assert not original_stream.isatty()
+
+    def test_shell_startup_config_immediately_previews(
+        self, build_temp_path, interactive_stdin
+    ):
+        config = build_temp_path / "startup.json"
+        config.write_text(json.dumps(_valid_data()), encoding="utf-8")
+
+        with (
+            patch("builtins.input", side_effect=["exit"]),
+            patch(
+                "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
+                return_value=0,
+            ) as show_or_update,
+        ):
+            assert main(["shell", str(config)]) == 0
+
+        show_or_update.assert_called_once()
+        assert show_or_update.call_args.kwargs["resolved_config_path"] == config
+        assert show_or_update.call_args.kwargs["with_particles"] is False
+
+    def test_shell_load_keeps_active_config_when_editor_refresh_is_canceled(
+        self, tmp_path, monkeypatch, capsys, interactive_stdin
+    ):
+        monkeypatch.chdir(tmp_path)
+        first = tmp_path / "first.json"
+        second = tmp_path / "second.json"
+        first.write_text(json.dumps(_valid_data()), encoding="utf-8")
+        second_data = _valid_data()
+        second_data["gravity"] = [0.0, -8.0]
+        second.write_text(json.dumps(second_data), encoding="utf-8")
+
+        def cancel_second_preview(runtime, config, *, resolved_config_path, **_kwargs):
+            runtime._preview_refresh_cancelled = Path(resolved_config_path) == second
+            return 0
+
+        with (
+            patch("builtins.input", side_effect=["load first.json", "load second.json", "validate", "exit"]),
+            patch(
+                "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
+                autospec=True,
+                side_effect=cancel_second_preview,
+            ),
+        ):
+            assert main(["shell"]) == 0
+
+        captured = capsys.readouterr()
+        assert "Load canceled; keeping the current config." in captured.err
+        assert f"Reloaded and validated config: {first}" in captured.out
 
     def test_shell_load_expands_tilde_home(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setenv(
@@ -1137,7 +1279,10 @@ class TestShellResilienceAndNativeIsolation:
         home_cfg = tmp_path / "home_config.json"
         home_cfg.write_text(json.dumps(_valid_data()), encoding="utf-8")
 
-        with patch("builtins.input", side_effect=["load ~/home_config.json", "exit"]):
+        with (
+            patch("builtins.input", side_effect=["load ~/home_config.json", "exit"]),
+            patch("sphinxsim.cli._ShellPreviewRuntime.show_or_update", return_value=0),
+        ):
             assert main(["shell"]) == 0
 
         assert f"Loaded config: {home_cfg}" in capsys.readouterr().out
@@ -1179,6 +1324,7 @@ class TestShellResilienceAndNativeIsolation:
             patch("sphinxsim.cli.load_sphinxsys_core_nd", return_value=fake_native),
             patch("sphinxsim.cli.subprocess.Popen", side_effect=crashing_run_popen),
             patch("builtins.input", side_effect=[f"load {valid_cfg.name}", "run", "validate", "exit"]),
+            patch("sphinxsim.cli._ShellPreviewRuntime.show_or_update", return_value=0),
         ):
             assert main(["shell"]) == 0
 
@@ -1205,4 +1351,3 @@ class TestShellResilienceAndNativeIsolation:
             sim_proxy = SubprocessSPHSimulation(2, valid_cfg, tmp_path / "out", tmp_path)
             with pytest.raises(RuntimeError, match="exit code 1"):
                 sim_proxy.build_and_generate_particles()
-

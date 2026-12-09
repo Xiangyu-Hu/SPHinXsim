@@ -37,8 +37,18 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
         left, bottom = controller.legend.GetPositionCoordinate().GetComputedDisplayValue(renderer)
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDisplayValue(renderer)
         height = before.shape[0]
-        second_row = np.s_[height - (top + bottom) // 2:height - bottom, left:right]
-        assert np.array_equal(before[second_row], after[second_row])
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        names = _ordered_body_names(config, controller.bodies)
+        unchanged_index = names.index("WallBoundary")
+        row_height = (top - bottom) / len(names)
+        row_top = top - unchanged_index * row_height
+        row_bottom = row_top - row_height
+        row = np.s_[
+            max(0, int(height - row_top)):min(height, int(height - row_bottom)),
+            int(left):int(right),
+        ]
+        assert np.array_equal(before[row], after[row])
     finally:
         plotter.close()
 
@@ -289,9 +299,19 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
         x = (left + right) / 2
         y = top - (top - bottom) / 4
-        assert controller.body_at(x, y) == "GranularBody"
-        assert controller.body_at(x, bottom + (top - bottom) / 4) == "WallBoundary"
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        ordered_bodies = _ordered_body_names(config, controller.bodies)
+        granular_legend_index = ordered_bodies.index("GranularBody")
+        assert controller.body_at(x, y) == ordered_bodies[0]
+        assert controller.body_at(
+            x, bottom + (top - bottom) / 4
+        ) == ordered_bodies[-1]
         assert controller.body_at(left - 1, y) is None
+        y = top - (top - bottom) * (
+            granular_legend_index + 0.5
+        ) / len(ordered_bodies)
+        assert controller.body_at(x, y) == "GranularBody"
         width, height = plotter.render_window.GetSize()
         pos = QtCore.QPoint(round(x * plotter.width() / width),
                             round((height - y) * plotter.height() / height))
@@ -379,7 +399,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert "background: #202329" in dialog_styles[0]
         assert controller.clip_normals["GranularBody"] == (0.0, 0.0, 1.0)
         legend = controller.legend
-        initial_colour = legend.GetEntryColor(0)
+        initial_colour = legend.GetEntryColor(granular_legend_index)
         text = [legend.GetEntryString(i) for i in range(2)]
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -390,7 +410,9 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert second.GetVisibility()
         assert controller.legend is legend
         assert [legend.GetEntryString(i) for i in range(2)] == text
-        assert legend.GetEntryColor(0) == pytest.approx(tuple(c * 0.75 for c in initial_colour))
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            tuple(c * 0.75 for c in initial_colour)
+        )
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -398,7 +420,9 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert not action.isChecked()
         action.trigger()
         assert first.GetVisibility()
-        assert legend.GetEntryColor(0) == pytest.approx(initial_colour)
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            initial_colour
+        )
         event_filter.menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -1096,6 +1120,85 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
             assert ys.min() >= 3
     finally:
         off_plotter.close()
+
+
+def test_replay_mode_selector_switches_paused_sequences(tmp_path):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(960, 620), auto_update=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    runtime._animation_output_dir = tmp_path
+    runtime._animation_particle_body_names = {"GranularBody"}
+    pending = MagicMock()
+    runtime._pending_simulation = pending
+    mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
+    for filename in ("GranularBody_ite_1.vtp", "GranularBody_0.vtp"):
+        mesh.save(str(tmp_path / filename))
+
+    try:
+        assert runtime.replay_animation(relaxation=True, _automatic=True) == 0
+        app.processEvents()
+        toolbar = runtime._replay_toolbar
+        assert toolbar is not None and toolbar.isVisible()
+        mode = toolbar.findChild(QtWidgets.QComboBox, "sphinxsim-replay-mode")
+        assert mode.currentText() == "Particle relaxation"
+        assert not mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+        assert runtime._live_replay_mode
+        assert runtime._pending_simulation is pending
+
+        runtime._animation_run_completed = True
+        simulation_snapshot = tmp_path / "GranularBody_0.vtp"
+        simulation_snapshot.unlink()
+        assert runtime.replay_animation(relaxation=True, _autoplay=False) == 0
+        assert not mode.model().item(0).isEnabled()
+        mesh.save(str(simulation_snapshot))
+        assert runtime.replay_animation() == 0
+        assert mode.currentText() == "Simulation"
+        assert mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+
+        mode.setCurrentIndex(1)
+        assert runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_ite_1.vtp"
+        assert runtime._pending_simulation is pending
+
+        mode.setCurrentIndex(0)
+        assert not runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_0.vtp"
+
+        runtime._live_run_thread = MagicMock()
+        runtime._live_run_thread.is_alive.return_value = True
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not mode.isEnabled()
+        assert not runtime._replay_relaxation
+        runtime._live_run_thread = None
+        runtime._sync_replay_toolbar_ui()
+
+        (tmp_path / "GranularBody_ite_1.vtp").unlink()
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not runtime._live_replay_mode
+        assert not mode.model().item(1).isEnabled()
+        assert "Replay unavailable" in plotter.app_window.statusBar().currentMessage()
+    finally:
+        runtime._stop_live_refresh()
+        plotter.close()
+        app.processEvents()
 
 
 def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):

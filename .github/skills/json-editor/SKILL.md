@@ -51,6 +51,9 @@ and round-tripping behavior, or code that integrates with the editor.
   and use the runtime's configured writer for saved content.
 - Preserve editor state behavior, including undo/revert, dirty-state handling,
   reload/discard confirmation, list editing, and preview refresh cancellation.
+- When rebuilding the property tree, remove and schedule deletion of each old
+  item widget before clearing its rows. Clearing `QTreeWidget` items alone does
+  not destroy detached cell widgets; they can remain visible over new entries.
 - Bind callbacks from application-wide Qt signals through a `QObject` receiver
   parented to the target widget; direct Python closures can outlive the editor
   and access deleted Qt wrappers.

@@ -146,6 +146,10 @@ Design rule:
   current-range rescaling pools finite data extrema across matching bodies
   (vector magnitudes for vectors), not the current mapper range or scaling
   reference.
+- Keep particle legend entries, swatch-color updates, and row hit-testing on
+  the same configured-body order helper (fluids, solids, then continuum
+  bodies); do not independently sort those body names. Test mixed-category,
+  non-alphabetical configurations in both headless and desktop coverage.
 - In the persistent shell preview, use the resolved config path as the scene
   identity for particle display choices. Rebuilding or editing the config at
   that path must not reset particle controls; switching paths starts a new
@@ -190,6 +194,10 @@ Design rule:
   a completed simulation. Plain replay is available after a continued run ends,
   even if the solver failed, so partial snapshots can be inspected. Both read
   the shared output directory, which can contain older files of the same kind.
+- Show replay controls during automatic relaxation playback. Keep their mode
+  selector in sync with shell replay commands; disable unavailable sequences
+  and pause and show the first step when switching in the GUI. A GUI switch
+  must not discard the retained simulation or interrupt a running solver.
 - Other shell commands release the retained simulation and delete its temporary
   runtime config. Replacing a preview also releases the previous simulation
   and config before adopting a newly generated one.

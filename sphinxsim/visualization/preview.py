@@ -100,6 +100,22 @@ def _particle_label(body_name: str) -> str:
     return body_name
 
 
+def _ordered_body_names(
+    config: "SimulationConfig", body_names: set[str]
+) -> list[str]:
+    configured_bodies = [
+        *config.fluid_bodies,
+        *config.solid_bodies,
+        *config.continuum_bodies,
+    ]
+    ordered_names = [
+        body.name for body in configured_bodies if body.name in body_names
+    ]
+    known_names = {body.name for body in configured_bodies}
+    ordered_names.extend(sorted(body_names - known_names))
+    return ordered_names
+
+
 def _oriented_box_direction(
     ob: "OrientedBoxConfig", config: "SimulationConfig"
 ) -> tuple[float, float, float] | None:
@@ -221,41 +237,28 @@ def _legend_entries_for_config(
     config: "SimulationConfig",
     particle_body_names: set[str] | None = None,
 ) -> list[tuple[str, tuple[float, float, float]]]:
-    """Return semantic legend entries for the bodies currently displayed.
-
-    The legend must describe the validated configuration rather than infer a
-    material class from a colour. In particular, a fluid body with material
-    type ``weakly_compressible_fluid`` is not a granular body.
-    """
-    from sphinxsim.visualization.annotations import collect_preview_body_information
-
+    """Return name-and-colour legend entries in configured body order."""
     entries: list[tuple[str, tuple[float, float, float]]] = []
     seen: set[tuple[str, tuple[float, float, float]]] = set()
+    particle_names = particle_body_names or set()
+    configured_names = {
+        body.name
+        for body in (
+            *config.fluid_bodies,
+            *config.solid_bodies,
+            *config.continuum_bodies,
+        )
+    }
+    ordered_names = _ordered_body_names(
+        config, particle_names if particle_names else configured_names
+    )
 
-    if not particle_body_names:
-        for info in collect_preview_body_information(config):
-            body_type = str(info.get("body_type", ""))
-            material_model = str(info.get("material_model") or "Material")
-            if body_type == "Fluid body" and len(config.fluid_bodies) > 1:
-                label = str(info["name"])
-                colour = _body_colour(label, config)
-            else:
-                label = material_model
-                colour = _FLUID_COLOUR if body_type == "Fluid body" else _CONTINUUM_COLOUR
-            key = (label, colour)
-            if key not in seen:
-                entries.append(key)
-                seen.add(key)
-
-    for body_name in sorted(particle_body_names or set()):
-        colour = _body_colour(body_name, config)
-        key = (_particle_label(body_name), colour)
+    for body_name in ordered_names:
+        label = _particle_label(body_name) if particle_names else body_name
+        key = (label, _body_colour(body_name, config))
         if key not in seen:
             entries.append(key)
             seen.add(key)
-
-    if not particle_body_names and config.solid_bodies:
-        entries.append(("Solid", _SOLID_COLOUR))
 
     return entries
 

@@ -836,15 +836,74 @@ class TestPreviewMaterialInformation:
 
 
 class TestPreviewLegend:
-    def test_fluid_legend_uses_material_model_not_granular_label(self, fluid_config):
+    def test_geometry_legend_names_each_configured_body(self, fluid_config):
         from sphinxsim.visualization.preview import _legend_entries_for_config
 
         entries = _legend_entries_for_config(fluid_config)
         labels = [label for label, _ in entries]
 
-        assert "Weakly compressible fluid" in labels
-        assert "Granular material" not in labels
-        assert "Solid" in labels
+        expected_names = {
+            *(body.name for body in fluid_config.fluid_bodies),
+            *(body.name for body in fluid_config.solid_bodies),
+            *(body.name for body in fluid_config.continuum_bodies),
+        }
+        assert set(labels) == expected_names
+        assert len(labels) == len(expected_names)
+
+    def test_particle_legend_colours_and_hit_testing_follow_configured_order(
+        self, fluid_config
+    ):
+        from sphinxsim.visualization.particle_visibility import ParticleVisibility
+        from sphinxsim.visualization.preview import (
+            _body_colour,
+            _ordered_body_names,
+        )
+
+        config = fluid_config
+
+        class Coordinate:
+            def __init__(self, value):
+                self.value = value
+
+            def GetComputedDoubleDisplayValue(self, _renderer):
+                return self.value
+
+        class Legend:
+            def __init__(self):
+                self.colours = {}
+
+            def GetPositionCoordinate(self):
+                return Coordinate((0.0, 0.0))
+
+            def GetPosition2Coordinate(self):
+                return Coordinate((100.0, 100.0))
+
+            def GetPadding(self):
+                return 0.0
+
+            def SetEntryColor(self, index, *colour):
+                self.colours[index] = colour
+
+        controller = ParticleVisibility(MagicMock())
+        controller.config = config
+        controller.bodies = {"WallBoundary", "WaterBody"}
+        controller.hidden.add("WallBoundary")
+        controller.legend = Legend()
+
+        ordered_names = _ordered_body_names(config, controller.bodies)
+        assert ordered_names == ["WaterBody", "WallBoundary"]
+
+        controller._update_legend_colours()
+        assert controller.legend.colours[0] == _body_colour("WaterBody", config)
+        assert controller.legend.colours[1] == pytest.approx(
+            tuple(
+                component * 0.75
+                for component in _body_colour("WallBoundary", config)
+            )
+        )
+
+        assert controller.body_at(50.0, 75.0) == "WaterBody"
+        assert controller.body_at(50.0, 25.0) == "WallBoundary"
 
     def test_multiple_fluid_bodies_have_distinct_render_and_legend_colours(
         self, fluid_config, tmp_path
@@ -882,8 +941,8 @@ class TestPreviewLegend:
             config, {"WaterBody", "AirBody"}
         )
         assert particle_entries == [
-            ("AirBody", air_colour),
             ("WaterBody", water_colour),
+            ("AirBody", air_colour),
         ]
 
         visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
@@ -2050,41 +2109,73 @@ class TestShellPreview:
         assert rc == 0
         assert "No config loaded" in capsys.readouterr().err
 
-    def test_shell_preview_calls_visualizer(self, build_temp_path, capsys):
+    def test_shell_load_immediately_previews_config(
+        self, build_temp_path, capsys, interactive_stdin
+    ):
         _, rel = self._write_config(build_temp_path)
 
-        inputs = [f"load {rel}", "preview", "exit"]
-        with patch.dict(sys.modules, {"pyvista": MagicMock()}):
-            with patch(
-                "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
-                return_value=0,
-            ) as mock_show_or_update:
-                with patch("builtins.input", side_effect=inputs):
-                    rc = main(["shell"])
+        inputs = [f"load {rel}", "exit"]
+        with patch(
+            "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
+            return_value=0,
+        ) as mock_show_or_update:
+            with patch("builtins.input", side_effect=inputs):
+                rc = main(["shell"])
 
         assert rc == 0
         mock_show_or_update.assert_called_once()
         _, kwargs = mock_show_or_update.call_args
+        assert kwargs["resolved_config_path"].name == "config.json"
         assert kwargs.get("with_particles") is False
 
-    def test_shell_preview_with_particles_flag(self, build_temp_path):
+    def test_shell_load_switch_immediately_rebinds_preview_config(
+        self, build_temp_path, interactive_stdin
+    ):
+        config_a_dir = build_temp_path / "case-a"
+        config_b_dir = build_temp_path / "case-b"
+        config_a_dir.mkdir(parents=True, exist_ok=True)
+        config_b_dir.mkdir(parents=True, exist_ok=True)
+        config_a, _ = self._write_config(config_a_dir)
+        config_b, _ = self._write_config(config_b_dir)
+        config_b_data = _minimal_fluid_config()
+        config_b_data["gravity"] = [0.0, -8.0]
+        config_b.write_text(json.dumps(config_b_data), encoding="utf-8")
+
+        with (
+            patch(
+                "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
+                return_value=0,
+            ) as show_or_update,
+            patch("builtins.input", side_effect=[f"load {config_a}", f"load {config_b}", "exit"]),
+        ):
+            assert main(["shell"]) == 0
+
+        assert [
+            call.kwargs["resolved_config_path"] for call in show_or_update.call_args_list
+        ] == [config_a, config_b]
+        assert [
+            call.kwargs["with_particles"] for call in show_or_update.call_args_list
+        ] == [False, False]
+
+    def test_shell_preview_with_particles_flag(self, build_temp_path, interactive_stdin):
         _, rel = self._write_config(build_temp_path)
 
         inputs = [f"load {rel}", "preview --with-particles", "exit"]
-        with patch.dict(sys.modules, {"pyvista": MagicMock()}):
-            with patch(
-                "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
-                return_value=0,
-            ) as mock_show_or_update:
-                with patch("builtins.input", side_effect=inputs):
-                    rc = main(["shell"])
+        with patch(
+            "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
+            return_value=0,
+        ) as mock_show_or_update:
+            with patch("builtins.input", side_effect=inputs):
+                rc = main(["shell"])
 
         assert rc == 0
-        mock_show_or_update.assert_called_once()
-        _, kwargs = mock_show_or_update.call_args
-        assert kwargs.get("with_particles") is True
+        assert [
+            call.kwargs["with_particles"] for call in mock_show_or_update.call_args_list
+        ] == [False, True]
 
-    def test_shell_run_with_animation_previews_then_continues(self, build_temp_path):
+    def test_shell_run_with_animation_previews_then_continues(
+        self, build_temp_path, interactive_stdin
+    ):
         from sphinxsim import cli as cli_mod
 
         _, rel = self._write_config(build_temp_path)
@@ -2110,10 +2201,10 @@ class TestShellPreview:
         ):
             assert main(["shell"]) == 0
 
-        show_or_update.assert_called_once()
-        _, kwargs = show_or_update.call_args
-        assert kwargs["with_particles"] is True
-        assert kwargs["force"] is True
+        assert [
+            call.kwargs["with_particles"] for call in show_or_update.call_args_list
+        ] == [False, True]
+        assert show_or_update.call_args_list[-1].kwargs["force"] is True
         initialize.assert_called_once_with()
         continue_to_run.assert_called_once_with()
 
@@ -2193,6 +2284,36 @@ class TestShellPreview:
         replay_animation.assert_called_once_with(_autoplay=False)
         show_time_series.assert_called_once_with(tmp_path, activate=False)
         assert runtime._live_run_thread is None
+
+    def test_finished_run_offers_relaxation_if_simulation_snapshots_are_missing(
+        self, tmp_path
+    ):
+        from sphinxsim import cli as cli_mod
+
+        worker = threading.Thread(target=lambda: None)
+        worker.start()
+        worker.join()
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = MagicMock()
+        runtime._live_output_dir = tmp_path
+        runtime._live_run_thread = worker
+        runtime._animation_output_dir = tmp_path
+        runtime._animation_particle_body_names = {"WaterBody"}
+        runtime._animation_run_completed = True
+        (tmp_path / "WaterBody_ite_1.vtp").touch()
+
+        with patch.dict(
+            sys.modules,
+            {
+                "pyvista": SimpleNamespace(),
+                "sphinxsim.visualization.live_particles": SimpleNamespace(
+                    refresh_particle_actors=MagicMock()
+                ),
+            },
+        ), patch.object(runtime, "replay_animation", return_value=0) as replay:
+            runtime._refresh_live_particles()
+
+        replay.assert_called_once_with(relaxation=True, _autoplay=False)
 
     def test_shell_runtime_skips_time_series_when_no_dat_files_exist(self, tmp_path):
         from sphinxsim import cli as cli_mod
@@ -2751,7 +2872,8 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                  "qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTimer=lambda: timer)),
              }), \
              patch.object(runtime, "_install_json_editor", return_value=True), \
-             patch.object(runtime, "_install_annotation_hover"):
+             patch.object(runtime, "_install_annotation_hover"), \
+             patch.object(runtime, "_ensure_replay_toolbar") as ensure_toolbar:
             assert runtime.show_or_update(
                 fluid_config, resolved_config_path=tmp_path / "case.json", with_particles=True
             ) == 0
@@ -2761,6 +2883,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
         assert runtime._live_replay_mode
         assert runtime._live_playback_queue[0][1]["WaterBody"].name == "WaterBody_ite_1.vtp"
         timer.start.assert_called_once()
+        ensure_toolbar.assert_called_once_with()
 
     def test_relaxation_replay_reports_missing_snapshots(self, tmp_path, capsys):
         from sphinxsim import cli as cli_mod

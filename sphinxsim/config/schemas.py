@@ -273,7 +273,6 @@ class ShapeConfig(BaseModel):
     half_height: Optional[float] = Field(default=None, gt=0)
 
     file_name: Optional[str] = None
-    translation: Optional[List[float]] = Field(default=None, min_length=3, max_length=3)
     scale: Optional[float] = Field(default=None, gt=0)
 
     @field_validator("thickness", mode="before")
@@ -303,7 +302,6 @@ class ShapeConfig(BaseModel):
                 self.radius,
                 self.half_height,
                 self.file_name,
-                self.translation,
                 self.scale,
             )
             if any(value is not None and value != [] for value in geometry_fields):
@@ -1192,7 +1190,7 @@ class SimulationConfig(BaseModel):
             dims.add(len(self.gravity))
 
         for shape in self.geometries.shapes:
-            for vec in (shape.lower_bound, shape.upper_bound, shape.half_size, shape.translation):
+            for vec in (shape.lower_bound, shape.upper_bound, shape.half_size):
                 if vec is not None:
                     dims.add(len(vec))
             if shape.transform is not None:

@@ -690,6 +690,11 @@ class TestSimulationConfig:
                     "name": "TetraBody",
                     "type": "triangle_mesh",
                     "file_name": "tetra.stl",
+                    "transform": {
+                        "translation": [0.1, 0.2, 0.3],
+                        "rotation_angle": 0.0,
+                        "rotation_axis": [0.0, 0.0, 1.0],
+                    },
                 },
                 {
                     "name": "WallBoundary",
@@ -729,6 +734,8 @@ class TestSimulationConfig:
         triangle_mesh = cfg.geometries.shapes[0]
         assert triangle_mesh.type.value == "triangle_mesh"
         assert triangle_mesh.file_name == "tetra.stl"
+        assert triangle_mesh.transform is not None
+        assert triangle_mesh.transform.translation == [0.1, 0.2, 0.3]
 
     def test_3d_dambreak_fixture_uses_supported_shapes(self):
         data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")

@@ -389,9 +389,6 @@ class ConfigVisualizer:
                     return len(vec)
             if shape.transform is not None:
                 return len(shape.transform.translation)
-            # triangle_mesh: translation field is 3-D only (min_length=3).
-            if shape.translation is not None:
-                return len(shape.translation)
 
         # Referenced shapes can carry all dimension evidence in primitives.
         for primitive in geo.primitives:
@@ -1855,7 +1852,7 @@ class ConfigVisualizer:
                         "labels": [g_label],
                         "text_color": PREVIEW_GRAVITY_TEXT_COLOUR,
                         "label_options": label_options,
-                        "config_path": "gravity",
+                                               "config_path": "gravity",
                         "object_bounds": gravity_bounds,
                     }
                 )

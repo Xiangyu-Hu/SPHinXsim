@@ -85,7 +85,7 @@ BODY_TYPE_RULES: str = (
     "0 <= dilatancy_angle <= friction_angle. "
     "(7) observers[].variable.real_type must be a plain string such as 'Pressure', never a list. "
     "(8) If the user mentions an STL file or .stl path, represent that geometry as a "
-    "triangle_mesh shape with file_name, translation, and scale. "
+    "triangle_mesh shape with file_name, transform, and scale. "
     "(9) Return ONLY the JSON object - no markdown fences, no comments, no extra keys. "
     "(10) For plastic_continuum, preserve an explicitly supplied sound_speed. When it is "
     "omitted, runtime calculates sqrt(youngs_modulus / (3 * density * (1 - 2 * poisson_ratio))). "
@@ -603,7 +603,11 @@ def _triangle_mesh_shape(
         "file_name": file_name,
     }
     if include_default_transform:
-        shape["translation"] = [0.0, 0.0, 0.0]
+        shape["transform"] = {
+            "translation": [0.0, 0.0, 0.0],
+            "rotation_angle": 0.0,
+            "rotation_axis": [0.0, 0.0, 1.0],
+        }
         shape["scale"] = 1.0
     return shape
 
@@ -762,7 +766,7 @@ _SHAPE_FIELDS_BY_TYPE = {
         "primitive",
         "_description",
     },
-    "triangle_mesh": {"name", "type", "file_name", "translation", "scale"},
+    "triangle_mesh": {"name", "type", "file_name", "transform", "scale"},
 }
 
 

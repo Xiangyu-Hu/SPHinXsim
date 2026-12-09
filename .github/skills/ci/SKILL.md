@@ -69,6 +69,9 @@ equivalent to the Linux native desktop and screenshot coverage.
 - In Qt desktop probes, advance the probe stage before calls that process Qt
   events. Event processing can invoke timer callbacks reentrantly and repeat
   setup actions if the state still appears to be in the prior stage.
+- For interactive shell tests, use the `interactive_stdin` fixture rather
+  than patching `sys.stdin.isatty` on the existing stream. VTK can replace
+  stdin with a wrapper whose methods are read-only, especially in desktop CI.
 - If moving real desktop coverage to Windows, macOS, or the SYCL job, configure
   and validate an appropriate display/rendering backend there; do not assume
   that running `pytest tests/` provides a display.

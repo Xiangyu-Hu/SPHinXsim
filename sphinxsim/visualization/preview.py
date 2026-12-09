@@ -97,7 +97,23 @@ _PARTICLE_DEFAULT_OPACITY = 0.95
 
 
 def _particle_label(body_name: str) -> str:
-    return f"{body_name} Particles"
+    return body_name
+
+
+def _ordered_body_names(
+    config: "SimulationConfig", body_names: set[str]
+) -> list[str]:
+    configured_bodies = [
+        *config.fluid_bodies,
+        *config.solid_bodies,
+        *config.continuum_bodies,
+    ]
+    ordered_names = [
+        body.name for body in configured_bodies if body.name in body_names
+    ]
+    known_names = {body.name for body in configured_bodies}
+    ordered_names.extend(sorted(body_names - known_names))
+    return ordered_names
 
 
 def _oriented_box_direction(
@@ -221,41 +237,28 @@ def _legend_entries_for_config(
     config: "SimulationConfig",
     particle_body_names: set[str] | None = None,
 ) -> list[tuple[str, tuple[float, float, float]]]:
-    """Return semantic legend entries for the bodies currently displayed.
-
-    The legend must describe the validated configuration rather than infer a
-    material class from a colour. In particular, a fluid body with material
-    type ``weakly_compressible_fluid`` is not a granular body.
-    """
-    from sphinxsim.visualization.annotations import collect_preview_body_information
-
+    """Return name-and-colour legend entries in configured body order."""
     entries: list[tuple[str, tuple[float, float, float]]] = []
     seen: set[tuple[str, tuple[float, float, float]]] = set()
+    particle_names = particle_body_names or set()
+    configured_names = {
+        body.name
+        for body in (
+            *config.fluid_bodies,
+            *config.solid_bodies,
+            *config.continuum_bodies,
+        )
+    }
+    ordered_names = _ordered_body_names(
+        config, particle_names if particle_names else configured_names
+    )
 
-    if not particle_body_names:
-        for info in collect_preview_body_information(config):
-            body_type = str(info.get("body_type", ""))
-            material_model = str(info.get("material_model") or "Material")
-            if body_type == "Fluid body" and len(config.fluid_bodies) > 1:
-                label = str(info["name"])
-                colour = _body_colour(label, config)
-            else:
-                label = material_model
-                colour = _FLUID_COLOUR if body_type == "Fluid body" else _CONTINUUM_COLOUR
-            key = (label, colour)
-            if key not in seen:
-                entries.append(key)
-                seen.add(key)
-
-    for body_name in sorted(particle_body_names or set()):
-        colour = _body_colour(body_name, config)
-        key = (_particle_label(body_name), colour)
+    for body_name in ordered_names:
+        label = _particle_label(body_name) if particle_names else body_name
+        key = (label, _body_colour(body_name, config))
         if key not in seen:
             entries.append(key)
             seen.add(key)
-
-    if not particle_body_names and config.solid_bodies:
-        entries.append(("Solid", _SOLID_COLOUR))
 
     return entries
 
@@ -347,6 +350,10 @@ class ConfigVisualizer:
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
         self._preview_pick_paths: dict[str, str] = {}
+        self._body_shape_actors: dict[str, Any] = {}
+        self._body_shape_meshes: dict[str, Any] = {}
+        self._body_geometry_clippers: dict[str, Any] = {}
+        self._body_geometry_planes: dict[str, Any] = {}
         self.legend_actor: Any = None
         self._particle_simulation: Any | None = None
         self._particle_runtime_config_path: Path | None = None
@@ -464,6 +471,47 @@ class ConfigVisualizer:
         self.replace_visibility_actor(self._particle_actors.get(body_name), actor, f"shape:{body_name}")
         self._particle_actors[body_name] = actor
 
+    def set_body_geometry_clipping(
+        self,
+        body_name: str,
+        enabled: bool,
+        origin: tuple[float, float, float],
+        normal: tuple[float, float, float],
+        inverted: bool,
+    ) -> None:
+        actor = self._body_shape_actors.get(body_name)
+        mesh = self._body_shape_meshes.get(body_name)
+        if actor is None or mesh is None:
+            return
+
+        mapper = actor.GetMapper()
+        if not enabled:
+            mapper.SetInputData(mesh)
+            mapper.Modified()
+            self._body_geometry_clippers.pop(body_name, None)
+            self._body_geometry_planes.pop(body_name, None)
+            return
+
+        from vtkmodules.vtkCommonDataModel import vtkPlane
+        from vtkmodules.vtkFiltersCore import vtkClipPolyData
+
+        plane = self._body_geometry_planes.get(body_name)
+        clipper = self._body_geometry_clippers.get(body_name)
+        if plane is None or clipper is None:
+            plane = vtkPlane()
+            clipper = vtkClipPolyData()
+            clipper.SetInputData(mesh)
+            clipper.SetClipFunction(plane)
+            self._body_geometry_planes[body_name] = plane
+            self._body_geometry_clippers[body_name] = clipper
+
+        plane.SetOrigin(*origin)
+        plane.SetNormal(*normal)
+        clipper.SetInsideOut(not inverted)
+        clipper.Update()
+        mapper.SetInputConnection(clipper.GetOutputPort())
+        mapper.Modified()
+
     def set_visibility(self, key: str, visible: bool) -> None:
         """Change display only; the configuration and particle state are untouched."""
         self.visibility[key] = bool(visible)
@@ -506,6 +554,14 @@ class ConfigVisualizer:
                             or particle_visibility.scalar_bar_at(x, y) is not None
                         ):
                             return False
+                    annotation_target_at = getattr(
+                        widget, "_sphinxsim_annotation_context_target_at", None
+                    )
+                    if (
+                        callable(annotation_target_at)
+                        and annotation_target_at(position) is not None
+                    ):
+                        return False
                     from vtkmodules.vtkRenderingCore import vtkPropPicker
 
                     picker = vtkPropPicker()
@@ -524,8 +580,10 @@ class ConfigVisualizer:
                         action.setCheckable(True)
                         action.setChecked(self.visibility.get(key, True))
                         representation = (
-                            self._surface_representations.get(key.removeprefix("shape:"), {})
-                            if key.startswith("shape:")
+                            self._surface_representations.get(
+                                key.removeprefix("surface:").removeprefix("shape:"), {}
+                            )
+                            if key.startswith(("shape:", "surface:"))
                             else {}
                         )
                         if representation.get("message"):
@@ -656,7 +714,7 @@ class ConfigVisualizer:
         if self.config_path is not None:
             self._ensure_shape_geometry_available(
                 vtp_dir,
-                hide_shapes=bool(latest_particle_vtps),
+                allow_missing_geometry=bool(latest_particle_vtps),
             )
 
         # Screenshot mode implies off-screen rendering.
@@ -1074,7 +1132,11 @@ class ConfigVisualizer:
             if metadata.exists():
                 self._surface_representations = json.loads(metadata.read_text())
         self._missing_shape_geometry = []
-        hide_shapes = bool(latest_particle_vtps)
+        has_particle_output = bool(latest_particle_vtps)
+        self._body_shape_actors = {}
+        self._body_shape_meshes = {}
+        self._body_geometry_clippers = {}
+        self._body_geometry_planes = {}
 
         def _add_annotation_label(
             points: list[tuple[float, float, float]] | list[Any],
@@ -1087,6 +1149,7 @@ class ConfigVisualizer:
             background_opacity: float | None = None,
             object_bounds: Any = None,
             visibility_keys: tuple[str, ...] = (),
+            movable: bool = True,
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1206,6 +1269,7 @@ class ConfigVisualizer:
                             else None
                         ),
                         "object_bounds": normalized_bounds,
+                        "movable": movable,
                     }
                 )
 
@@ -1224,9 +1288,15 @@ class ConfigVisualizer:
         self._visibility_items = {}
         valid_visibility_keys = set()
         for shape in config.geometries.shapes:
-            key = f"shape:{shape.name}"
+            particle_key = f"shape:{shape.name}"
+            key = f"surface:{shape.name}" if has_particle_output else particle_key
             valid_visibility_keys.add(key)
+            if has_particle_output and shape.name in body_names:
+                valid_visibility_keys.add(particle_key)
+                self.visibility.setdefault(particle_key, True)
             label = ("Body: " if shape.name in body_names else "Shape: ") + shape.name
+            if has_particle_output:
+                label = ("Body geometry: " if shape.name in body_names else "Shape: ") + shape.name
             representation = self._surface_representations.get(shape.name, {})
             if representation.get("representation") == "unsupported":
                 label += " (surface unavailable)"
@@ -1234,9 +1304,13 @@ class ConfigVisualizer:
                 label += " (empty geometry)"
             elif representation.get("representation") == "reference":
                 label += " (reference surface)"
-            if not hide_shapes:
-                self._visibility_items[key] = label
-            self.visibility.setdefault(key, shape.name in body_names or shape.name not in referenced)
+            self._visibility_items[key] = label
+            self.visibility.setdefault(
+                key,
+                False
+                if has_particle_output
+                else shape.name in body_names or shape.name not in referenced,
+            )
         for ob in config.geometries.oriented_boxes:
             key = f"box:{ob.name}"
             valid_visibility_keys.add(key)
@@ -1276,66 +1350,73 @@ class ConfigVisualizer:
             scene_bounds[5] = max(scene_bounds[5], bx[5])
 
         # --- Render each shape ---
-        if not hide_shapes:
-            for shape_index, shape in enumerate(config.geometries.shapes):
-                if shape.type.value == "default":
-                    continue
-                mesh = self._load_shape_mesh(shape, vtp_dir, config)
-                if mesh is None:
-                    continue
+        for shape_index, shape in enumerate(config.geometries.shapes):
+            if shape.type.value == "default":
+                continue
+            mesh = self._load_shape_mesh(shape, vtp_dir, config)
+            if mesh is None:
+                continue
 
-                is_body = shape.name in body_names
-                colour = _body_colour(shape.name, config)
-                opacity = 0.6 if is_body else 0.35
-                style = "surface" if is_body else "wireframe"
+            is_body = shape.name in body_names
+            colour = _body_colour(shape.name, config)
+            opacity = 0.6 if is_body else 0.35
+            style = "surface" if is_body else "wireframe"
 
-                actor = plotter.add_mesh(
-                    mesh,
-                    name=f"preview-shape-{shape.name}",
-                    color=colour,
-                    opacity=opacity,
-                    style=style,
-                    label=shape.name,
+            actor = plotter.add_mesh(
+                mesh,
+                name=f"preview-shape-{shape.name}",
+                color=colour,
+                opacity=opacity,
+                style=style,
+                label=shape.name,
+            )
+            shape_visibility_key = (
+                f"surface:{shape.name}"
+                if has_particle_output
+                else f"shape:{shape.name}"
+            )
+            self._register_visibility(actor, shape_visibility_key)
+            if is_body:
+                self._body_shape_actors[shape.name] = actor
+                self._body_shape_meshes[shape.name] = mesh
+            self._register_preview_pick_target(
+                actor, ("geometries", "shapes", shape_index)
+            )
+            representation = self._surface_representations.get(shape.name, {})
+            if representation.get("representation") == "reference":
+                label = f"{shape.name}: construction reference\nOffset not applied; inspect particles"
+                if "thickness" in representation:
+                    thickness = representation["thickness"]
+                    direction = "Outward" if thickness > 0 else "Inward" if thickness < 0 else "Zero"
+                    label = (f"{shape.name}: original reference surface\n"
+                             f"{direction} offset {abs(thickness):g} [length units]\n"
+                             "Applied during particle generation")
+                _add_annotation_label([mesh.center], [label], font_size=9,
+                                      text_color=PREVIEW_TEXT_COLOUR,
+                                      config_path=("geometries", "shapes", shape_index),
+                                      visibility_keys=(shape_visibility_key,))
+            _update_scene_bounds(mesh)
+            try:
+                shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
+            except (TypeError, ValueError):
+                pass
+
+            occupied_points.append(
+                (
+                    float(mesh.center[0]),
+                    float(mesh.center[1]),
+                    float(mesh.center[2]) if len(mesh.center) > 2 else 0.0,
                 )
-                self._register_visibility(actor, f"shape:{shape.name}")
-                self._register_preview_pick_target(
-                    actor, ("geometries", "shapes", shape_index)
-                )
-                representation = self._surface_representations.get(shape.name, {})
-                if representation.get("representation") == "reference":
-                    label = f"{shape.name}: construction reference\nOffset not applied; inspect particles"
-                    if "thickness" in representation:
-                        thickness = representation["thickness"]
-                        direction = "Outward" if thickness > 0 else "Inward" if thickness < 0 else "Zero"
-                        label = (f"{shape.name}: original reference surface\n"
-                                 f"{direction} offset {abs(thickness):g} [length units]\n"
-                                 "Applied during particle generation")
-                    _add_annotation_label([mesh.center], [label], font_size=9,
-                                          text_color=PREVIEW_TEXT_COLOUR,
-                                          config_path=("geometries", "shapes", shape_index),
-                                          visibility_keys=(f"shape:{shape.name}",))
-                _update_scene_bounds(mesh)
-                try:
-                    shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
-                except (TypeError, ValueError):
-                    pass
+            )
+            rendered_shapes.add(shape.name)
 
-                occupied_points.append(
-                    (
-                        float(mesh.center[0]),
-                        float(mesh.center[1]),
-                        float(mesh.center[2]) if len(mesh.center) > 2 else 0.0,
-                    )
-                )
-                rendered_shapes.add(shape.name)
-
-            missing_shapes = [
+        if not has_particle_output:
+            self._missing_shape_geometry = [
                 shape.name
                 for shape in config.geometries.shapes
                 if shape.type.value not in {"default", "extrude_shape", "complex_shape"}
                 and shape.name not in rendered_shapes
             ]
-            self._missing_shape_geometry = missing_shapes
 
         # --- Overlay latest generated particles (one VTP per body) ---
         particle_vtps = latest_particle_vtps or {}
@@ -1545,6 +1626,7 @@ class ConfigVisualizer:
                 render_points_as_spheres=True,
                 label=f"Observer: {observer.name}",
             )
+            self._register_preview_pick_target(actor, ("observers", observer_index - 1))
             _add_annotation_label(
                 [points[0]],
                 [observer_short_label(observer_index)],
@@ -1554,6 +1636,7 @@ class ConfigVisualizer:
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
                 object_bounds=observer_bounds,
+                movable=False,
             )
 
         diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"
@@ -1732,6 +1815,7 @@ class ConfigVisualizer:
             line_width=4,
             label="Gravity",
         )
+        self._register_preview_pick_target(actor, ("gravity",))
         # Place the gravity text label just above the arrow start.
         label_offset = 0.04 * vertical_extent
         if ndim == 2:
@@ -1827,10 +1911,10 @@ class ConfigVisualizer:
         self,
         vtp_dir: Path | None,
         *,
-        hide_shapes: bool = False,
+        allow_missing_geometry: bool = False,
     ) -> None:
         """Fail before opening a window when no native source exists for a shape."""
-        if hide_shapes:
+        if allow_missing_geometry:
             return
         self._missing_shape_geometry = [
             shape.name

@@ -97,10 +97,11 @@ Design rule:
   and scene-population logic in `preview.py`.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
-- When a persistent preview is rebuilt with the same spatial dimension, preserve
-  the current camera position and projection so actions such as
-  `preview --with-particles` do not unexpectedly reset the user's view. Let a
-  dimension change select its appropriate default view.
+- When a persistent preview is rebuilt for the same resolved config path and
+  spatial dimension, preserve the current camera position and projection so
+  actions such as `preview --with-particles` do not unexpectedly reset the
+  user's view. A different resolved config path starts with default display
+  choices; a dimension change selects its appropriate default view.
 - Keep per-actor annotation and visualization visibility out of the JSON
   editor. The persistent preview's empty-view right-click Visibility menu
   controls bodies, shapes, oriented boxes, and their associated annotations.
@@ -115,10 +116,16 @@ Design rule:
   click, mapping widget coordinates to VTK display coordinates. Preserve the
   initial grab offset, clamp the label anchor to its object's projected bounds,
   and consume the drag so VTK's interactor style cannot take it over.
-  Click-to-reveal occurs on release only if no drag happened. Do not open an
-  annotation-specific right-click menu; empty-view right-click is reserved for
-  the Visibility menu. Preserve moved anchors across rebuilds for the same
-  config path, and clear them when the preview session closes or switches config.
+  Observer labels are fixed and must not be draggable; their positions
+  represent configured observation points.
+  Click-to-reveal occurs on release only if no drag happened. Right-clicking a
+  gravity, oriented-box, or observer annotation or its 3D glyph opens a
+  settings context menu with an **Edit in JSON editor** action (deferred via
+  `QTimer.singleShot(0, ...)` without consuming the press/release from VTK, and
+  suppressing the empty-view Visibility and particle probe menus); empty-view
+  right-click remains reserved for the Visibility menu. Preserve moved anchors
+  across rebuilds for the same config path, and clear them when the preview
+  session closes or switches config.
 - Left-clicking a rendered shape or oriented box should reveal its canonical
   config entry in the JSON editor. Pick the rendered actor, and only reveal
   after a click (not a drag); preserve annotation drag and click-to-reveal.
@@ -139,6 +146,14 @@ Design rule:
   current-range rescaling pools finite data extrema across matching bodies
   (vector magnitudes for vectors), not the current mapper range or scaling
   reference.
+- Keep particle legend entries, swatch-color updates, and row hit-testing on
+  the same configured-body order helper (fluids, solids, then continuum
+  bodies); do not independently sort those body names. Test mixed-category,
+  non-alphabetical configurations in both headless and desktop coverage.
+- In the persistent shell preview, use the resolved config path as the scene
+  identity for particle display choices. Rebuilding or editing the config at
+  that path must not reset particle controls; switching paths starts a new
+  scene and restores defaults.
   Clipping is display-only, applies to particle mappers only, and follows actor
   replacements and representation changes. The Qt event filter maps widget
   coordinates to VTK legend/color-bar coordinates and preserves right-drag.
@@ -179,6 +194,10 @@ Design rule:
   a completed simulation. Plain replay is available after a continued run ends,
   even if the solver failed, so partial snapshots can be inspected. Both read
   the shared output directory, which can contain older files of the same kind.
+- Show replay controls during automatic relaxation playback. Keep their mode
+  selector in sync with shell replay commands; disable unavailable sequences
+  and pause and show the first step when switching in the GUI. A GUI switch
+  must not discard the retained simulation or interrupt a running solver.
 - Other shell commands release the retained simulation and delete its temporary
   runtime config. Replacing a preview also releases the previous simulation
   and config before adopting a newly generated one.

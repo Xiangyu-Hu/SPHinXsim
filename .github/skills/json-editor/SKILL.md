@@ -31,10 +31,13 @@ and round-tripping behavior, or code that integrates with the editor.
 - The desktop layer also accesses the editor hooks and tree. Check both CLI and
   desktop call sites before changing the `_json_editor` hook shape or refresh
   behavior.
-- The shell preview's "Simulation Properties" dock has a "Simulation ▾" menu
-  row above the filter for particle generation, initialization, continued run,
-  and animation replay controls. Keep it distinct from the tree-header
-  "Setting ▾" menu and wire it only for the shell preview runtime; native
+- The shell preview's "Simulation Properties" dock has separate "Preview ▾"
+  and "Run Simulation ▾" menus above the filter. Preview offers geometry and
+  particle generation; Run Simulation offers **Run**, which generates
+  particles when no matching retained simulation exists, initializes only
+  when needed, then starts the solver, and **Initialize only**. Disable Run
+  while a solver is already active. Keep them distinct from the tree-header
+  "Setting ▾" menu and wire them only for the shell preview runtime; native
   desktop and Workbench have separate controls.
 - Qt is optional and is imported lazily when installing the editor. Preserve
   graceful operation when Qt is unavailable.
@@ -48,6 +51,9 @@ and round-tripping behavior, or code that integrates with the editor.
   and use the runtime's configured writer for saved content.
 - Preserve editor state behavior, including undo/revert, dirty-state handling,
   reload/discard confirmation, list editing, and preview refresh cancellation.
+- When rebuilding the property tree, remove and schedule deletion of each old
+  item widget before clearing its rows. Clearing `QTreeWidget` items alone does
+  not destroy detached cell widgets; they can remain visible over new entries.
 - Bind callbacks from application-wide Qt signals through a `QObject` receiver
   parented to the target widget; direct Python closures can outlive the editor
   and access deleted Qt wrappers.

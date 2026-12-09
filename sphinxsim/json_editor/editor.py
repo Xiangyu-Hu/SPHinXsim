@@ -53,6 +53,12 @@ class _ClipboardUpdateReceiver(QtCore.QObject):
 class _SimulationPropertiesDock(QtWidgets.QDockWidget):
     def __init__(self, title: str, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(title, parent)
+        self._preview_menu = QtWidgets.QMenu(self.window())
+        self._preview_menu.setObjectName("sphinxsim-preview-menu")
+        self._preview_menu.aboutToShow.connect(self._update_preview_actions)
+        self._preview_actions: list[
+            tuple[QtWidgets.QAction, Callable[[], bool]]
+        ] = []
         self._simulation_menu = QtWidgets.QMenu(self.window())
         self._simulation_menu.setObjectName("sphinxsim-simulation-properties-menu")
         self._simulation_menu.aboutToShow.connect(self._update_simulation_actions)
@@ -67,13 +73,30 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
         ] = []
         self._editor_content: QtWidgets.QWidget | None = None
         self._simulation_row: QtWidgets.QWidget | None = None
+        self._preview_button: QtWidgets.QToolButton | None = None
         self._simulation_button: QtWidgets.QToolButton | None = None
         self._render_button: QtWidgets.QToolButton | None = None
 
     def set_editor_content(self, content: QtWidgets.QWidget) -> None:
         self._editor_content = content
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
+
+    def set_preview_actions(
+        self,
+        actions: list[tuple[str, str, Callable[[], Any], Callable[[], bool]]],
+    ) -> None:
+        self._preview_menu.clear()
+        self._preview_actions.clear()
+        for action_id, label, callback, enabled in actions:
+            action = self._preview_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-preview-{action_id}")
+            action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
+            self._preview_actions.append((action, enabled))
+        if self._preview_actions or self._simulation_actions or self._render_actions:
+            self._install_simulation_button()
+        elif self._simulation_row is not None:
+            self._simulation_row.hide()
 
     def set_simulation_actions(
         self,
@@ -86,7 +109,7 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             action.setObjectName(f"sphinxsim-simulation-{action_id}")
             action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
             self._simulation_actions.append((action, enabled))
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
         elif self._simulation_row is not None:
             self._simulation_row.hide()
@@ -102,7 +125,7 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             action.setObjectName(f"sphinxsim-render-{action_id}")
             action.triggered.connect(lambda _checked=False, invoke=callback: invoke())
             self._render_actions.append((action, enabled))
-        if self._simulation_actions or self._render_actions:
+        if self._preview_actions or self._simulation_actions or self._render_actions:
             self._install_simulation_button()
         elif self._simulation_row is not None:
             self._simulation_row.hide()
@@ -123,9 +146,18 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
             layout = QtWidgets.QHBoxLayout(row)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(6)
+            preview_btn = QtWidgets.QToolButton(row)
+            preview_btn.setObjectName("sphinxsim-preview-menu-button")
+            preview_btn.setText("Preview ▾")
+            preview_btn.setStyleSheet(button_style)
+            preview_btn.clicked.connect(
+                lambda: self._preview_menu.popup(
+                    preview_btn.mapToGlobal(QtCore.QPoint(0, preview_btn.height()))
+                )
+            )
             button = QtWidgets.QToolButton(row)
             button.setObjectName("sphinxsim-simulation-menu-button")
-            button.setText("Simulation ▾")
+            button.setText("Run Simulation ▾")
             button.setStyleSheet(button_style)
             button.clicked.connect(
                 lambda: self._simulation_menu.popup(
@@ -141,18 +173,26 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
                     render_btn.mapToGlobal(QtCore.QPoint(0, render_btn.height()))
                 )
             )
+            layout.addWidget(preview_btn, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addWidget(button, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addWidget(render_btn, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
             layout.addStretch(1)
             self._editor_content.layout().insertWidget(0, row)
             self._simulation_row = row
+            self._preview_button = preview_btn
             self._simulation_button = button
             self._render_button = render_btn
+        if self._preview_button is not None:
+            self._preview_button.setVisible(bool(self._preview_actions))
         if self._simulation_button is not None:
             self._simulation_button.setVisible(bool(self._simulation_actions))
         if self._render_button is not None:
             self._render_button.setVisible(bool(self._render_actions))
         self._simulation_row.show()
+
+    def _update_preview_actions(self) -> None:
+        for action, enabled in self._preview_actions:
+            action.setEnabled(enabled())
 
     def _update_simulation_actions(self) -> None:
         for action, enabled in self._simulation_actions:
@@ -355,6 +395,7 @@ def _new_json_editor_list_item(
             "variable": {"real_type": "Pressure"},
             "positions": [vector],
         },
+        ("observers", "positions"): vector,
         ("fluid_boundary_conditions",): {
             "body_name": "",
             "oriented_box": "",
@@ -496,6 +537,8 @@ def _schema_model_for_path(path: tuple[Any, ...]) -> type[BaseModel] | None:
 
 def _schema_is_fixed_vector(path: tuple[Any, ...]) -> bool:
     """Whether a field is a bounded numeric vector rather than an entry list."""
+    if _is_observer_position(path):
+        return True
     parent_model = _schema_model_for_path(path[:-1])
     if parent_model is None:
         return False
@@ -510,6 +553,16 @@ def _schema_is_fixed_vector(path: tuple[Any, ...]) -> bool:
         return False
     item_type = _unwrap_schema_type((get_args(annotation) or (Any,))[0])
     return item_type in (int, float)
+
+
+def _is_observer_position(path: tuple[Any, ...]) -> bool:
+    return (
+        len(path) == 4
+        and path[0] == "observers"
+        and isinstance(path[1], int)
+        and path[2] == "positions"
+        and isinstance(path[3], int)
+    )
 
 
 def _schema_field_is_removable(path: tuple[Any, ...]) -> bool:
@@ -562,6 +615,9 @@ class JsonEditorMixin:
         *,
         config_path: Path,
         with_particles: bool,
+        preview_actions: list[
+            tuple[str, str, Callable[[], Any], Callable[[], bool]]
+        ] | None = None,
         simulation_actions: list[
             tuple[str, str, Callable[[], Any], Callable[[], bool]]
         ] | None = None,
@@ -578,6 +634,9 @@ class JsonEditorMixin:
             return True
 
         if self._json_editor is not None:
+            set_preview_actions = self._json_editor.get("set_preview_actions")
+            if preview_actions is not None and callable(set_preview_actions):
+                set_preview_actions(preview_actions)
             set_simulation_actions = self._json_editor.get("set_simulation_actions")
             if simulation_actions is not None and callable(set_simulation_actions):
                 set_simulation_actions(simulation_actions)
@@ -614,6 +673,8 @@ class JsonEditorMixin:
 
         editor_host = getattr(self, "json_editor_host", None)
         dock = _SimulationPropertiesDock("Simulation Properties", app_window)
+        if preview_actions is not None:
+            dock.set_preview_actions(preview_actions)
         if simulation_actions is not None:
             dock.set_simulation_actions(simulation_actions)
         if render_actions is not None:
@@ -648,8 +709,9 @@ class JsonEditorMixin:
             0, QtWidgets.QHeaderView.ResizeMode.Stretch
         )
         tree.header().setSectionResizeMode(
-            1, QtWidgets.QHeaderView.ResizeMode.Stretch
+            1, QtWidgets.QHeaderView.ResizeMode.Interactive
         )
+        tree.setColumnWidth(1, 120)
         tree.setStyleSheet(
             "QTreeWidget { border: 1px solid #454b55; border-radius: 3px; background: #202329; color: #e1e4e8; }"
             "QHeaderView::section { padding: 5px 7px; border: 0; border-bottom: 1px solid #454b55; "
@@ -949,6 +1011,8 @@ class JsonEditorMixin:
                         widget = tree.itemWidget(item, column)
                         if widget is not None:
                             tree.removeItemWidget(item, column)
+                            widget.hide()
+                            widget.deleteLater()
                     iterator += 1
 
             detach_item_widgets()
@@ -1737,6 +1801,7 @@ class JsonEditorMixin:
             "settings_actions": settings_actions,
             "settings_menu": settings_menu,
             "settings_property_menu": settings_property_menu,
+            "set_preview_actions": dock.set_preview_actions,
             "set_simulation_actions": dock.set_simulation_actions,
             "set_render_actions": dock.set_render_actions,
             "config_path": lambda: editor_state["config_path"],
@@ -1960,7 +2025,9 @@ class JsonPropertyEditor(QtWidgets.QWidget):
             item.setData(0, PATH_ROLE, path)
             item.setToolTip(0, ".".join(map(str, path)))
             self._items[path] = item
-            if isinstance(value, (dict, list)):
+            if isinstance(value, (dict, list)) and not (
+                isinstance(value, list) and _is_observer_position(path)
+            ):
                 item.setText(1, f"{'Object' if isinstance(value, dict) else 'List'} · {len(value)}")
                 font = item.font(0)
                 font.setBold(True)
@@ -1985,7 +2052,11 @@ class JsonPropertyEditor(QtWidgets.QWidget):
                 widget.setCurrentText(value)
                 signal = widget.currentTextChanged
             else:
-                widget = QtWidgets.QLineEdit(str(value) if value is not None else "null")
+                widget = QtWidgets.QLineEdit(
+                    json.dumps(value, ensure_ascii=False)
+                    if isinstance(value, list)
+                    else str(value) if value is not None else "null"
+                )
                 signal = widget.textChanged
             widget.setToolTip(".".join(map(str, path)))
             self.tree.setItemWidget(item, 1, widget)

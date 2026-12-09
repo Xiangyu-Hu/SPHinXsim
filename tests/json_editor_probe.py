@@ -33,6 +33,23 @@ assert not editor.dirty
 assert editor.tree.headerItem().text(0) == "Setting"
 assert editor.tree.headerItem().text(1) == "Value"
 
+position = ("observers", 0, "positions", 0)
+positions = position[:-1]
+assert isinstance(editor._fields[position], QtWidgets.QLineEdit)
+assert editor._items[position].childCount() == 0
+editor._fields[position].setText("[0.1, 0.2]")
+assert json.loads(document.text)["observers"][0]["positions"] == [[0.1, 0.2]]
+assert editor.validate_config().observers[0].positions == [[0.1, 0.2]]
+editor.revert()
+assert json.loads(document.text)["observers"][0]["positions"] == [[0.0, 0.05]]
+editor.tree.setCurrentItem(editor._items[position])
+editor.buttons["Remove"].click()
+editor.tree.setCurrentItem(editor._items[positions])
+editor.buttons["Add"].click()
+assert json.loads(editor.text())["observers"][0]["positions"] == [[0.0, 0.0]]
+editor.revert()
+editor.revert()
+
 path = ("solver_parameters", "end_time")
 original_end = editor._fields[path].text()
 editor._fields[path].setText("0.08")

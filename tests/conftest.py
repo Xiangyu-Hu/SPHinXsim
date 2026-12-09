@@ -5,10 +5,25 @@ This file is automatically loaded by pytest before running tests.
 
 import sys
 import os
+import io
 import shutil
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture
+def interactive_stdin(monkeypatch):
+    """Provide an interactive input stream without modifying the existing one."""
+    class InteractiveStdin(io.StringIO):
+        def isatty(self):
+            return True
+
+    stream = InteractiveStdin()
+    with monkeypatch.context() as context:
+        context.setattr(sys, "stdin", stream)
+        yield stream
+    stream.close()
 
 
 def pytest_configure(config):
@@ -55,5 +70,3 @@ def build_temp_path(tmp_path):
     
     # Cleanup after test (optional - can comment out to keep for debugging)
     # shutil.rmtree(temp_dir, ignore_errors=True)
-
-

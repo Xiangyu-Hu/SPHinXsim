@@ -38,7 +38,7 @@ sphinxsim results case.json --output-dir runs/run_01 --screenshot final.png --co
 
 ```bash
 sphinxsim shell
-# Or load a configuration immediately on startup:
+# Or load a configuration and open its preview immediately in an interactive terminal:
 sphinxsim shell path/to/config.json --root /workspace
 ```
 
@@ -150,13 +150,13 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 
 | Shell Command | Behavior |
 | --- | --- |
-| `load FILE` | Load and validate a configuration file into the shell session. |
+| `load FILE` | Load and validate a configuration file; in an interactive terminal, immediately open or update its persistent preview and JSON editor. |
 | `undo` | Alias for `restore` on the currently loaded file. |
 | `run --detach` | Submit a detached job and save its reference to `.sphinxsim/last-job.json` (used as default by `job ...` in shell mode). |
 | `run --with-animation` | Run particle generation (`preview --with-particles`), `initialize-simulation`, and `continue-to-run` with live 75 ms VTP polling. |
 | `initialize-simulation` | Build and initialize the retained particle-preview simulation and display initial body snapshots. |
 | `continue-to-run` | Run the initialized simulation while refreshing each body's latest complete VTP every 75 ms. |
-| `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. |
+| `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. The replay toolbar also lets you switch between available sequences. |
 | `plot [--output-dir DIR]` | Show recorded observer and reduced-quantity `.dat` series in a full-size tab alongside the spatial preview. Defaults to the most recent shell run's output directory, or `.build-temp/test_simulation`. |
 | `agent preview` / `agent attach ID` | Open or attach the persistent Qt preview window to a durable AgentCAE workflow. |
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |

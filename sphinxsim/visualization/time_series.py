@@ -120,7 +120,6 @@ def show_time_series_tab(
         figure = tabs._sphinxsim_figure
         canvas = tabs._sphinxsim_canvas
 
-    figure.set_size_inches(10, max(3.2, 3.2 * len(series_files)), forward=True)
     draw_dat_series(figure, series_files)
     canvas.draw_idle()
     tabs.setCurrentIndex(1)

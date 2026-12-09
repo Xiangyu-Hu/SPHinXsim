@@ -797,14 +797,18 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
         cfg,
         config_path=cfg_path,
         with_particles=False,
+        preview_actions=runtime._preview_menu_actions(),
         simulation_actions=runtime._simulation_properties_actions(),
         render_actions=runtime._render_menu_actions(),
     )
 
     sim_menu = main_win.findChild(QtWidgets.QMenu, "sphinxsim-simulation-properties-menu")
+    preview_menu = main_win.findChild(QtWidgets.QMenu, "sphinxsim-preview-menu")
     render_menu = main_win.findChild(QtWidgets.QMenu, "sphinxsim-render-menu")
     assert sim_menu is not None
-    assert len(sim_menu.actions()) == 4
+    assert len(sim_menu.actions()) == 2
+    assert preview_menu is not None
+    assert len(preview_menu.actions()) == 2
     assert render_menu is not None
     assert len(render_menu.actions()) == 3
 

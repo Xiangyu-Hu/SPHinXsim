@@ -15,6 +15,10 @@ class AnalysisError(ValueError):
     """An output file is missing, incomplete, or violates the result contract."""
 
 
+class NoTimeSeriesError(AnalysisError):
+    """No readable time-series data was found in the output directory."""
+
+
 def referenced_job(output_dir):
     """Resolve a complete MCP job reference stored with a workflow run."""
     pointer = Path(output_dir) / "job-reference.json"
@@ -547,7 +551,7 @@ def read_dat_series(data_dir: str | Path) -> list[TimeSeriesFile]:
             raise AnalysisError(f"Could not read time-series file {dat_path}: {exc}") from exc
 
     if not series_files:
-        raise AnalysisError(f"No non-empty .dat time series found in {directory}")
+        raise NoTimeSeriesError(f"No non-empty .dat time series found in {directory}")
     return series_files
 
 

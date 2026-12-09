@@ -73,14 +73,14 @@ def edit_spacing(runtime, value):
     return field
 
 
-def test_json_editor_tree_columns_share_width_equally(editor):
+def test_json_editor_setting_column_is_wider_than_value(editor):
     app, runtime, _, _ = editor
     app.processEvents()
     tree = runtime._json_editor["tree"]
     header = tree.header()
     assert header.sectionResizeMode(0) == QtWidgets.QHeaderView.ResizeMode.Stretch
-    assert header.sectionResizeMode(1) == QtWidgets.QHeaderView.ResizeMode.Stretch
-    assert abs(header.sectionSize(0) - header.sectionSize(1)) <= 1
+    assert header.sectionResizeMode(1) == QtWidgets.QHeaderView.ResizeMode.Interactive
+    assert header.sectionSize(0) > header.sectionSize(1)
 
 
 def test_preview_hosts_the_shared_property_editor_widget(editor):
@@ -97,43 +97,62 @@ def test_preview_hosts_the_shared_property_editor_widget(editor):
     assert not widget.save_shortcut.isEnabled()
 
 
-def test_simulation_properties_simulation_menu_runs_registered_controls(editor):
+def test_simulation_properties_menus_run_registered_controls(editor):
     app, runtime, _, _ = editor
     hooks = runtime._json_editor
     calls = []
+    hooks["set_preview_actions"](
+        [
+            ("with-geometry", "With geometry", lambda: calls.append("geometry"), lambda: True),
+            ("with-particles", "With particles", lambda: calls.append("particles"), lambda: True),
+        ]
+    )
     hooks["set_simulation_actions"](
         [
-            ("preview", "Preview", lambda: calls.append("preview"), lambda: True),
-            ("generate-particles", "Generate particles", lambda: calls.append("generate"), lambda: True),
-            ("initialize-simulation", "Initialize simulation", lambda: calls.append("initialize"), lambda: False),
-            ("continue-to-run", "Continue to run", lambda: calls.append("continue"), lambda: True),
+            ("run", "Run", lambda: calls.append("run"), lambda: True),
+            ("initialize-only", "Initialize only", lambda: calls.append("initialize"), lambda: False),
         ]
     )
     dock = hooks["dock"]
     app.processEvents()
     button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-simulation-menu-button")
     assert button is not None
-    assert button.text() == "Simulation ▾"
+    assert button.text() == "Run Simulation ▾"
+    preview_button = dock.findChild(QtWidgets.QToolButton, "sphinxsim-preview-menu-button")
+    assert preview_button is not None
+    assert preview_button.text() == "Preview ▾"
     assert hooks["widget"].layout().indexOf(
         dock.findChild(QtWidgets.QWidget, "sphinxsim-simulation-menu-row")
     ) == 0
+    preview_button.click()
+    app.processEvents()
+    preview_menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-preview-menu"
+    )
+    assert preview_menu is not None
+    assert [action.text() for action in preview_menu.actions()] == [
+        "With geometry",
+        "With particles",
+    ]
+    assert [action.isEnabled() for action in preview_menu.actions()] == [True, True]
+    preview_menu.actions()[0].trigger()
+    assert calls == ["geometry"]
+    preview_menu.hide()
+
     button.click()
     app.processEvents()
-
     menu = runtime.plotter.app_window.findChild(
         QtWidgets.QMenu, "sphinxsim-simulation-properties-menu"
     )
     assert menu is not None
     assert menu.parentWidget() is runtime.plotter.app_window
     assert [action.text() for action in menu.actions()] == [
-        "Preview",
-        "Generate particles",
-        "Initialize simulation",
-        "Continue to run",
+        "Run",
+        "Initialize only",
     ]
-    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
+    assert [action.isEnabled() for action in menu.actions()] == [True, False]
     menu.actions()[0].trigger()
-    assert calls == ["preview"]
+    assert calls == ["geometry", "run"]
     menu.hide()
 
 
@@ -149,10 +168,15 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     monkeypatch.setattr(
         runtime, "initialize_simulation", lambda: calls.append("initialize")
     )
-    monkeypatch.setattr(runtime, "continue_to_run", lambda: calls.append("continue"))
     monkeypatch.setattr(runtime, "replay_animation", lambda: calls.append("replay"))
+    monkeypatch.setattr(
+        runtime,
+        "_run_simulation_from_editor",
+        lambda: calls.append("run"),
+    )
     runtime._pending_simulation = object()
     runtime._pending_initialized = True
+    runtime._json_editor["set_preview_actions"](runtime._preview_menu_actions())
     runtime._json_editor["set_simulation_actions"](
         runtime._simulation_properties_actions()
     )
@@ -166,17 +190,152 @@ def test_shell_preview_simulation_menu_maps_to_lifecycle(editor, monkeypatch):
     )
     assert menu is not None
     assert [action.text() for action in menu.actions()] == [
-        "Preview",
-        "Generate particles",
-        "Initialize simulation",
-        "Continue to run",
+        "Run",
+        "Initialize only",
     ]
-    assert [action.isEnabled() for action in menu.actions()] == [True, True, False, True]
+    preview_menu = runtime.plotter.app_window.findChild(
+        QtWidgets.QMenu, "sphinxsim-preview-menu"
+    )
+    assert preview_menu is not None
+    assert [action.text() for action in preview_menu.actions()] == [
+        "With geometry",
+        "With particles",
+    ]
+    assert [action.isEnabled() for action in menu.actions()] == [True, False]
     for action in menu.actions():
         action.trigger()
 
-    assert calls == ["preview", "generate", "continue"]
+    assert calls == ["run"]
     menu.hide()
+    preview_menu.hide()
+
+
+@pytest.mark.parametrize(
+    ("has_particles", "initialized", "expected_calls"),
+    [
+        (False, False, ["particles", "initialize", "continue"]),
+        (True, False, ["initialize", "continue"]),
+        (True, True, ["continue"]),
+    ],
+)
+def test_run_simulation_from_editor_resumes_from_current_stage(
+    editor, monkeypatch, has_particles, initialized, expected_calls
+):
+    _, runtime, _, path = editor
+    calls = []
+
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    runtime._animation_config_path = path
+    if has_particles:
+        runtime._pending_simulation = object()
+    runtime._pending_initialized = initialized
+
+    def generate_particles():
+        calls.append("particles")
+        runtime._pending_simulation = object()
+        runtime._pending_initialized = False
+        return 0
+
+    def initialize():
+        calls.append("initialize")
+        runtime._pending_initialized = True
+        return 0
+
+    monkeypatch.setattr(
+        runtime,
+        "_generate_particles_from_editor",
+        generate_particles,
+    )
+    monkeypatch.setattr(runtime, "initialize_simulation", initialize)
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 0
+    assert calls == expected_calls
+
+
+def test_run_simulation_from_editor_regenerates_for_changed_config(editor, monkeypatch):
+    _, runtime, _, path = editor
+    runtime._pending_simulation = object()
+    runtime._pending_initialized = True
+    runtime._animation_config_path = path
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    payload = json.loads(path.read_text())
+    payload["solver_parameters"]["end_time"] += 1.0
+    path.write_text(json.dumps(payload))
+    calls = []
+
+    def generate_particles():
+        calls.append("particles")
+        runtime._pending_simulation = object()
+        runtime._pending_initialized = False
+        runtime._animation_config_path = path
+        runtime._animation_config = SimulationConfig.model_validate_json(
+            path.read_text()
+        )
+        return 0
+
+    monkeypatch.setattr(runtime, "_generate_particles_from_editor", generate_particles)
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 0,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 0
+    assert calls == ["particles", "initialize", "continue"]
+
+
+def test_run_simulation_from_editor_stops_after_failed_generation(editor, monkeypatch):
+    _, runtime, _, _ = editor
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "_generate_particles_from_editor",
+        lambda: calls.append("particles") or 1,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 0,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 1
+    assert calls == ["particles"]
+
+
+def test_run_simulation_from_editor_stops_after_failed_initialization(editor, monkeypatch):
+    _, runtime, _, path = editor
+    runtime._pending_simulation = object()
+    runtime._animation_config_path = path
+    runtime._animation_config = SimulationConfig.model_validate_json(path.read_text())
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "initialize_simulation",
+        lambda: calls.append("initialize") or 1,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "continue_to_run",
+        lambda: calls.append("continue") or 0,
+    )
+
+    assert runtime._run_simulation_from_editor() == 1
+    assert calls == ["initialize"]
 
 
 def test_simulation_menu_preview_reloads_config_and_updates_scene(editor, monkeypatch):
@@ -197,6 +356,24 @@ def test_simulation_menu_preview_reloads_config_and_updates_scene(editor, monkey
         "resolved_config_path": path,
         "with_particles": False,
     }
+
+
+def test_geometry_preview_rebuilds_after_particle_preview(editor):
+    _, runtime, _, path = editor
+    config = SimulationConfig.model_validate_json(path.read_text())
+
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=True
+    )
+    assert not runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
+    assert runtime._is_unchanged(
+        config, resolved_config_path=path, with_particles=False
+    )
 
 
 def test_clipboard_changes_do_not_update_a_destroyed_editor_tree(editor, monkeypatch):
@@ -376,15 +553,6 @@ def test_preview_click_reveals_shape_and_box_with_annotation_hover_drag(editor):
             )
 
         annotation_position = widget_position(interactor.position)
-        QtTest.QTest.mouseClick(
-            runtime.plotter,
-            QtCore.Qt.MouseButton.RightButton,
-            pos=annotation_position,
-        )
-        app.processEvents()
-        assert actor.GetVisibility()
-        assert not hasattr(runtime, "_annotation_context_menu")
-
         revealed = []
         reveal_editor_path = hooks["reveal_path"]
 
@@ -402,6 +570,30 @@ def test_preview_click_reveals_shape_and_box_with_annotation_hover_drag(editor):
                 assert shape_item.parent().isExpanded()
 
         hooks["reveal_path"] = reveal_path
+
+        QtTest.QTest.mouseClick(
+            runtime.plotter,
+            QtCore.Qt.MouseButton.RightButton,
+            pos=annotation_position,
+        )
+        app.processEvents()
+        assert actor.GetVisibility()
+        assert not hasattr(runtime, "_annotation_context_menu")
+        settings_menu = runtime._annotation_settings_menu
+        assert settings_menu is not None and settings_menu.isVisible()
+        assert settings_menu.objectName() == "sphinxsim-annotation-settings-menu"
+        action_texts = [action.text() for action in settings_menu.actions()]
+        assert "Gravity" in action_texts
+        assert any(text.startswith("Vector:") for text in action_texts)
+        edit_action = settings_menu.findChild(
+            QtGui.QAction, "sphinxsim-annotation-edit-json"
+        )
+        assert edit_action is not None and edit_action.isEnabled()
+        edit_action.trigger()
+        app.processEvents()
+        assert revealed == ["gravity"]
+        revealed.clear()
+
         interactor.trigger("MouseMoveEvent")
         QtTest.QTest.mouseClick(
             runtime.plotter,
@@ -1244,3 +1436,284 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         assert all(actor.GetVisibility() for actor, keys in verified._visibility_actors if "shape:Wall" in keys)
     finally:
         runtime.close()
+
+
+@pytest.mark.skipif(
+    os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Real rendering requires a display; Linux CI runs this under Xvfb",
+)
+def test_annotation_settings_context_menu_for_gravity_box_observer_and_workbench(tmp_path, monkeypatch):
+    pv = pytest.importorskip("pyvista")
+    vtk = pytest.importorskip("vtk")
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.config.schemas import SimulationConfig
+    from sphinxsim.visualization.particle_visibility import (
+        ParticleVisibility,
+        install_particle_menu,
+    )
+    from sphinxsim.visualization.preview import ConfigVisualizer
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+    from sphinxsim.ui.workbench.window import WorkbenchWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    case_path = tmp_path / "case.json"
+    payload = {
+        "simulation_type": "fluid_dynamics",
+        "geometries": {
+            "system_domain": {"lower_bound": [-1.0, -1.0], "upper_bound": [2.0, 2.0]},
+            "global_resolution": {"particle_spacing": 0.05},
+            "shapes": [
+                {
+                    "name": "Water",
+                    "type": "bounding_box",
+                    "lower_bound": [0.0, 0.0],
+                    "upper_bound": [0.5, 0.5],
+                },
+                {
+                    "name": "Wall",
+                    "type": "bounding_box",
+                    "lower_bound": [-0.2, -0.2],
+                    "upper_bound": [0.8, 0.0],
+                },
+            ],
+            "oriented_boxes": [
+                {
+                    "name": "Inlet",
+                    "type": "boundary",
+                    "center": [1.0, 0.5],
+                    "normal": [1.0, 0.0],
+                    "radius": 0.2,
+                }
+            ],
+        },
+        "particle_generation": {"bodies": [{"name": "Water"}, {"name": "Wall"}]},
+        "fluid_bodies": [
+            {
+                "name": "Water",
+                "material": {
+                    "type": "weakly_compressible_fluid",
+                    "density": 1000.0,
+                },
+            }
+        ],
+        "solid_bodies": [
+            {
+                "name": "Wall",
+                "material": {"type": "rigid_body"},
+            }
+        ],
+        "fluid_boundary_conditions": [
+            {
+                "body_name": "Water",
+                "oriented_box": "Inlet",
+                "type": "emitter",
+                "inflow_speed": 1.5,
+            }
+        ],
+        "gravity": [0.0, -9.81],
+        "observers": [
+            {
+                "name": "Probe1",
+                "observed_body": "Water",
+                "variable": {"real_type": "Pressure"},
+                "positions": [[0.25, 0.25]],
+            }
+        ],
+        "solver_parameters": {"end_time": 0.1, "fluid_dynamics": {}},
+    }
+    case_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    config = SimulationConfig(**payload)
+
+    def world_to_widget(plotter_widget, world_point):
+        coord = vtk.vtkCoordinate()
+        coord.SetCoordinateSystemToWorld()
+        coord.SetValue(*world_point)
+        dx, dy = coord.GetComputedDisplayValue(plotter_widget.renderer)
+        width, height = plotter_widget.render_window.GetSize()
+        return QtCore.QPoint(
+            round(dx * plotter_widget.width() / width),
+            round(plotter_widget.height() - dy * plotter_widget.height() / height),
+        )
+
+    def find_actor_widget_pos(plotter_widget, target_actor):
+        picker = vtk.vtkPropPicker()
+        width, height = plotter_widget.render_window.GetSize()
+        for y in range(10, height, 8):
+            for x in range(10, width, 8):
+                if picker.Pick(x, y, 0, plotter_widget.renderer) and picker.GetActor() is target_actor:
+                    return QtCore.QPoint(
+                        round(x * plotter_widget.width() / width),
+                        round(plotter_widget.height() - y * plotter_widget.height() / height),
+                    )
+        return None
+
+    # 1. Shell/Desktop runtime: label + 3D glyph right-click & menu suppression
+    plotter = BackgroundPlotter(show=True, window_size=(700, 500), auto_update=False, update_app_icon=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    revealed = []
+    runtime._json_editor = {"reveal_path": revealed.append}
+    pv_ctrl = ParticleVisibility(plotter)
+    pv_ctrl.set_scene("settings-menu-test", config)
+    particle_filter = install_particle_menu(plotter, pv_ctrl)
+    runtime._particle_visibility = pv_ctrl
+    try:
+        shape_actor = plotter.add_mesh(pv.Box(bounds=(-0.9, -0.5, -0.9, -0.5, -0.05, 0.05)), color="blue")
+        gravity_arrow = plotter.add_mesh(pv.Arrow(start=(-0.7, 1.2, 0.0), direction=(0.0, -1.0, 0.0), scale=0.4), color="cyan")
+        box_actor = plotter.add_mesh(pv.Box(bounds=(0.8, 1.2, 0.3, 0.7, -0.05, 0.05)), color="red")
+        observer_actor = plotter.add_mesh(pv.PolyData([[0.25, 0.25, 0.0]]), point_size=14, render_points_as_spheres=True, color="magenta")
+        particle_mesh = pv.PolyData([[0.25, 0.25, 0.0]])
+        particle_mesh.point_data["Pressure"] = [42.0]
+        particle_actor = plotter.add_mesh(particle_mesh, point_size=10, style="points")
+        pv_ctrl.add_actor("Water", particle_actor, particle_mesh, initialized=True)
+
+        gravity_label_actor = plotter.add_point_labels([( -0.7, 1.6, 0.0)], ["g = (0.00, -9.81) m/s²"], point_size=0, font_size=10, always_visible=True)
+        box_label_actor = plotter.add_point_labels([(1.0, 0.5, 0.0)], ["Inlet [boundary]"], point_size=0, font_size=9, always_visible=True)
+        observer_label_actor = plotter.add_point_labels([(0.25, 0.35, 0.0)], ["Observer 1"], point_size=0, font_size=9, always_visible=True)
+
+        viz = ConfigVisualizer(config, tmp_path, config_path=case_path)
+        viz._visibility_items = {"shape:Water": "Body: Water", "box:Inlet": "Region: Inlet"}
+        viz.visibility = {"shape:Water": True, "box:Inlet": True}
+        viz.particle_visibility = pv_ctrl
+        viz._annotation_label_actors = [
+            {"actor": gravity_label_actor, "font_size": 10, "points": [(-0.7, 1.6, 0.0)], "labels": ["g = (0.00, -9.81) m/s²"], "config_path": "gravity"},
+            {"actor": box_label_actor, "font_size": 9, "points": [(1.0, 0.5, 0.0)], "labels": ["Inlet [boundary]"], "config_path": "geometries.oriented_boxes.0"},
+            {"actor": observer_label_actor, "font_size": 9, "points": [(0.25, 0.35, 0.0)], "labels": ["Observer 1"], "config_path": "observers.0"},
+        ]
+        viz._preview_pick_paths = {
+            shape_actor.GetAddressAsString(""): "geometries.shapes.0",
+            gravity_arrow.GetAddressAsString(""): "gravity",
+            box_actor.GetAddressAsString(""): "geometries.oriented_boxes.0",
+            observer_actor.GetAddressAsString(""): "observers.0",
+        }
+        viz.install_visibility_controls(plotter)
+        runtime._preview_visualizer = viz
+        runtime._last_config = config
+        runtime._install_annotation_hover(viz)
+        plotter.render()
+        app.processEvents()
+
+        # Right-click gravity label (over empty background): opens settings menu, NOT visibility/particle menu
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=world_to_widget(plotter, (-0.7, 1.6, 0.0)))
+        app.processEvents()
+        assert runtime._annotation_settings_menu is not None and runtime._annotation_settings_menu.isVisible()
+        assert viz._visibility_filter.menu is None
+        assert particle_filter.menu is None
+        assert any("Gravity" == a.text() for a in runtime._annotation_settings_menu.actions())
+        runtime._annotation_settings_menu.findChild(QtGui.QAction, "sphinxsim-annotation-edit-json").trigger()
+        assert revealed[-1] == "gravity"
+
+        # Right-click 3D gravity arrow
+        arrow_pos = find_actor_widget_pos(plotter, gravity_arrow)
+        assert arrow_pos is not None
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=arrow_pos)
+        app.processEvents()
+        assert runtime._annotation_settings_menu is not None and runtime._annotation_settings_menu.isVisible()
+        assert any("Gravity" == a.text() for a in runtime._annotation_settings_menu.actions())
+        runtime._annotation_settings_menu.close()
+
+        # Right-click 3D oriented box actor
+        box_pos = find_actor_widget_pos(plotter, box_actor)
+        assert box_pos is not None
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=box_pos)
+        app.processEvents()
+        assert runtime._annotation_settings_menu.isVisible()
+        box_texts = [a.text() for a in runtime._annotation_settings_menu.actions()]
+        assert "Oriented box: Inlet" in box_texts
+        assert any("Water: emitter" in t for t in box_texts)
+        runtime._annotation_settings_menu.findChild(QtGui.QAction, "sphinxsim-annotation-edit-json").trigger()
+        assert revealed[-1] == "geometries.oriented_boxes.0"
+
+        # Right-drag on oriented box should NOT open menu
+        runtime._annotation_settings_menu.close()
+        QtTest.QTest.mousePress(plotter, QtCore.Qt.MouseButton.RightButton, pos=box_pos)
+        QtTest.QTest.mouseMove(plotter, box_pos + QtCore.QPoint(30, 30))
+        QtTest.QTest.mouseRelease(plotter, QtCore.Qt.MouseButton.RightButton, pos=box_pos + QtCore.QPoint(30, 30))
+        app.processEvents()
+        assert not runtime._annotation_settings_menu.isVisible()
+
+        # Right-click observer label (even above particle at (0.25, 0.25)) -> observer settings, NOT particle probe
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=world_to_widget(plotter, (0.25, 0.35, 0.0)))
+        app.processEvents()
+        assert runtime._annotation_settings_menu.isVisible()
+        assert particle_filter.menu is None
+        obs_texts = [a.text() for a in runtime._annotation_settings_menu.actions()]
+        assert "Observer: Probe1" in obs_texts
+        assert any("Pressure (scalar)" in t for t in obs_texts)
+        runtime._annotation_settings_menu.findChild(QtGui.QAction, "sphinxsim-annotation-edit-json").trigger()
+        assert revealed[-1] == "observers.0"
+
+        # Right-click plain shape actor -> does NOT open annotation settings menu
+        runtime._annotation_settings_menu.close()
+        shape_pos = find_actor_widget_pos(plotter, shape_actor)
+        assert shape_pos is not None
+        QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=shape_pos)
+        app.processEvents()
+        assert not runtime._annotation_settings_menu.isVisible()
+    finally:
+        runtime._remove_hover_observer()
+        plotter.close()
+        app.processEvents()
+
+    # 2. WorkbenchWindow: right-clicking annotation opens menu parented to window and Edit switches tab & selects item
+    class _StubWebView(QtWidgets.QWidget):
+        def page(self):
+            return SimpleNamespace(
+                profile=lambda: SimpleNamespace(setHttpAcceptLanguage=lambda _lang: None)
+            )
+
+        def setHtml(self, _html):
+            pass
+
+    monkeypatch.setattr("sphinxsim.ui.workbench.window.QWebEngineView", _StubWebView)
+    monkeypatch.setattr(WorkbenchWindow, "refresh_preview", lambda self: None)
+    wb_workspace = tmp_path / "wb"
+    window = WorkbenchWindow(tmp_path, wb_workspace, case_path, start_chat=False)
+    window.show()
+    try:
+        window.side_tabs.setCurrentWidget(window.chat_panel)
+        wb_plotter = window.viewport
+        wb_box_actor = wb_plotter.add_mesh(pv.Box(bounds=(0.8, 1.2, 0.3, 0.7, -0.05, 0.05)), color="red")
+        wb_label = wb_plotter.add_point_labels([(1.0, 0.5, 0.0)], ["Inlet [boundary]"], point_size=0, font_size=9, always_visible=True)
+        wb_viz = SimpleNamespace(
+            config=config,
+            config_path=case_path,
+            annotation_label_actors=[
+                {"actor": wb_label, "font_size": 9, "points": [(1.0, 0.5, 0.0)], "labels": ["Inlet [boundary]"], "config_path": "geometries.oriented_boxes.0"},
+            ],
+            preview_pick_paths={wb_box_actor.GetAddressAsString(""): "geometries.oriented_boxes.0"},
+        )
+        window._attach_viewport_annotations(wb_viz)
+        wb_plotter.render()
+        app.processEvents()
+
+        QtTest.QTest.mouseClick(wb_plotter, QtCore.Qt.MouseButton.RightButton, pos=world_to_widget(wb_plotter, (1.0, 0.5, 0.0)))
+        app.processEvents()
+        wb_menu = window.viewport_runtime._annotation_settings_menu
+        assert wb_menu is not None and wb_menu.isVisible()
+        assert wb_menu.parentWidget() is window
+        edit_btn = wb_menu.findChild(QtGui.QAction, "sphinxsim-annotation-edit-json")
+        assert edit_btn is not None and edit_btn.isEnabled()
+        edit_btn.trigger()
+        app.processEvents()
+        assert window.side_tabs.currentWidget() is window.editor_panel
+        assert window.tabs.currentIndex() == 0
+        current_item = window.editor.tree.currentItem()
+        assert current_item is not None
+        assert current_item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries.oriented_boxes.0"
+
+        # When observing a run, Edit in JSON editor is disabled
+        window.observer = SimpleNamespace()
+        wb_menu.close()
+        QtTest.QTest.mouseClick(wb_plotter, QtCore.Qt.MouseButton.RightButton, pos=world_to_widget(wb_plotter, (1.0, 0.5, 0.0)))
+        app.processEvents()
+        wb_menu = window.viewport_runtime._annotation_settings_menu
+        assert wb_menu is not None and wb_menu.isVisible()
+        edit_btn = wb_menu.findChild(QtGui.QAction, "sphinxsim-annotation-edit-json")
+        assert edit_btn is not None and not edit_btn.isEnabled()
+    finally:
+        if window.viewport_runtime._annotation_settings_menu is not None:
+            window.viewport_runtime._annotation_settings_menu.close()
+        window.close()
+        app.processEvents()

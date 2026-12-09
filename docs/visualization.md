@@ -45,11 +45,12 @@ sphinxsim preview path/to/config.json --screenshot preview.png
 
 Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when `gravity` is configured.
 
-In the Qt-backed shell Preview and desktop session:
+In the Qt-backed shell Preview, desktop session, and Workbench:
 
 * Hovering an annotation enlarges it.
-* Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed). *(These annotation-to-tree links are not currently connected in the Workbench.)*
-* Clicking a rendered shape or oriented box also reveals and selects its corresponding JSON entry, expanding collapsed ancestors as needed.
+* Clicking an annotation reveals and selects the matching entry in the docked property tree (expanding ancestors and clearing the filter if needed; in Workbench, switches to **JSON Editor → Properties** during draft preview).
+* Right-clicking a gravity, oriented-box, or observer annotation (or its 3D arrow, box, or observer points) opens a context menu summarizing its settings and providing **Edit in JSON editor** to jump to its configuration entry.
+* Clicking a rendered shape, oriented box, gravity arrow, or observer point also reveals and selects its corresponding JSON entry, expanding collapsed ancestors as needed.
 * Drag a label to reposition it within the projected bounds of its annotated object. Position is retained when the same preview is rebuilt. Labels associated with a body, shape, or region follow that item's toggle in the view's **Visibility** context menu. The JSON editor does not provide per-actor visibility controls.
 
 ## Composite surfaces and offset references
@@ -110,17 +111,23 @@ auxiliary shape and oriented box. Hiding an item also hides its associated
 in-scene annotations. Construction-only inputs are initially hidden when a
 final body uses them; they remain available in the menu. Plain PyVista windows
 provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. When particle snapshots are displayed instead of the
-geometry, shape entries are omitted from the menu along with the hidden shapes.
-Their visibility choices are retained and return when the geometry is shown
-again; particle visibility is controlled separately from the particle legend.
+interactive controls. The legend names each fluid, solid, and continuum body
+in category order, preserving each category's configuration order; body colors
+still follow their existing visual categories. Particle-mode entries use the
+same body order for the bodies with generated particles. When particle
+snapshots are displayed, geometry surfaces start hidden but remain available in
+the menu to turn on individually. Right-click a body entry to toggle its
+particles and independently enable that body's geometry.
 
-Refreshing the same configuration in the persistent window preserves camera and
-visibility choices by stable shape/region name. New items receive defaults;
-loading another configuration starts fresh choices. Visibility does not edit the
-configuration, regenerate particles or affect computation. In particle mode,
-body checkboxes control their particles without resurrecting hidden geometry.
-Live particle updates preserve those choices as actors are replaced.
+Refreshing the same resolved configuration path in the persistent shell preserves
+camera and display choices by stable shape, region, and body name, including
+across edits to the JSON at that path. New items receive defaults; choices for
+items no longer present have no effect. Loading a different resolved path starts
+with default display choices, even if its filename or contents match. A spatial
+dimension change selects the appropriate default camera. Visibility does not
+edit the configuration, regenerate particles or affect computation. In particle
+mode, geometry and particle visibility are independent. Particle display choices
+remain in effect across refreshes and live actor replacements for the same path.
 
 ### Reproducible hollow-container example
 
@@ -179,8 +186,10 @@ sphinxsim> replay                     # replays simulation frames, including out
 sphinxsim> plot                       # opens recorded .dat series beside the spatial view
 ```
 
-* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command.
+* `run --with-animation` runs `preview --with-particles`, `initialize-simulation`, and `continue-to-run` in one command. After a successful run, the shell adds a **Time Series** tab when `.dat` recordings are available but leaves the current view selected; users can switch to the new tab or run `plot` to open it immediately.
 * `replay --relaxation` replays `_ite_` particle-relaxation frames while preserving the retained simulation instance before `initialize-simulation`.
+* The replay toolbar appears during automatic relaxation playback and after an animated run. Its **Simulation / Particle relaxation** selector switches between available saved sequences, pauses playback, and displays the first step. Unavailable sequences are disabled; simulation replay requires a finished run. Use the play/pause, step, slider, and loop controls for either sequence. The shell replay commands select and play their respective sequences as before.
+* Both sequences use the shared output directory, which may contain older matching snapshots. The mode selector does not isolate snapshots from a particular run.
 * `continue-to-run` always renders each body's latest complete VTP file (skipping intermediate backlog frames and retrying incomplete writes on the next 75 ms tick).
 * `plot [--output-dir DIR]` opens completed observer and reduced-quantity `.dat` recordings in a **Time Series** tab that fills the main preview area. Switch to **3D Preview** to return to geometry and particles. The JSON editor dock is hidden while using these full-view tabs; restore it from **View → Simulation Properties**. The command defaults to the current shell run's output directory; if no preview window is open, it creates the Qt preview host. This command does not tail files while a simulation runs.
 * The shell preview window creates its tab host before displaying the VTK viewport. The 3D view stays mounted while time-series tabs are added, so switching views does not replace the active render window.
@@ -193,13 +202,17 @@ sphinxsim> plot                       # opens recorded .dat series beside the sp
 ## JSON Editor Menus
 
 Both the Qt-backed shell Preview (**Simulation Properties** dock) and [AI Workbench](workbench.md) provide a searchable **Setting / Value** property tree.
+Observer positions are editable as bracketed vectors, such as `[0.1, 0.2]`;
+the enclosing positions list can still contain multiple points.
 
 In the shell Preview dock, two action menus sit above the tree:
 
-* **Simulation ▾**: **Preview** displays the configuration geometry;
-  **Generate particles** builds and displays particles; **Initialize
-  simulation** builds and initializes the retained solver state; **Continue to
-  run** starts that initialized simulation.
+* **Preview ▾**: **With geometry** displays the configuration geometry;
+  **With particles** generates and displays particles.
+* **Run Simulation ▾**: **Run** generates particles when there is no matching
+  retained simulation, initializes only if needed, then starts the simulation;
+  **Initialize only** builds and initializes the retained solver state. Use
+  **Run** again to start an initialized simulation.
 * **Render ▾**: **Render with Cycles…**, **Render fluid surface with Cycles…**, **Export Cycles scene bundle…** (capturing the live camera, hidden bodies, clip planes, active `Color by` field, palette, and rescale range).
 
 Replay is controlled separately from the Simulation menu. Once simulation
@@ -230,19 +243,20 @@ Click **Setting ▾** in the column header for **Expand**, **Collapse**, **Rever
 
 ## Particle Legend Context Menu
 
-In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's **Particles** legend entry:
+In the Qt-backed shell Preview or Workbench canvas, right-click (without dragging) a body's legend entry:
 
 * **Show particles**: Toggle visibility of that body's particle cloud without altering simulation outputs. A shared color legend remains visible while any matching visible body uses that variable.
+* **Show body geometry**: In particle previews where the body surface is available, toggle its geometry independently of the particles.
 * **Representation → Points / Sphere splats**: Render shaded circular splats with radius `0.5 * body_particle_spacing`. For solid bodies, particle spacing accounts for `particle_generation.bodies[].solid_body.refinement_to_global`; if global spacing is unspecified, radius is estimated from bounds/count.
 * **Transparency → Opaque (0%) / 5% transparent**: Default is 5% transparent.
-* **Clip particles → Enable clipping / Configure clip plane...**: Configure an independent per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Clipping operates on particle centers; sphere splats remain whole.
+* **Clipping → Enable particle clipping / Enable body geometry clipping / Configure clip plane...**: Configure one per-body clip plane (origin, normal via **+X** / **+Y** / **+Z**, keep-opposite toggle). Particle and geometry clipping are enabled independently. Particle clipping operates on particle centers; sphere splats remain whole. Geometry clipping cuts the body's surface mesh.
 * **Threshold view...**: Select a numeric scalar field and inclusive minimum/maximum values to show only particles in that range. The filter applies to this body only and composes with clipping. Select **Clear threshold** in the same menu to restore all particles.
 * **Color by**: Choose **Body color** or any numeric scalar/vector point-data array (vectors color by magnitude) present in the solver VTP frames.
   * Right-click a visible color bar to pick **Color preset** (**Blue to red**, **Viridis**, **Grayscale**) or **Rescale** (**Current range** or **Prescribed range**).
   * Bodies using the same field name and scalar/vector type share one color legend, titled only with the variable name (and vector magnitude where applicable), plus the same preset and range. **Current range** uses finite values pooled across those bodies.
 * **Vector arrows**: Overlay 3D directional arrow glyphs for any 2D/3D vector field (e.g. `Velocity`), scaled linearly with magnitude up to the scaling reference (or per-frame max) and bounded by a configurable multiple of the particle spacing (`3×` by default).
   * Choose **Arrow color → By magnitude** (sharing the variable's legend when available) or **Solid color**, and adjust max length multiplier or particle stride via **Arrow settings...**.
-  * Arrows follow per-body **Clip particles** and remain visible even when **Show particles** is unchecked.
+  * Arrows follow per-body particle clipping and remain visible even when **Show particles** is unchecked.
 
 Right-click a particle in the viewport (not the legend or color bar) to open a
 value list for the picked point. It includes the body, `OriginalID` when

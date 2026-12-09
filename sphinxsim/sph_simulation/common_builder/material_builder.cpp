@@ -159,12 +159,12 @@ void MaterialBuilder::addMatterMaterial(
                                ? scaling_config.jsonToReal(config.at("sound_speed"), "Speed")
                                : sqrt(youngs_modulus /
                                       (density * Real(3) * (Real(1) - Real(2) * poisson_ratio)));
-        Real friction_angle = scaling_config.jsonToReal(config.at("friction_angle"), "Dimensionless");
+        Real friction_angle = scaling_config.jsonToAngel(config.at("friction_angle"));
         Real cohesion = config.contains("cohesion")
                             ? scaling_config.jsonToReal(config.at("cohesion"), "Stress")
                             : Real(0);
         Real dilatancy_angle = config.contains("dilatancy_angle")
-                                   ? scaling_config.jsonToReal(config.at("dilatancy_angle"), "Dimensionless")
+                                   ? scaling_config.jsonToAngel(config.at("dilatancy_angle"))
                                    : Real(0);
         auto &material = sph_body.defineMatterMaterial<PlasticContinuum>(
             density, sound_speed, youngs_modulus, poisson_ratio,

@@ -29,6 +29,16 @@ def test_shared_field_operations_parse_and_update_nested_values():
         parse_field_value(1, "not an integer")
 
 
+@pytest.mark.parametrize("raw", ["pi/2", "-pi/4"])
+def test_parse_field_value_preserves_pi_angle_expressions(raw):
+    parsed = parse_field_value(
+        0.0,
+        raw,
+        ("geometries", "shapes", 0, "transform", "rotation_angle"),
+    )
+    assert parsed == raw
+
+
 def test_shared_list_operations_preserve_independent_duplicate_values():
     payload = {"items": [{"value": 1}, {"value": 2}]}
 

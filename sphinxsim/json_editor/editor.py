@@ -1197,7 +1197,10 @@ class JsonEditorMixin:
                     value = json.loads(clipboard_text)
                 except json.JSONDecodeError:
                     annotation = _unwrap_schema_type(_schema_type_at_path(path))
-                    if annotation is str:
+                    if annotation is str or (
+                        path is not None
+                        and path[-1] in ("rotation_angle", "friction_angle", "dilatancy_angle")
+                    ):
                         value = clipboard_text
                     else:
                         raise ValueError("clipboard does not contain a JSON value")

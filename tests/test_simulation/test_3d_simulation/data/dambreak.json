@@ -42,6 +42,17 @@
         "type": "complex_shape",
         "sub_shapes": ["WallOuterBox", "WallInnerBox"],
         "operations": ["union", "subtraction"]
+      },
+      {
+        "name": "XmasTree",
+        "type": "triangle_mesh",
+        "file_name": "xmas_tree.stl",
+        "transform": {
+          "translation": [4.0, 0.0, 0.25],
+          "rotation_angle": "- pi / 2.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        },
+        "scale": 0.01
       }
     ],
     "oriented_boxes": [
@@ -77,6 +88,15 @@
       {
         "name": "WallBoundary",
         "solid_body": {}
+      },
+      {
+        "name": "XmasTree",
+        "solid_body": {
+          "refinement_to_global": 2.0
+        },
+        "relaxation": {
+          "level_set": {}
+        }
       }
     ],
     "relaxation_parameters": {
@@ -98,6 +118,12 @@
   "solid_bodies": [
     {
       "name": "WallBoundary",
+      "material": {
+        "type": "rigid_body"
+      }
+    },
+    {
+      "name": "XmasTree",
       "material": {
         "type": "rigid_body"
       }

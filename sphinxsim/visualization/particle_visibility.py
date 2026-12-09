@@ -40,6 +40,17 @@ _VECTOR_SOLID_COLOUR_PRESETS: tuple[tuple[str, tuple[float, float, float]], ...]
     ("Orange", (0.95, 0.55, 0.15)),
     ("Black", (0.05, 0.05, 0.05)),
 )
+_BODY_COLOUR_PRESETS: tuple[tuple[str, tuple[float, float, float]], ...] = (
+    ("Blue", (0.20, 0.53, 0.85)),
+    ("Orange", (0.90, 0.42, 0.20)),
+    ("Green", (0.20, 0.68, 0.45)),
+    ("Purple", (0.62, 0.38, 0.78)),
+    ("Gold", (0.88, 0.72, 0.18)),
+    ("Teal", (0.18, 0.67, 0.73)),
+    ("Grey", (0.48, 0.48, 0.48)),
+    ("Amber", (0.78, 0.42, 0.05)),
+    ("Red", (0.85, 0.20, 0.20)),
+)
 _DEFAULT_SCALAR_BAR_FONT_SIZE = 12
 _MIN_SCALAR_BAR_FONT_SIZE = 6
 _MAX_SCALAR_BAR_FONT_SIZE = 36
@@ -282,6 +293,7 @@ class ParticleVisibility:
         self.vector_strides: dict[str, int] = {}
         self.vector_colour_modes: dict[str, str] = {}
         self.vector_solid_colours: dict[str, tuple[float, float, float]] = {}
+        self.body_colours: dict[str, tuple[float, float, float]] = {}
         self._vector_warnings: set[tuple[str, str]] = set()
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
@@ -322,6 +334,7 @@ class ParticleVisibility:
             self.vector_strides.clear()
             self.vector_colour_modes.clear()
             self.vector_solid_colours.clear()
+            self.body_colours.clear()
             self._vector_warnings.clear()
             self.scene_key = key
         self.config = config
@@ -363,6 +376,9 @@ class ParticleVisibility:
                 logger.warning("Cannot render sphere splats for %s: %s; showing points", body, exc)
         if body in self.colouring:
             self._apply_colouring(body)
+        elif body in self.body_colours:
+            actor.GetMapper().ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
         if is_new_body:
@@ -672,6 +688,36 @@ class ParticleVisibility:
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
         self.plotter.render()
+
+    def effective_body_colour(self, body: str) -> tuple[float, float, float]:
+        if body in self.body_colours:
+            return self.body_colours[body]
+        from sphinxsim.visualization.preview import _body_colour
+
+        if self.config is not None:
+            return _body_colour(body, self.config)
+        return (0.48, 0.48, 0.48)
+
+    def set_body_colour(
+        self, body: str, colour: tuple[float, float, float] | None
+    ) -> None:
+        if body not in self.actors:
+            raise ValueError(f"Particle body {body!r} is unavailable")
+        if colour is None:
+            self.body_colours.pop(body, None)
+        else:
+            if len(colour) != 3 or not all(0.0 <= component <= 1.0 for component in colour):
+                raise ValueError("Body color must contain three RGB components from 0 to 1")
+            self.body_colours[body] = tuple(float(component) for component in colour)
+        self.colouring.pop(body, None)
+        actor = self.actors[body]
+        actor.GetMapper().ScalarVisibilityOff()
+        actor.GetProperty().SetColor(*self.effective_body_colour(body))
+        self._update_legend_colours()
+        self.plotter.render()
+
+    def reset_body_colour(self, body: str) -> None:
+        self.set_body_colour(body, None)
 
     def set_palette(self, body: str, palette: str) -> None:
         if palette not in _PARTICLE_PALETTES:
@@ -1392,11 +1438,13 @@ class ParticleVisibility:
         if field is None:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             return
         fields = self.colourable_fields(body)
         if field not in fields:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             warning = (body, field)
             if warning not in self._colour_warnings:
                 logger.warning("Particle field %r is unavailable for %s; showing body colour until it returns", field, body)
@@ -1411,6 +1459,7 @@ class ParticleVisibility:
         if not finite.size:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             logger.warning("Particle field %r for %s has no finite values; showing body colour", field, body)
             return
         default_range = self._default_colour_range(field, vector)
@@ -1654,13 +1703,13 @@ class ParticleVisibility:
         self._update_legend_colours()
 
     def _update_legend_colours(self) -> None:
-        from sphinxsim.visualization.preview import _body_colour, _ordered_body_names
+        from sphinxsim.visualization.preview import _ordered_body_names
 
         if self.legend is not None:
             for index, body in enumerate(
                 _ordered_body_names(self.config, self.bodies)
             ):
-                colour = _body_colour(body, self.config)
+                colour = self.effective_body_colour(body)
                 scale = 1.0 if self._particles_visible(body) else 0.75
                 self.legend.SetEntryColor(index, *(component * scale for component in colour))
 
@@ -2138,6 +2187,51 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 self.menu.deleteLater()
             self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-context-menu")
+
+            body_colours = self.menu.addMenu("Body color")
+            body_colours.setObjectName("sphinxsim-particle-body-colour")
+            reset_colour = body_colours.addAction("Reset to default")
+            reset_colour.setObjectName("sphinxsim-particle-body-colour-reset")
+
+            def reset_body_colour(_checked: bool = False) -> None:
+                if scene_key == controller.scene_key and body in controller.bodies:
+                    controller.reset_body_colour(body)
+
+            reset_colour.triggered.connect(reset_body_colour)
+            body_colours.addSeparator()
+
+            preset_group = QtGui.QActionGroup(body_colours)
+            preset_group.setExclusive(True)
+            current_colour = controller.effective_body_colour(body)
+            for label, rgb in _BODY_COLOUR_PRESETS:
+                preset = body_colours.addAction(label)
+                preset.setObjectName(f"sphinxsim-particle-body-colour-{label.lower()}")
+                preset.setCheckable(True)
+                preset.setChecked(current_colour == rgb)
+                preset_group.addAction(preset)
+
+                def choose_body_colour(_checked: bool, selected: tuple[float, float, float] = rgb) -> None:
+                    if scene_key == controller.scene_key and body in controller.bodies:
+                        controller.set_body_colour(body, selected)
+
+                preset.triggered.connect(choose_body_colour)
+
+            custom_colour = body_colours.addAction("Custom color...")
+            custom_colour.setObjectName("sphinxsim-particle-body-colour-custom")
+
+            def choose_custom_colour(_checked: bool = False) -> None:
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                initial = QtGui.QColor.fromRgbF(*controller.effective_body_colour(body))
+                selected = QtWidgets.QColorDialog.getColor(initial, widget, f"Body color: {body}")
+                if selected.isValid():
+                    controller.set_body_colour(
+                        body,
+                        (selected.redF(), selected.greenF(), selected.blueF()),
+                    )
+
+            custom_colour.triggered.connect(choose_custom_colour)
+
             action = self.menu.addAction("Show particles")
             action.setObjectName("sphinxsim-particle-visibility")
             action.setCheckable(True)

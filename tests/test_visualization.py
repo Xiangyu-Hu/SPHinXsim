@@ -2109,7 +2109,9 @@ class TestShellPreview:
         assert rc == 0
         assert "No config loaded" in capsys.readouterr().err
 
-    def test_shell_load_immediately_previews_config(self, build_temp_path, capsys):
+    def test_shell_load_immediately_previews_config(
+        self, build_temp_path, capsys, interactive_stdin
+    ):
         _, rel = self._write_config(build_temp_path)
 
         inputs = [f"load {rel}", "exit"]
@@ -2117,10 +2119,7 @@ class TestShellPreview:
             "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
             return_value=0,
         ) as mock_show_or_update:
-            with (
-                patch("builtins.input", side_effect=inputs),
-                patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
-            ):
+            with patch("builtins.input", side_effect=inputs):
                 rc = main(["shell"])
 
         assert rc == 0
@@ -2129,7 +2128,9 @@ class TestShellPreview:
         assert kwargs["resolved_config_path"].name == "config.json"
         assert kwargs.get("with_particles") is False
 
-    def test_shell_load_switch_immediately_rebinds_preview_config(self, build_temp_path):
+    def test_shell_load_switch_immediately_rebinds_preview_config(
+        self, build_temp_path, interactive_stdin
+    ):
         config_a_dir = build_temp_path / "case-a"
         config_b_dir = build_temp_path / "case-b"
         config_a_dir.mkdir(parents=True, exist_ok=True)
@@ -2146,7 +2147,6 @@ class TestShellPreview:
                 return_value=0,
             ) as show_or_update,
             patch("builtins.input", side_effect=[f"load {config_a}", f"load {config_b}", "exit"]),
-            patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
         ):
             assert main(["shell"]) == 0
 
@@ -2157,7 +2157,7 @@ class TestShellPreview:
             call.kwargs["with_particles"] for call in show_or_update.call_args_list
         ] == [False, False]
 
-    def test_shell_preview_with_particles_flag(self, build_temp_path):
+    def test_shell_preview_with_particles_flag(self, build_temp_path, interactive_stdin):
         _, rel = self._write_config(build_temp_path)
 
         inputs = [f"load {rel}", "preview --with-particles", "exit"]
@@ -2165,10 +2165,7 @@ class TestShellPreview:
             "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
             return_value=0,
         ) as mock_show_or_update:
-            with (
-                patch("builtins.input", side_effect=inputs),
-                patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
-            ):
+            with patch("builtins.input", side_effect=inputs):
                 rc = main(["shell"])
 
         assert rc == 0
@@ -2176,7 +2173,9 @@ class TestShellPreview:
             call.kwargs["with_particles"] for call in mock_show_or_update.call_args_list
         ] == [False, True]
 
-    def test_shell_run_with_animation_previews_then_continues(self, build_temp_path):
+    def test_shell_run_with_animation_previews_then_continues(
+        self, build_temp_path, interactive_stdin
+    ):
         from sphinxsim import cli as cli_mod
 
         _, rel = self._write_config(build_temp_path)
@@ -2199,7 +2198,6 @@ class TestShellPreview:
                 return_value=0,
             ) as continue_to_run,
             patch("builtins.input", side_effect=inputs),
-            patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
         ):
             assert main(["shell"]) == 0
 

@@ -1206,13 +1206,31 @@ class TestShellResilienceAndNativeIsolation:
         assert "Starting shell without an active config" in captured.err
         assert f"Loaded config: {valid_cfg}" in captured.out
 
-    def test_shell_startup_config_immediately_previews(self, build_temp_path):
+    def test_interactive_stdin_replaces_read_only_stream(self, monkeypatch, request):
+        class ReadOnlyStdin:
+            __slots__ = ()
+
+            def isatty(self):
+                return False
+
+        original_stream = ReadOnlyStdin()
+        monkeypatch.setattr(sys, "stdin", original_stream)
+        with pytest.raises(AttributeError):
+            original_stream.isatty = lambda: True
+
+        stream = request.getfixturevalue("interactive_stdin")
+        assert sys.stdin is stream
+        assert stream.isatty()
+        assert not original_stream.isatty()
+
+    def test_shell_startup_config_immediately_previews(
+        self, build_temp_path, interactive_stdin
+    ):
         config = build_temp_path / "startup.json"
         config.write_text(json.dumps(_valid_data()), encoding="utf-8")
 
         with (
             patch("builtins.input", side_effect=["exit"]),
-            patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
             patch(
                 "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
                 return_value=0,
@@ -1225,7 +1243,7 @@ class TestShellResilienceAndNativeIsolation:
         assert show_or_update.call_args.kwargs["with_particles"] is False
 
     def test_shell_load_keeps_active_config_when_editor_refresh_is_canceled(
-        self, tmp_path, monkeypatch, capsys
+        self, tmp_path, monkeypatch, capsys, interactive_stdin
     ):
         monkeypatch.chdir(tmp_path)
         first = tmp_path / "first.json"
@@ -1241,7 +1259,6 @@ class TestShellResilienceAndNativeIsolation:
 
         with (
             patch("builtins.input", side_effect=["load first.json", "load second.json", "validate", "exit"]),
-            patch("sphinxsim.cli.sys.stdin.isatty", return_value=True),
             patch(
                 "sphinxsim.cli._ShellPreviewRuntime.show_or_update",
                 autospec=True,

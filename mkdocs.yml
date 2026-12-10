@@ -29,6 +29,11 @@ nav:
       - Filling a Tank: learning/filling-tank.md
       - Heat Transfer: learning/heat-transfer.md
       - Milling (Continuum & Damage): learning/milling.md
+  - Building Projects:
+      - Assess Features: assess-features.md
+      - Use As Is: use-as-is.md
+      - Extend or Contribute: extend-or-contribute.md
+      - Community Projects: community-projects.md
   - Theoretical Background:
       - Overview & References: theoretical-background.md
       - Physical Models: theoretical-background-physical-models.md

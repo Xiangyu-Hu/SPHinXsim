@@ -2,7 +2,6 @@
 
 #include "base_body.hpp"
 #include "base_particles.hpp"
-#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "predefined_bodies.h"
 #include "sph_simulation.h"

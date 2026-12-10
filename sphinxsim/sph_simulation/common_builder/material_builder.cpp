@@ -119,6 +119,17 @@ void MaterialBuilder::addMatterMaterial(
         return;
     }
 
+    if (type == "neohookean_solid")
+    {
+        Real density = scaling_config.jsonToReal(config.at("density"), "Density");
+        Real youngs_modulus = scaling_config.jsonToReal(config.at("youngs_modulus"), "Stress");
+        Real poisson_ratio = scaling_config.jsonToReal(config.at("poisson_ratio"), "Dimensionless");
+        auto &material = sph_body.defineMatterMaterial<NeoHookeanSolid>(
+            density, youngs_modulus, poisson_ratio);
+        config_manager.addEntity(sph_body.Name() + "NeoHookeanSolid", &material);
+        return;
+    }
+
     if (type == "j2_plasticity")
     {
         Real density = scaling_config.jsonToReal(config.at("density"), "Density");

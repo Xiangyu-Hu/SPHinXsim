@@ -79,11 +79,12 @@ SimulationConfig
 
 Each body type restricts its `material.type` to specific `MaterialType` enum values:
 - `FluidBodyConfig` → `WEAKLY_COMPRESSIBLE_FLUID`, `WEAKLY_COMPRESSIBLE_MULTI_SPECIES`, or `WEAKLY_COMPRESSIBLE_MULTI_PHASE`
-- `SolidBodyConfig` → `RIGID_BODY` or `COMPOSITE_SOLID`
+- `SolidBodyConfig` → `RIGID_BODY`, `SAINT_VENANT_KIRCHHOFF_SOLID`, or `COMPOSITE_SOLID`
 - `ContinuumBodyConfig` → `J2_PLASTICITY`, `PLASTIC_CONTINUUM`, or `GENERAL_CONTINUUM`
 
-Current parser-aligned constraint:
+Current parser-aligned constraints:
 - `WEAKLY_COMPRESSIBLE_MIXTURE` is rejected by schema because the current C++ material parser does not support it.
+- When adding a native material branch, also register its consumed fields in `sphinxsim.runtime.physics.MATERIAL_FIELDS`; shared CLI/MCP admission uses that list independently of the Pydantic schema.
 
 ### Boundary Condition Types
 
@@ -208,6 +209,7 @@ Each operation can specify `preconditions` (list of `PatchPrecondition`) checked
 - `WEAKLY_COMPRESSIBLE_MULTI_SPECIES` → non-empty `species`
 - `WEAKLY_COMPRESSIBLE_MULTI_PHASE` → non-empty `pure_phases`
 - `RIGID_BODY` → no extra fields
+- `SAINT_VENANT_KIRCHHOFF_SOLID` → `density`, `youngs_modulus`, `poisson_ratio`
 - `J2_PLASTICITY` → `density`, `sound_speed`, `youngs_modulus`, `poisson_ratio`, `yield_stress`, `hardening_modulus`
 - `PLASTIC_CONTINUUM` / `GENERAL_CONTINUUM` → `density`, `sound_speed`, `youngs_modulus`, `poisson_ratio`
 - `COMPOSITE_SOLID` → `density`, `poisson_ratio`, `youngs_modulus_active`, `youngs_modulus_1`, `youngs_modulus_2`

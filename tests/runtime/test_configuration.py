@@ -83,6 +83,22 @@ def test_declared_but_inactive_material_fields_do_not_silently_pass():
         check_config(config)
 
 
+def test_saint_venant_kirchhoff_solid_is_accepted_by_shared_admission():
+    source = SIMULATION_CONFIG_ROOT / "test_3d_simulation/data/dambreak.json"
+    config = json.loads(source.read_text())
+    config["solid_bodies"][0]["material"] = {
+        "type": "saint_venant_kirchhoff_solid",
+        "density": 2700.0,
+        "youngs_modulus": 70.0e9,
+        "poisson_ratio": 0.33,
+    }
+
+    normalized, _ = check_config(config)
+    material = normalized["solid_bodies"][0]["material"]
+    assert material["type"] == "saint_venant_kirchhoff_solid"
+    assert material["density"] == 2700.0
+
+
 def test_thermal_emitter_temperature_is_accepted_by_shared_admission():
     source = (
         Path(__file__).parents[1]

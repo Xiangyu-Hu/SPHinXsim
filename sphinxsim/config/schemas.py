@@ -125,6 +125,7 @@ class MaterialType(str, Enum):
     WEAKLY_COMPRESSIBLE_MULTI_SPECIES = "weakly_compressible_multi_species"
     WEAKLY_COMPRESSIBLE_MULTI_PHASE = "weakly_compressible_multi_phase"
     RIGID_BODY = "rigid_body"
+    SAINT_VENANT_KIRCHHOFF_SOLID = "saint_venant_kirchhoff_solid"
     J2_PLASTICITY = "j2_plasticity"
     PLASTIC_CONTINUUM = "plastic_continuum"
     GENERAL_CONTINUUM = "general_continuum"
@@ -853,6 +854,18 @@ class MaterialConfig(BaseModel):
         elif self.type == MaterialType.RIGID_BODY:
             if self.sound_speed is not None:
                 raise ValueError("rigid_body does not support sound_speed")
+        elif self.type == MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID:
+            required = (self.density, self.youngs_modulus, self.poisson_ratio)
+            if any(v is None for v in required):
+                raise ValueError(
+                    "saint_venant_kirchhoff_solid requires density, youngs_modulus "
+                    "and poisson_ratio"
+                )
+            assert self.poisson_ratio is not None
+            if not 0.0 <= self.poisson_ratio < 0.5:
+                raise ValueError(
+                    "saint_venant_kirchhoff_solid requires 0 <= poisson_ratio < 0.5"
+                )
         elif self.type == MaterialType.J2_PLASTICITY:
             required = (
                 self.density,
@@ -955,8 +968,15 @@ class SolidBodyConfig(BaseModel):
 
     @model_validator(mode="after")
     def _material_type(self) -> "SolidBodyConfig":
-        if self.material.type not in (MaterialType.RIGID_BODY, MaterialType.COMPOSITE_SOLID):
-            raise ValueError("solid body material type must be rigid_body or composite_solid")
+        if self.material.type not in (
+            MaterialType.RIGID_BODY,
+            MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID,
+            MaterialType.COMPOSITE_SOLID,
+        ):
+            raise ValueError(
+                "solid body material type must be rigid_body, "
+                "saint_venant_kirchhoff_solid or composite_solid"
+            )
         return self
 
 

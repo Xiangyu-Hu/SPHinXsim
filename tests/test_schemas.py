@@ -1504,6 +1504,58 @@ class TestSimulationConfig:
                 ]
             )
 
+    def test_saint_venant_kirchhoff_solid_is_valid_for_solid_body(self):
+        cfg = _make_minimal_fluid_config(
+            solid_bodies=[
+                {
+                    "name": "WallBoundary",
+                    "material": {
+                        "type": "saint_venant_kirchhoff_solid",
+                        "density": 2700.0,
+                        "youngs_modulus": 70.0e9,
+                        "poisson_ratio": 0.33,
+                    },
+                }
+            ]
+        )
+
+        material = cfg.solid_bodies[0].material
+        assert material.type.value == "saint_venant_kirchhoff_solid"
+
+    @pytest.mark.parametrize("missing", ["density", "youngs_modulus", "poisson_ratio"])
+    def test_saint_venant_kirchhoff_solid_requires_elastic_properties(self, missing):
+        material = {
+            "type": "saint_venant_kirchhoff_solid",
+            "density": 2700.0,
+            "youngs_modulus": 70.0e9,
+            "poisson_ratio": 0.33,
+        }
+        del material[missing]
+
+        with pytest.raises(ValidationError, match="saint_venant_kirchhoff_solid requires"):
+            _make_minimal_fluid_config(
+                solid_bodies=[{"name": "WallBoundary", "material": material}]
+            )
+
+    @pytest.mark.parametrize("poisson_ratio", [-0.01, 0.5])
+    def test_saint_venant_kirchhoff_solid_rejects_unphysical_poisson_ratio(
+        self, poisson_ratio
+    ):
+        with pytest.raises(ValidationError, match="0 <= poisson_ratio < 0.5"):
+            _make_minimal_fluid_config(
+                solid_bodies=[
+                    {
+                        "name": "WallBoundary",
+                        "material": {
+                            "type": "saint_venant_kirchhoff_solid",
+                            "density": 2700.0,
+                            "youngs_modulus": 70.0e9,
+                            "poisson_ratio": poisson_ratio,
+                        },
+                    }
+                ]
+            )
+
     def test_column_collapse_fixture_accepts_plastic_continuum(self):
         fixture_path = (
             Path(__file__).parent

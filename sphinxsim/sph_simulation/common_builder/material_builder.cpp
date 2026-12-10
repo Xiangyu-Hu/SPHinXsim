@@ -108,6 +108,17 @@ void MaterialBuilder::addMatterMaterial(
         return;
     }
 
+    if (type == "saint_venant_kirchhoff_solid")
+    {
+        Real density = scaling_config.jsonToReal(config.at("density"), "Density");
+        Real youngs_modulus = scaling_config.jsonToReal(config.at("youngs_modulus"), "Stress");
+        Real poisson_ratio = scaling_config.jsonToReal(config.at("poisson_ratio"), "Dimensionless");
+        auto &material = sph_body.defineMatterMaterial<SaintVenantKirchhoffSolid>(
+            density, youngs_modulus, poisson_ratio);
+        config_manager.addEntity(sph_body.Name() + "SaintVenantKirchhoffSolid", &material);
+        return;
+    }
+
     if (type == "j2_plasticity")
     {
         Real density = scaling_config.jsonToReal(config.at("density"), "Density");

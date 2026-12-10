@@ -20,6 +20,7 @@ MATERIAL_FIELDS = {
     "weakly_compressible_multi_species": "species",
     "weakly_compressible_multi_phase": "pure_phases multi_species_phases",
     "rigid_body": "",
+    "saint_venant_kirchhoff_solid": "density youngs_modulus poisson_ratio",
     "j2_plasticity": "density sound_speed youngs_modulus poisson_ratio yield_stress hardening_modulus ductile_damage",
     "plastic_continuum": "density sound_speed youngs_modulus poisson_ratio friction_angle cohesion dilatancy_angle",
     "composite_solid": "density poisson_ratio youngs_modulus_active youngs_modulus_1 youngs_modulus_2 material_id_regions active_strain",

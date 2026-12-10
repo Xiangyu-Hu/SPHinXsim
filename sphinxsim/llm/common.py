@@ -70,7 +70,8 @@ def report_llm_repair(before: Any, after: Any, *, max_changes: int = 12) -> None
 BODY_TYPE_RULES: str = (
     "STRICT RULES - you must follow these exactly: "
     "(1) fluid_bodies may ONLY contain entries whose material.type is 'weakly_compressible_fluid'. "
-    "(2) solid_bodies may ONLY contain entries whose material.type is 'rigid_body'. "
+    "(2) solid_bodies may contain 'rigid_body', 'saint_venant_kirchhoff_solid', "
+    "or 'composite_solid'. "
     "(3) continuum_bodies may contain 'general_continuum', 'j2_plasticity', or 'plastic_continuum'. "
     "(4) For granular soil, landslide, slope, column collapse, Drucker-Prager, friction angle, "
     "cohesion, dilatancy, plastic material, or PlasticContinuum requests, "

@@ -1,4 +1,22 @@
 {
+  "characteristic_dimensions": [
+    {
+      "value": 1.0,
+      "name": "Length",
+      "hint": "geometries.shapes[name=WaterBody].upper_bound"
+    },
+    {
+      "value": 9.81,
+      "name": "Gravity",
+      "hint": "gravity"
+    },
+    {
+      "value": 1000.0,
+      "name": "Density",
+      "hint": "fluid_bodies[name=WaterBody].material.density"
+    }
+  ],
+
   "simulation_type": "fluid_dynamics",
 
   "geometries": {
@@ -75,6 +93,16 @@
           "rotation_angle": 0.0,
           "rotation_axis": [0.0, 0.0, 1.0]
         }
+      },
+      {
+        "name": "Clamp",
+        "type": "region",
+        "half_size": [0.3, 0.025, 0.3],
+        "transform": {
+          "translation": [4.0, 0.025, 0.25],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
       }
     ]
   },
@@ -109,7 +137,7 @@
       "name": "WaterBody",
       "material": {
         "type": "weakly_compressible_fluid",
-        "density": 1.0
+        "density": 1000.0
       },
       "particle_reserve_factor": 1.0
     }
@@ -125,7 +153,10 @@
     {
       "name": "XmasTree",
       "material": {
-        "type": "rigid_body"
+        "type": "neohookean_solid",
+        "density": 1100.0,
+        "youngs_modulus": 1.0e7,
+        "poisson_ratio": 0.45
       }
     }
   ],
@@ -143,7 +174,7 @@
     }
   ],
 
-  "gravity": [0.0, -1.0, 0.0],
+  "gravity": [0.0, -9.81, 0.0],
 
   "observers": [
     {
@@ -175,6 +206,33 @@
       "axis": 1
     }
   ],
+  "body_constraints": [
+    {
+      "body_name": "XmasTree",
+      "type": "fixed",
+      "region": "Clamp"
+    }
+  ],
+
+  "extra_state_recording": [
+    {
+      "name": "WaterBody",
+      "variables": [
+        {
+          "real_type": ["Pressure"]
+        }
+      ]
+    },
+    {
+      "name": "XmasTree",
+      "variables": [
+        {
+          "vector_type": ["Velocity"]
+        }
+      ]
+    }
+  ],
+
   "solver_parameters": {
     "end_time": 20.0,
     "output_interval": 0.1,

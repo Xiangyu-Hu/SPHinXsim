@@ -10,17 +10,11 @@ nav:
       - Linux: installation-linux.md
       - Windows: installation-windows.md
       - macOS: installation-macos.md
-  - CLI & Visualization:
+  - User Guide:
+    - CLI & Visualization:
       - CLI & Shell Reference: cli-usage.md
       - Visualization & Cycles: visualization.md
-  - Tutorials:
-      - Overview & Templates: learning/index.md
-      - Dambreak Flow: learning/dambreak.md
-      - Two-Phase Dambreak Flow: learning/two-phase-dambreak.md
-      - Filling a Tank: learning/filling-tank.md
-      - Heat Transfer: learning/heat-transfer.md
-      - Milling (Continuum & Damage): learning/milling.md
-  - AI, Agents & RL:
+    - AI, Agents & RL:
       - AI Ecosystem Overview: ai-overview.md
       - AI Workbench: workbench.md
       - AgentCAE Workflows & Calibration: agent-cae.md
@@ -28,6 +22,13 @@ nav:
       - Native Agent & Desktop Execution: agent-workflows.md
       - MCP Server & Tool Reference: mcp.md
       - LLM Providers & Testing: llm-testing.md
+    - JSON Tutorial:
+      - Overview & Templates: learning/index.md
+      - Dambreak Flow: learning/dambreak.md
+      - Two-Phase Dambreak Flow: learning/two-phase-dambreak.md
+      - Filling a Tank: learning/filling-tank.md
+      - Heat Transfer: learning/heat-transfer.md
+      - Milling (Continuum & Damage): learning/milling.md
   - Theoretical Background:
       - Overview & References: theoretical-background.md
       - Physical Models: theoretical-background-physical-models.md

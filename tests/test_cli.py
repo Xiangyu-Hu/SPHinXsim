@@ -552,27 +552,24 @@ class TestCLIGenerate:
         rc = main(["generate", ""])
         assert rc != 0
 
-    def test_generate_reports_post_llm_angle_correction(self, capsys):
+    def test_generate_preserves_post_llm_pi_angle_expression(self, capsys):
         payload = json.loads(
             Path("tests/test_simulation/test_3d_simulation/data/repose_angle.json").read_text()
         )
-        payload["continuum_bodies"][0]["material"]["friction_angle"] = 30.0
+        payload["continuum_bodies"][0]["material"]["friction_angle"] = "pi/6"
 
-        class DegreeAngleLLM:
+        class PiAngleLLM:
             def generate(self, description):
                 return sphinxsim.SimulationConfig.model_validate(payload)
 
-        with patch("sphinxsim.cli.get_llm", return_value=DegreeAngleLLM()):
-            rc = main(["generate", "landslide with friction angle 30 degrees"])
+        with patch("sphinxsim.cli.get_llm", return_value=PiAngleLLM()):
+            rc = main(["generate", "landslide with friction angle pi/6"])
 
         captured = capsys.readouterr()
         assert rc == 0
-        assert "Physical correction applied" in captured.err
-        assert "friction_angle from 30 degrees" in captured.err
+        assert "Physical correction applied" not in captured.err
         generated = json.loads(captured.out)
-        assert generated["continuum_bodies"][0]["material"]["friction_angle"] == pytest.approx(
-            0.5235987755982988
-        )
+        assert generated["continuum_bodies"][0]["material"]["friction_angle"] == "pi/6"
 
     def test_generate_reports_llm_repair_changes(self, capsys):
         config = sphinxsim.SimulationConfig.model_validate(_valid_data())

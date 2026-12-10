@@ -258,7 +258,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
     np = pytest.importorskip("numpy")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("PySide6")
-    from PySide6 import QtCore, QtTest, QtWidgets
+    from PySide6 import QtCore, QtGui, QtTest, QtWidgets
     from pyvistaqt import BackgroundPlotter
     from sphinxsim.ui.workbench.viewport import PreviewViewport
 
@@ -325,7 +325,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         QtTest.QTest.qWait(50)
         menu = event_filter.menu
         assert menu is not None and menu.isVisible()
-        action = menu.actions()[0]
+        action = menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         assert action.text() == "Show particles" and action.isChecked()
         geometry_action = next(
             action for action in menu.actions()
@@ -404,7 +404,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
         menu = event_filter.menu
-        action = menu.actions()[0]
+        action = menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         action.trigger()
         assert not first.GetVisibility()
         assert second.GetVisibility()
@@ -416,7 +416,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
-        action = event_filter.menu.actions()[0]
+        action = event_filter.menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         assert not action.isChecked()
         action.trigger()
         assert first.GetVisibility()

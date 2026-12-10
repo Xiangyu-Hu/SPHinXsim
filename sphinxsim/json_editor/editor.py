@@ -257,8 +257,6 @@ def _config_spatial_dim(config: SimulationConfig) -> int:
                 return len(vec)
         if shape.transform is not None:
             return len(shape.transform.translation)
-        if shape.translation is not None:
-            return len(shape.translation)
 
     for oriented_box in geo.oriented_boxes:
         for vec in (oriented_box.center, oriented_box.normal, oriented_box.half_size):
@@ -1199,7 +1197,10 @@ class JsonEditorMixin:
                     value = json.loads(clipboard_text)
                 except json.JSONDecodeError:
                     annotation = _unwrap_schema_type(_schema_type_at_path(path))
-                    if annotation is str:
+                    if annotation is str or (
+                        path is not None
+                        and path[-1] in ("rotation_angle", "friction_angle", "dilatancy_angle")
+                    ):
                         value = clipboard_text
                     else:
                         raise ValueError("clipboard does not contain a JSON value")
@@ -1821,6 +1822,7 @@ FIELD_LABELS = {
     "radius": "Radius [m]",
     "density": "Density [kg/m³]",
     "sound_speed": "Sound speed [m/s]",
+
     "viscosity": "Viscosity [Pa·s]",
     "youngs_modulus": "Young's modulus [Pa]",
     "yield_stress": "Yield stress [Pa]",
@@ -2171,7 +2173,7 @@ class JsonPropertyEditor(QtWidgets.QWidget):
             self.status.setText("Correct invalid field values before changing a list.")
             return
         item = self.tree.currentItem()
-        path = item.data(0, PATH_ROLE) if item else ()
+        path = item.data(0, PATH_ROLE) if item is not None else ()
         before = self._text
         if operation == "add" and path in self._lists:
             target = self._at(path)

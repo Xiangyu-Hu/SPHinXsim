@@ -903,6 +903,10 @@ class TestPreviewLegend:
         )
 
         assert controller.body_at(50.0, 75.0) == "WaterBody"
+
+        controller.body_colours["WaterBody"] = (1.0, 0.0, 0.0)
+        controller._update_legend_colours()
+        assert controller.legend.colours[0] == (1.0, 0.0, 0.0)
         assert controller.body_at(50.0, 25.0) == "WallBoundary"
 
     def test_multiple_fluid_bodies_have_distinct_render_and_legend_colours(

@@ -10,12 +10,32 @@ from pydantic import ValidationError
 from sphinxsim.config.schemas import (
     DomainConfig, LogLevel, MultiPolygonEntryConfig, PrimitiveConfig,
     ReducedQuantityRecordingConfig, RelaxationBodyConfig, SimulationConfig,
+    TransformConfig, parse_angle_expression,
 )
 
 
 def _submerged_cylinder_data():
     path = Path(__file__).parent / "test_simulation/test_2d_simulation/data/submerged_cylinder.json"
     return json.loads(path.read_text())
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("pi", math.pi),
+        ("pi/2", math.pi / 2),
+        ("-pi/4", -math.pi / 4),
+        ("3*pi/4", 3 * math.pi / 4),
+        ("π/2", math.pi / 2),
+    ],
+)
+def test_transform_accepts_pi_angle_expressions(expression, expected):
+    transform = TransformConfig.model_validate({
+        "translation": [0.0, 0.0],
+        "rotation_angle": expression,
+    })
+    assert transform.rotation_angle == expression
+    assert parse_angle_expression(transform.rotation_angle) == pytest.approx(expected)
 
 
 def test_circle_primitive_and_references_round_trip():
@@ -690,6 +710,11 @@ class TestSimulationConfig:
                     "name": "TetraBody",
                     "type": "triangle_mesh",
                     "file_name": "tetra.stl",
+                    "transform": {
+                        "translation": [0.1, 0.2, 0.3],
+                        "rotation_angle": 0.0,
+                        "rotation_axis": [0.0, 0.0, 1.0],
+                    },
                 },
                 {
                     "name": "WallBoundary",
@@ -729,6 +754,8 @@ class TestSimulationConfig:
         triangle_mesh = cfg.geometries.shapes[0]
         assert triangle_mesh.type.value == "triangle_mesh"
         assert triangle_mesh.file_name == "tetra.stl"
+        assert triangle_mesh.transform is not None
+        assert triangle_mesh.transform.translation == [0.1, 0.2, 0.3]
 
     def test_3d_dambreak_fixture_uses_supported_shapes(self):
         data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
@@ -1494,9 +1521,9 @@ class TestSimulationConfig:
         assert material.cohesion is not None
         assert material.dilatancy_angle is not None
 
-    def test_plastic_continuum_converts_degree_angles_to_radians(self):
-        with pytest.warns(UserWarning, match="Corrected friction_angle from 30 degrees"):
-            cfg = _make_minimal_continuum_config(
+    def test_plastic_continuum_rejects_degree_value_in_radian_field(self):
+        with pytest.raises(ValidationError, match="friction_angle in radians"):
+            _make_minimal_continuum_config(
                 continuum_bodies=[
                     {
                         "name": "ContinuumBody",
@@ -1510,11 +1537,26 @@ class TestSimulationConfig:
                     }
                 ]
             )
+
+    def test_plastic_continuum_accepts_pi_angle_expression(self):
+        cfg = _make_minimal_continuum_config(
+            continuum_bodies=[
+                {
+                    "name": "ContinuumBody",
+                    "material": {
+                        "type": "plastic_continuum",
+                        "density": 1000.0,
+                        "youngs_modulus": 1.0e6,
+                        "poisson_ratio": 0.3,
+                        "friction_angle": "pi/6",
+                        "dilatancy_angle": "pi/12",
+                    },
+                }
+            ]
+        )
         material = cfg.continuum_bodies[0].material
-        assert material.type.value == "plastic_continuum"
-        assert material.friction_angle == pytest.approx(math.pi / 6)
-        assert material.cohesion is None
-        assert material.dilatancy_angle is None
+        assert material.friction_angle == "pi/6"
+        assert material.dilatancy_angle == "pi/12"
 
     def test_plastic_continuum_accepts_optional_sound_speed_override(self):
         material = {
@@ -1557,7 +1599,7 @@ class TestSimulationConfig:
                 continuum_bodies=[{"name": "ContinuumBody", "material": material}]
             )
 
-    def test_plastic_continuum_converts_dilatancy_degrees(self):
+    def test_plastic_continuum_rejects_degree_values(self):
         material = {
             "type": "plastic_continuum",
             "density": 1000.0,
@@ -1566,13 +1608,10 @@ class TestSimulationConfig:
             "friction_angle": 30.0,
             "dilatancy_angle": 10.0,
         }
-        with pytest.warns(UserWarning) as caught:
-            cfg = _make_minimal_continuum_config(
+        with pytest.raises(ValidationError, match="friction_angle in radians"):
+            _make_minimal_continuum_config(
                 continuum_bodies=[{"name": "ContinuumBody", "material": material}]
             )
-        assert len(caught) == 2
-        assert cfg.continuum_bodies[0].material.friction_angle == pytest.approx(math.pi / 6)
-        assert cfg.continuum_bodies[0].material.dilatancy_angle == pytest.approx(math.radians(10))
 
     def test_plastic_continuum_requires_friction_angle(self):
         with pytest.raises(ValidationError, match="plastic_continuum requires"):

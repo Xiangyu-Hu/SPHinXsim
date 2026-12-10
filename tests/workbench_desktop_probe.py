@@ -285,8 +285,10 @@ def tick():
                     assert window.observer.source.workflow_id == paths[0].parent.name
                     assert json.loads(window.editor.text())["solver_parameters"]["end_time"] == 0.00008
                     result["checks"].append("Agent attaches to shared canvas without overwriting the draft")
-                    three_d = json.loads((ROOT / "tests/test_simulation/test_3d_simulation/data/dambreak.json").read_text(encoding="utf-8"))
+                    fixture_dir = ROOT / "tests/test_simulation/test_3d_simulation/data"
+                    three_d = json.loads((fixture_dir / "dambreak.json").read_text(encoding="utf-8"))
                     three_d["geometries"]["global_resolution"]["particle_spacing"] = 0.1
+                    (workspace / "xmas_tree.stl").write_bytes((fixture_dir / "xmas_tree.stl").read_bytes())
                     window.editor.set_text(json.dumps(three_d, indent=2), saved_text=window.document.saved_text)
                     window.refresh_preview()
                     stage = "three_d"

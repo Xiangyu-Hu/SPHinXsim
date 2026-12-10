@@ -13,10 +13,10 @@ def main():
     args = parser.parse_args()
     from sphinxsim.config.schemas import SimulationConfig
     from sphinxsim.visualization.preview import ConfigVisualizer
-    from sphinxsim.ui.workbench.document import rebase_asset_paths
     payload = json.loads(Path(args.draft).read_text(encoding="utf-8"))
-    config = SimulationConfig.model_validate(rebase_asset_paths(payload, Path(args.source).parent))
-    visualizer = ConfigVisualizer(config, Path.cwd(), config_path=Path(args.draft), output_root=Path(args.output))
+    config = SimulationConfig.model_validate(payload)
+    source_path = Path(args.source).resolve()
+    visualizer = ConfigVisualizer(config, Path.cwd(), config_path=source_path, output_root=Path(args.output))
     geometry = visualizer._try_build_geometries(visualizer._spatial_dim(), with_particles=args.particles)
     if geometry is None and not visualizer.used_cpp_bounds:
         raise RuntimeError("C++ geometry generation failed; see the preview log.")

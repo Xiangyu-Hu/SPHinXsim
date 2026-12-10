@@ -29,7 +29,7 @@ SHAPE_FIELDS = {
     "box": "primitive half_size transform", "bounding_box": "primitive lower_bound upper_bound",
     "expanded_box": "original expansion", "extrude_shape": "original thickness",
     "complex_shape": "sub_shapes operations", "multipolygon": "polygons",
-    "cylinder": "radius half_height transform", "triangle_mesh": "file_name translation scale",
+    "cylinder": "radius half_height transform", "triangle_mesh": "file_name transform scale",
 }
 
 

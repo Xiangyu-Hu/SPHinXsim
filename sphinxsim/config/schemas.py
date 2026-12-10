@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 import math
+import re
 import warnings
 from typing import Any, List, Literal, Optional
 
@@ -12,6 +13,41 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 class PhysicalCorrectionWarning(UserWarning):
     """A physically unambiguous input correction applied during validation."""
+
+
+_ANGLE_PI_PATTERN = re.compile(
+    r"^(?P<sign>[+-]?)(?P<coefficient>(?:\d+(?:\.\d*)?|\.\d+)\s*\*?\s*)?"
+    r"(?:pi|π)(?:\s*/\s*(?P<divisor>\d+(?:\.\d*)?|\.\d+))?$",
+    re.IGNORECASE,
+)
+
+
+def parse_angle_expression(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+
+    text = re.sub(r"\s+", "", value).lower().replace("π", "pi")
+    match = _ANGLE_PI_PATTERN.fullmatch(text)
+    if match:
+        coefficient = match.group("coefficient")
+        coefficient = coefficient.rstrip("*") if coefficient is not None else ""
+        factor = float(coefficient) if coefficient else 1.0
+        divisor_text = match.group("divisor")
+        divisor = float(divisor_text) if divisor_text is not None else 1.0
+        if divisor == 0.0:
+            raise ValueError("angle expression divisor must not be zero")
+        sign = -1.0 if match.group("sign") == "-" else 1.0
+        parsed = sign * factor * math.pi / divisor
+        if math.isfinite(parsed):
+            return parsed
+
+    try:
+        parsed = float(text)
+    except (TypeError, ValueError):
+        raise ValueError("angle must be a finite number or pi expression")
+    if not math.isfinite(parsed):
+        raise ValueError("angle must be finite")
+    return parsed
 
 
 class SimulationType(str, Enum):
@@ -143,8 +179,14 @@ class GlobalResolutionConfig(BaseModel):
 
 class TransformConfig(BaseModel):
     translation: List[float] = Field(..., min_length=2, max_length=3)
-    rotation_angle: float
+    rotation_angle: float | str
     rotation_axis: Optional[List[float]] = Field(default=None, min_length=3, max_length=3)
+
+    @field_validator("rotation_angle", mode="before")
+    @classmethod
+    def _validate_rotation_angle(cls, value: Any) -> Any:
+        parse_angle_expression(value)
+        return value
 
     @model_validator(mode="after")
     def _validate_rotation_axis_requirements(self) -> "TransformConfig":
@@ -273,7 +315,6 @@ class ShapeConfig(BaseModel):
     half_height: Optional[float] = Field(default=None, gt=0)
 
     file_name: Optional[str] = None
-    translation: Optional[List[float]] = Field(default=None, min_length=3, max_length=3)
     scale: Optional[float] = Field(default=None, gt=0)
 
     @field_validator("thickness", mode="before")
@@ -303,7 +344,6 @@ class ShapeConfig(BaseModel):
                 self.radius,
                 self.half_height,
                 self.file_name,
-                self.translation,
                 self.scale,
             )
             if any(value is not None and value != [] for value in geometry_fields):
@@ -762,9 +802,9 @@ class MaterialConfig(BaseModel):
     yield_stress: Optional[float] = Field(default=None, gt=0)
     hardening_modulus: Optional[float] = Field(default=None, gt=0)
     ductile_damage: Optional[DuctileDamageConfig] = None
-    friction_angle: Optional[float] = Field(default=None, ge=0)
+    friction_angle: Optional[float | str] = Field(default=None)
     cohesion: Optional[float] = Field(default=None, ge=0)
-    dilatancy_angle: Optional[float] = Field(default=None, ge=0)
+    dilatancy_angle: Optional[float | str] = Field(default=None)
     youngs_modulus_active: Optional[float] = Field(default=None, gt=0)
     youngs_modulus_1: Optional[float] = Field(default=None, gt=0)
     youngs_modulus_2: Optional[float] = Field(default=None, gt=0)
@@ -773,24 +813,8 @@ class MaterialConfig(BaseModel):
 
     @field_validator("friction_angle", "dilatancy_angle", mode="before")
     @classmethod
-    def _normalize_angle_to_radians(cls, value: object, info: object) -> object:
-        if value is None or isinstance(value, bool):
-            return value
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return value
-
-        if math.pi / 2 < numeric <= 90.0:
-            corrected = math.radians(numeric)
-            field_name = getattr(info, "field_name", "material_angle")
-            warnings.warn(
-                f"Corrected {field_name} from {numeric:g} degrees to "
-                f"{corrected:.12g} radians; SPHinXsim JSON stores material angles in radians.",
-                PhysicalCorrectionWarning,
-                stacklevel=2,
-            )
-            return corrected
+    def _validate_angle_expression(cls, value: object) -> object:
+        parse_angle_expression(value)
         return value
 
     @model_validator(mode="after")
@@ -857,20 +881,22 @@ class MaterialConfig(BaseModel):
                 )
             assert self.poisson_ratio is not None
             assert self.friction_angle is not None
+            friction_angle = float(parse_angle_expression(self.friction_angle))
             if not 0.0 <= self.poisson_ratio < 0.5:
                 raise ValueError("plastic_continuum requires 0 <= poisson_ratio < 0.5")
-            if not 0.0 <= self.friction_angle < math.pi / 2:
+            if not 0.0 <= friction_angle < math.pi / 2:
                 raise ValueError(
                     "plastic_continuum requires friction_angle in radians with "
                     "0 <= friction_angle < pi/2"
                 )
             if self.dilatancy_angle is not None:
-                if not 0.0 <= self.dilatancy_angle < math.pi / 2:
+                dilatancy_angle = float(parse_angle_expression(self.dilatancy_angle))
+                if not 0.0 <= dilatancy_angle < math.pi / 2:
                     raise ValueError(
                         "plastic_continuum requires dilatancy_angle in radians with "
                         "0 <= dilatancy_angle < pi/2"
                     )
-                if self.dilatancy_angle > self.friction_angle:
+                if dilatancy_angle > friction_angle:
                     raise ValueError(
                         "plastic_continuum requires dilatancy_angle <= friction_angle"
                     )
@@ -1192,7 +1218,7 @@ class SimulationConfig(BaseModel):
             dims.add(len(self.gravity))
 
         for shape in self.geometries.shapes:
-            for vec in (shape.lower_bound, shape.upper_bound, shape.half_size, shape.translation):
+            for vec in (shape.lower_bound, shape.upper_bound, shape.half_size):
                 if vec is not None:
                     dims.add(len(vec))
             if shape.transform is not None:

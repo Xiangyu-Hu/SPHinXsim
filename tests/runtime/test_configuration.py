@@ -14,7 +14,7 @@ SIMULATION_CONFIG_FILES = sorted(SIMULATION_CONFIG_ROOT.rglob("*.json"))
 
 
 def j2_configuration():
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     config = json.loads(source.read_text())
     config["continuum_bodies"][0]["material"] = {
         "type": "j2_plasticity", "density": 1000, "sound_speed": 100,
@@ -104,8 +104,9 @@ def test_thermal_emitter_temperature_is_accepted_by_shared_admission():
         Path(__file__).parents[1]
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "multi_phase_mixing.json"
+        / "cases"
+        / "multi_phase_mixing"
+        / "config.json"
     )
     config = json.loads(source.read_text())
     normalized, _ = check_config(config)
@@ -122,8 +123,9 @@ def test_open_ended_relaxation_level_set_is_accepted_by_shared_admission():
         Path(__file__).parents[1]
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "submerged_cylinder.json"
+        / "cases"
+        / "submerged_cylinder"
+        / "config.json"
     )
     config = json.loads(source.read_text())
     config["particle_generation"]["bodies"][0]["relaxation"]["level_set"] = {"shape": "Cylinder"}
@@ -135,7 +137,7 @@ def test_open_ended_relaxation_level_set_is_accepted_by_shared_admission():
 
 @pytest.mark.parametrize("factor", [0.0, 0.4])
 def test_relaxation_randomization_is_accepted_by_cli_operations_and_compile(tmp_path, capsys, factor):
-    source = SIMULATION_CONFIG_ROOT / "test_2d_simulation/data/submerged_cylinder.json"
+    source = SIMULATION_CONFIG_ROOT / "test_2d_simulation/cases/submerged_cylinder/config.json"
     config = json.loads(source.read_text())
     config["particle_generation"]["bodies"][0]["relaxation"]["randomization"] = factor
     path = tmp_path / "config.json"
@@ -151,7 +153,7 @@ def test_relaxation_randomization_is_accepted_by_cli_operations_and_compile(tmp_
 
 
 def test_circle_primitive_survives_cli_operations_and_unit_compilation(tmp_path, capsys):
-    source = SIMULATION_CONFIG_ROOT / "test_2d_simulation/data/submerged_cylinder.json"
+    source = SIMULATION_CONFIG_ROOT / "test_2d_simulation/cases/submerged_cylinder/config.json"
     config = json.loads(source.read_text())
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))

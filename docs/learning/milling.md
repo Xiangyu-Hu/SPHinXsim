@@ -117,7 +117,7 @@ For the workpiece, the `type` entry is set to `fixed`, which indicates that the 
 
 The Simbody constraint also requires a top-level `restart` configuration. The
 complete working example, including that section and the geometry, is
-`tests/test_simulation/test_2d_simulation/data/milling.json`.
+`tests/test_simulation/test_2d_simulation/cases/milling/config.json`.
 
 ## Restarting the simulation
 

@@ -24,7 +24,7 @@ def test_real_column_collapse_validation_without_simulation(build_temp_path: Pat
         task_id=f"task_validate_{uuid4().hex[:8]}",
     )
     store.create_task(task)
-    config_path = "tests/test_simulation/test_2d_simulation/data/column_collapse.json"
+    config_path = "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     plan = AgentPlan(
         plan_id=f"{task.task_id}_plan_v1",
         version=1,

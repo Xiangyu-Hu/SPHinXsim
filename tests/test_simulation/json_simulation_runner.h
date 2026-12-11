@@ -81,6 +81,18 @@ inline fs::path checkpointPath(const fs::path &output_root, int step)
     return output_root / "restart" / name.str();
 }
 
+inline std::string caseNameFromConfig(const fs::path &config)
+{
+    if (config.stem() != fs::path("config"))
+        return config.stem().string();
+
+    const std::string parent_name = config.parent_path().filename().string();
+    if (!parent_name.empty())
+        return parent_name;
+
+    return config.stem().string();
+}
+
 inline void runJsonSimulation(const fs::path &config)
 {
     ASSERT_TRUE(fs::exists(config)) << "Missing config file: " << config.string();
@@ -90,7 +102,7 @@ inline void runJsonSimulation(const fs::path &config)
     json settings;
     input >> settings;
 
-    const fs::path output_root = fs::path("./") / config.stem();
+    const fs::path output_root = fs::path("./") / caseNameFromConfig(config);
     const fs::path input_dir = fs::absolute(config).parent_path();
     if (!settings.contains("restart"))
     {

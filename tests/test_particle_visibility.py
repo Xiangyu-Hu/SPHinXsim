@@ -11,7 +11,7 @@ from sphinxsim.config.schemas import SimulationConfig
 from sphinxsim.visualization.particle_visibility import ParticleVisibility, install_particle_menu
 
 
-CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
@@ -782,7 +782,7 @@ def test_native_initialized_particle_colouring_persists_into_replay(tmp_path, mo
         core = load_sphinxsys_core_nd(2)
     except ImportError as exc:
         pytest.skip(f"Native 2D binding unavailable: {exc}")
-    source = CASE.parent / "dambreak.json"
+    source = CASE.parent.parent / "dambreak" / "config.json"
     data = json.loads(source.read_text())
     data["geometries"]["global_resolution"]["particle_spacing"] = 0.1
     data["particle_generation"]["relaxation_parameters"]["total_iterations"] = 1

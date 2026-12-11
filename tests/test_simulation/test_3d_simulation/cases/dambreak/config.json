@@ -75,6 +75,16 @@
           "rotation_angle": 0.0,
           "rotation_axis": [0.0, 0.0, 1.0]
         }
+      },
+      {
+        "name": "Clamp",
+        "type": "region",
+        "half_size": [0.3, 0.025, 0.3],
+        "transform": {
+          "translation": [4.0, 0.025, 0.25],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
       }
     ]
   },
@@ -125,8 +135,17 @@
     {
       "name": "XmasTree",
       "material": {
-        "type": "rigid_body"
-      }
+        "type": "neohookean_solid",
+        "density": 1100.0,
+        "youngs_modulus": 1.0e7,
+        "poisson_ratio": 0.45
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "Clamp"
+        }
+      ]
     }
   ],
 

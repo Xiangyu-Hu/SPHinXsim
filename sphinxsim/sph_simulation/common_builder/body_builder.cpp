@@ -5,6 +5,7 @@
 #include "base_particle_generator.hpp"
 #include "base_particles.hpp"
 #include "body_builder.h"
+#include "constraint_builder.h"
 #include "material_builder.h"
 #include "particle_generator_reserve.h"
 #include "predefined_bodies.h"
@@ -93,6 +94,14 @@ void BodyBuilder::buildSolidBodies(
         MaterialBuilder::addMaterial(config_manager, solid_body, sb.at("material"));
         if (!config_manager.hasEntity<Solid>(name + "RigidBody"))
             body_config.setDeformable();
+
+        if (sb.contains("constraints"))
+        {
+            for (const auto &cs : sb.at("constraints"))
+            {
+                ConstraintBuilder::parseConstraint(config_manager, name, cs);
+            }
+        }
 
         BaseParticles &reload_particles = solid_body.generateParticles<BaseParticles, Reload>(name);
         reload_particles.reloadExtraVariable<Vecd>("NormalDirection");

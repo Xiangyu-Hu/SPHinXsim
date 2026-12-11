@@ -34,6 +34,7 @@
 
 #include "elastic_solid.hpp"
 #include "force_prior_ck.hpp"
+#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "particle_method_container.h"
 #include "sph_simulation.h"

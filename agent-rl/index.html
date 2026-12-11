@@ -1,0 +1,2169 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-ready multi-physics SPH simulation platform for SPHinXsys">
+      
+      
+      
+      
+        <link rel="prev" href="../agent-cae/">
+      
+      
+        <link rel="next" href="../agent-workflows/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../images/logo-16x16.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Gymnasium RL Workflows - SPHinXsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#gymnasium-reinforcement-learning-workflows" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="SPHinXsim" class="md-header__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            SPHinXsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Gymnasium RL Workflows
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../cli-usage/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../assess-features/" class="md-tabs__link">
+          
+  
+  
+  Building Projects
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../theoretical-background/" class="md-tabs__link">
+          
+  
+  
+  Theoretical Background
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="SPHinXsim" class="md-nav__button md-logo" aria-label="SPHinXsim" data-md-component="logo">
+      
+  <img src="../images/logo-white.png" alt="logo">
+
+    </a>
+    SPHinXsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Xiangyu-Hu/SPHinXsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Xiangyu-Hu/SPHinXsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-macos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    macOS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_1" id="__nav_3_1_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Visualization
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI & Visualization
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli-usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI & Shell Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization & Cycles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI, Agents & RL
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI, Agents & RL
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Ecosystem Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Workbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-cae/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AgentCAE Workflows & Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gymnasium RL Workflows
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gymnasium RL Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#safety-determinism-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Safety &amp; Determinism Boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registered-gymnasium-environments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registered Gymnasium Environments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#declarative-gymenvspec-rlalgorithmspec-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declarative GymEnvSpec &amp; RLAlgorithmSpec Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Declarative GymEnvSpec &amp; RLAlgorithmSpec Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#actuators-actuatorchannelspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Actuators (ActuatorChannelSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#observations-observationchannelspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observations (ObservationChannelSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rewards-rewardspec-rewardtermspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rewards (RewardSpec &amp; RewardTermSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#episodes-episodespec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Episodes (EpisodeSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trainers-rlalgorithmspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trainers (RLAlgorithmSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cli-validation-policy-rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Validation &amp; Policy Rollout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#durable-agentcae-rl-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Durable AgentCAE RL Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#interactive-shell-mcp-rl-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interactive Shell &amp; MCP RL Operations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native Agent & Desktop Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP Server & Tool Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../llm-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Providers & Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JSON Tutorial
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    JSON Tutorial
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/two-phase-dambreak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Two-Phase Dambreak Flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/filling-tank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Filling a Tank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/heat-transfer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heat Transfer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learning/milling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Milling (Continuum & Damage)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building Projects
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Building Projects
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../assess-features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Assess Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../use-as-is/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use As Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extend-or-contribute/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend or Contribute
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../community-projects/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community Projects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Theoretical Background
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Theoretical Background
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview & References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-physical-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theoretical-background-sph-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SPH Methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#safety-determinism-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Safety &amp; Determinism Boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registered-gymnasium-environments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registered Gymnasium Environments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#declarative-gymenvspec-rlalgorithmspec-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declarative GymEnvSpec &amp; RLAlgorithmSpec Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Declarative GymEnvSpec &amp; RLAlgorithmSpec Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#actuators-actuatorchannelspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Actuators (ActuatorChannelSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#observations-observationchannelspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observations (ObservationChannelSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rewards-rewardspec-rewardtermspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rewards (RewardSpec &amp; RewardTermSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#episodes-episodespec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Episodes (EpisodeSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trainers-rlalgorithmspec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trainers (RLAlgorithmSpec)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cli-validation-policy-rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Validation &amp; Policy Rollout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#durable-agentcae-rl-lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Durable AgentCAE RL Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#interactive-shell-mcp-rl-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interactive Shell &amp; MCP RL Operations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="gymnasium-reinforcement-learning-workflows">Gymnasium Reinforcement Learning Workflows</h1>
+<p>SPHinXsim exposes its multi-physics simulations as standard <a href="https://gymnasium.farama.org/">Gymnasium</a> environments (<code>sphinxsim.rl</code>) and orchestrates durable closed-loop policy training, evaluation, checkpointing, live PyVista inspection, and policy bundle export as a first-class <code>rl</code> workflow family inside <a href="../agent-cae/">AgentCAE</a>.</p>
+<hr />
+<h2 id="safety-determinism-boundaries">Safety &amp; Determinism Boundaries</h2>
+<p>Like AgentCAE parameter studies, the RL stack keeps LLM reasoning strictly separated from numerical control:</p>
+<ol>
+<li><strong>Schema-only environment &amp; trainer contracts</strong>: <code>GymEnvSpec</code>, <code>ActuatorChannelSpec</code>, <code>ObservationChannelSpec</code>, <code>RewardSpec</code>, <code>EpisodeSpec</code>, and <code>RLAlgorithmSpec</code> are strict Pydantic models (<code>extra="forbid"</code>). Reward functions are weighted sums over allow-listed terms plus an explicit <code>divergence_penalty</code> when solver states become non-finite.</li>
+<li><strong>Pre-run config cross-validation</strong>: <code>GymEnvSpec.validate_against_config()</code> verifies before execution that every actuator references a configured moving body (<code>kinematic_controlled</code> or <code>simbody</code>), every observer channel matches a declared <code>observers[]</code> entry and component index, and every energy channel matches an <code>energy_recording[]</code> entry.</li>
+<li><strong>Chunked SQLite durability</strong>: Training executes in bounded chunks (<code>episodes_per_chunk</code>). After each chunk, AgentCAE evaluates the deterministic policy, writes VTP frames for live <code>agent preview</code> inspection, saves trainer/RNG checkpoints, and records progress in <code>checkpoints.sqlite</code> and <code>workflow.json</code>. Interrupted workers resume from the last completed chunk without repeating earlier episodes.</li>
+</ol>
+<hr />
+<h2 id="installation">Installation</h2>
+<p>Install the lightweight <code>rl</code> extra (adds <code>gymnasium&gt;=1.0</code>):</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[dev,rl]'</span>
+</code></pre></div>
+<p>To also enable PyTorch / Stable-Baselines3 deep RL trainers (<code>sb3_ppo</code>, <code>sb3_sac</code>), install <code>rl-sb3</code>:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[dev,rl-sb3]'</span>
+</code></pre></div>
+<hr />
+<h2 id="registered-gymnasium-environments">Registered Gymnasium Environments</h2>
+<p>Importing <code>sphinxsim.rl</code> registers two standard Gymnasium environments:</p>
+<ul>
+<li><code>SPHinXsim/Configured-v0</code>: Parameterized environment constructed from any <code>GymEnvSpec</code> + <code>SimulationConfig</code>.</li>
+<li><code>SPHinXsim/SloshingSuppression2D-v0</code>: Showcase 2D active-baffle sloshing suppression benchmark (<code>project/simulation/2d_sloshing_suppression/config.json</code>).</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">gymnasium</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">gym</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sphinxsim.rl</span>  <span class="c1"># registers SPHinXsim/* environments</span>
+
+<span class="n">env</span> <span class="o">=</span> <span class="n">gym</span><span class="o">.</span><span class="n">make</span><span class="p">(</span><span class="s2">"SPHinXsim/SloshingSuppression2D-v0"</span><span class="p">,</span> <span class="n">backend</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<span class="n">obs</span><span class="p">,</span> <span class="n">info</span> <span class="o">=</span> <span class="n">env</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">seed</span><span class="o">=</span><span class="mi">42</span><span class="p">)</span>
+<span class="n">done</span> <span class="o">=</span> <span class="kc">False</span>
+<span class="k">while</span> <span class="ow">not</span> <span class="n">done</span><span class="p">:</span>
+    <span class="n">action</span> <span class="o">=</span> <span class="n">env</span><span class="o">.</span><span class="n">action_space</span><span class="o">.</span><span class="n">sample</span><span class="p">()</span>
+    <span class="n">obs</span><span class="p">,</span> <span class="n">reward</span><span class="p">,</span> <span class="n">terminated</span><span class="p">,</span> <span class="n">truncated</span><span class="p">,</span> <span class="n">info</span> <span class="o">=</span> <span class="n">env</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="n">action</span><span class="p">)</span>
+    <span class="n">done</span> <span class="o">=</span> <span class="n">terminated</span> <span class="ow">or</span> <span class="n">truncated</span>
+<span class="n">env</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</code></pre></div>
+<p><code>backend</code> accepts <code>"auto"</code> (uses native compiled C++ bindings when available, falling back cleanly), <code>"native"</code>, or <code>"mock"</code> (fast deterministic physics surrogate for contract checks and CI).</p>
+<hr />
+<h2 id="declarative-gymenvspec-rlalgorithmspec-reference">Declarative <code>GymEnvSpec</code> &amp; <code>RLAlgorithmSpec</code> Reference</h2>
+<h3 id="actuators-actuatorchannelspec">Actuators (<code>ActuatorChannelSpec</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Values / Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>actuator_id</code></td>
+<td>Identifier matching <code>^[A-Za-z][A-Za-z0-9_]*$</code></td>
+</tr>
+<tr>
+<td><code>kind</code></td>
+<td><code>kinematic_velocity</code> or <code>simbody_force</code></td>
+</tr>
+<tr>
+<td><code>body_name</code></td>
+<td>Target moving solid body in <code>SimulationConfig</code></td>
+</tr>
+<tr>
+<td><code>component_index</code></td>
+<td>Control component index (<code>0..3</code>)</td>
+</tr>
+<tr>
+<td><code>lower_bound</code>, <code>upper_bound</code></td>
+<td>Finite action bounds (<code>upper_bound &gt; lower_bound</code>)</td>
+</tr>
+<tr>
+<td><code>max_delta_per_step</code></td>
+<td>Optional slew-rate limit per control step</td>
+</tr>
+<tr>
+<td><code>unit</code></td>
+<td>Physical unit label (default <code>"m/s"</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="observations-observationchannelspec">Observations (<code>ObservationChannelSpec</code>)</h3>
+<p>Supported <code>kind</code> values (<code>ObservationKind</code>):</p>
+<ul>
+<li><code>body_displacement</code></li>
+<li><code>body_velocity</code></li>
+<li><code>body_bounds_min</code></li>
+<li><code>body_bounds_max</code></li>
+<li><code>body_max_speed</code></li>
+<li><code>observer_probe</code> (must match an entry in <code>observers[]</code>)</li>
+<li><code>mechanical_energy</code> (must match an entry in <code>energy_recording[]</code>)</li>
+<li><code>normalized_time</code> (<code>source_name</code> optional)</li>
+</ul>
+<p>Each channel supports linear normalization (<code>offset</code>, <code>scale &gt; 0</code>) and <code>clip_bounds</code> (default <code>(-10.0, 10.0)</code>).</p>
+<h3 id="rewards-rewardspec-rewardtermspec">Rewards (<code>RewardSpec</code> &amp; <code>RewardTermSpec</code>)</h3>
+<p>Supported <code>kind</code> values (<code>RewardTermKind</code>):</p>
+<ul>
+<li>Channel-based (require <code>channel_id</code>): <code>minimize_abs</code>, <code>minimize_l2</code>, <code>track_target_abs</code>, <code>track_target_l2</code></li>
+<li>Action regularization: <code>action_l2_penalty</code>, <code>action_smoothness_penalty</code></li>
+</ul>
+<p>Plus <code>step_alive_bonus</code> (default <code>0.0</code>) and <code>divergence_penalty</code> (default <code>50.0</code>).</p>
+<h3 id="episodes-episodespec">Episodes (<code>EpisodeSpec</code>)</h3>
+<ul>
+<li><code>action_dt</code>: Physical time between control decisions (<code>&gt; 0</code>).</li>
+<li><code>max_steps</code>: Control steps per episode (<code>1..10000</code>).</li>
+<li><code>warmup_time</code>: Optional pre-control simulation time (<code>&gt;= 0</code>).</li>
+<li><code>reset_velocity_jitter</code>: Optional reset randomization (<code>0.0..0.5</code>).</li>
+</ul>
+<h3 id="trainers-rlalgorithmspec">Trainers (<code>RLAlgorithmSpec</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>Algorithm (<code>algorithm</code>)</th>
+<th>Trainer Backend</th>
+<th>Extras Needed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cem</code> <em>(default)</em></td>
+<td>Pure-NumPy Cross-Entropy Method over <code>TanhMLPPolicy</code></td>
+<td><code>rl</code></td>
+</tr>
+<tr>
+<td><code>numpy_ppo</code></td>
+<td>Pure-NumPy Proximal Policy Optimization over <code>TanhMLPPolicy</code></td>
+<td><code>rl</code></td>
+</tr>
+<tr>
+<td><code>sb3_ppo</code></td>
+<td>Stable-Baselines3 PPO</td>
+<td><code>rl-sb3</code></td>
+</tr>
+<tr>
+<td><code>sb3_sac</code></td>
+<td>Stable-Baselines3 SAC</td>
+<td><code>rl-sb3</code></td>
+</tr>
+</tbody>
+</table>
+<p>Key hyperparameters: <code>seed</code> (<code>42</code>), <code>total_episodes</code> (<code>16</code>), <code>episodes_per_chunk</code> (<code>4</code>), <code>eval_episodes</code> (<code>1</code>), <code>target_return</code>, <code>hidden_sizes</code> (<code>(16,)</code>), <code>learning_rate</code> (<code>0.05</code>), <code>elite_fraction</code> (<code>0.35</code>), <code>initial_std</code> (<code>0.45</code>), <code>min_std</code> (<code>0.05</code>), <code>gamma</code> (<code>0.98</code>), <code>gae_lambda</code> (<code>0.95</code>), <code>clip_ratio</code> (<code>0.2</code>), <code>ppo_epochs</code> (<code>6</code>).</p>
+<hr />
+<h2 id="cli-validation-policy-rollout">CLI Validation &amp; Policy Rollout</h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># Cross-validate a GymEnvSpec + SimulationConfig and run Gymnasium check_env</span>
+sphinxsim<span class="w"> </span>rl<span class="w"> </span>check-env<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--config<span class="w"> </span>project/simulation/2d_sloshing_suppression/config.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--backend<span class="w"> </span>mock<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--json
+
+<span class="c1"># Replay a promoted policy bundle (or zero baseline) and record VTP frames</span>
+sphinxsim<span class="w"> </span>rl<span class="w"> </span>rollout<span class="w"> </span>.build-temp/best_slosh_policy<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--backend<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>.build-temp/slosh_eval_run<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seed<span class="w"> </span><span class="m">42</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--json
+</code></pre></div>
+<hr />
+<h2 id="durable-agentcae-rl-lifecycle">Durable AgentCAE RL Lifecycle</h2>
+<p>Start, approve, inspect, report, and promote an RL workflow with the exact same <code>sphinxsim agent</code> commands used for calibration:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">SPHINXSIM_LLM_PROVIDER</span><span class="o">=</span>mock
+
+<span class="c1"># Plan an RL workflow (auto-detected from prompt, or pass --workflow-kind rl / --spec-file)</span>
+sphinxsim<span class="w"> </span>agent<span class="w"> </span>--workspace<span class="w"> </span>.build-temp/agent<span class="w"> </span>start<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"Train a Gymnasium reinforcement learning policy for 2D sloshing suppression."</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--workflow-id<span class="w"> </span>slosh_rl_01<span class="w"> </span>--json
+
+<span class="c1"># Inspect plan, approve chunked training, and generate the final report</span>
+sphinxsim<span class="w"> </span>agent<span class="w"> </span>--workspace<span class="w"> </span>.build-temp/agent<span class="w"> </span>status<span class="w"> </span>slosh_rl_01
+sphinxsim<span class="w"> </span>agent<span class="w"> </span>--workspace<span class="w"> </span>.build-temp/agent<span class="w"> </span>approve<span class="w"> </span>slosh_rl_01
+sphinxsim<span class="w"> </span>agent<span class="w"> </span>--workspace<span class="w"> </span>.build-temp/agent<span class="w"> </span>report<span class="w"> </span>slosh_rl_01<span class="w"> </span>--json
+
+<span class="c1"># Promote the best trained policy bundle directory and run a standalone rollout</span>
+sphinxsim<span class="w"> </span>agent<span class="w"> </span>--workspace<span class="w"> </span>.build-temp/agent<span class="w"> </span>promote<span class="w"> </span>slosh_rl_01<span class="w"> </span>.build-temp/best_slosh_policy<span class="w"> </span>--json
+sphinxsim<span class="w"> </span>rl<span class="w"> </span>rollout<span class="w"> </span>.build-temp/best_slosh_policy<span class="w"> </span>--output-dir<span class="w"> </span>.build-temp/slosh_eval_run<span class="w"> </span>--json
+</code></pre></div>
+<hr />
+<h2 id="interactive-shell-mcp-rl-operations">Interactive Shell &amp; MCP RL Operations</h2>
+<p>Inside <code>sphinxsim shell</code>, you can interactively test and step <code>SPHinXsimGymEnv</code> against any loaded configuration:</p>
+<div class="highlight"><pre><span></span><code>sphinxsim&gt; load project/simulation/2d_sloshing_suppression/config.json
+sphinxsim&gt; rl init --backend mock
+sphinxsim&gt; rl info
+sphinxsim&gt; rl reset --seed 42
+sphinxsim&gt; rl step --zero
+sphinxsim&gt; rl step 0.25
+sphinxsim&gt; rl rollout --episodes 2 --seed 42
+sphinxsim&gt; rl close
+</code></pre></div>
+<p>External MCP clients also discover two RL tools in <code>sphinxsim.operations.TOOLS</code>:</p>
+<ul>
+<li><code>rl_env_inspect</code> — validates a <code>GymEnvSpec</code> (and optional <code>config_file</code>) with Gymnasium <code>check_env</code>, returning action/observation/reward/episode contracts.</li>
+<li><code>rl_policy_rollout</code> — deterministically replays a promoted RL policy bundle directory on <code>SPHinXsimGymEnv</code> and reports episode return.</li>
+</ul>
+<p>To run the real 2D C++ RL acceptance test when <code>_sphinxsys_core_2d</code> is compiled:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">SPHINXSIM_RUN_REAL_RL</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>tests/test_real_rl_workflow.py<span class="w"> </span>-v
+</code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

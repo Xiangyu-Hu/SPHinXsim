@@ -20,6 +20,71 @@
 namespace SPH
 {
 //=================================================================================================//
+void ConstraintBuilder::parseConstraint(
+    EntityManager &config_manager, const std::string &body_name, const json &config)
+{
+    auto &sph_body_config = config_manager.getEntity<SPHBodyConfig>(body_name);
+    if (sph_body_config.is_moving_ == false)
+    {
+        throw std::runtime_error(
+            "ConstraintBuilder::ConstraintBuilder: constrained body must be moving: " + body_name);
+    };
+
+    const std::string type = config.at("type").get<std::string>();
+
+    if (type == "fixed")
+    {
+        auto &constraint = *config_manager.emplaceEntity<FixedConstraintConfig>(body_name);
+        if (config.contains("region"))
+        {
+            constraint.region_ = config.at("region").get<std::string>();
+        }
+        return;
+    }
+
+    if (type == "simbody")
+    {
+        auto &constraint = *config_manager.emplaceEntity<SimbodyConstraintConfig>(body_name);
+        constraint.shape_ =
+            !config.contains("shape") ? body_name : config.at("shape").get<std::string>();
+        parseMobilizedBody(config_manager, constraint, config);
+        return;
+    }
+
+    throw std::runtime_error(
+        "ConstraintBuilder::parseConstraint: unsupported: " + type);
+}
+//=================================================================================================//
+void ConstraintBuilder::parseMobilizedBody(
+    EntityManager &config_manager, SimbodyConstraintConfig constraint, const json &config)
+{
+    const std::string &mobilized_body_type = config.at("mobilized_body").get<std::string>();
+    constraint.mobilized_body_ = mobilized_body_type;
+    auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
+
+    if (mobilized_body_type == "planar")
+    {
+        auto &mobilized_body_config =
+            *config_manager.emplaceEntity<MobilizedBodyPlanarConfig>(constraint.shape_);
+        mobilized_body_config.angular_velocity_ =
+            2.0 * Pi * scaling_config.jsonToReal(config.at("angular_velocity"), "AngularVelocity");
+        mobilized_body_config.velocity_ = scaling_config.jsonToVec2d(config.at("velocity"), "Velocity");
+        return;
+    }
+
+    if (mobilized_body_type == "pin")
+    {
+        auto &mobilized_body_config =
+            *config_manager.emplaceEntity<MobilizedBodyPinConfig>(constraint.shape_);
+        mobilized_body_config.angular_velocity_ =
+            2.0 * Pi * scaling_config.jsonToReal(config.at("angular_velocity"), "AngularVelocity");
+        return;
+    }
+
+    throw std::runtime_error(
+        "ConstraintBuilder::parseMobilizedBody:simbody unsupported mobilized body type: " + mobilized_body_type);
+}
+//=================================================================================================//
 void ConstraintBuilder::buildConstraintsIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {

@@ -1,0 +1,223 @@
+{
+  "characteristic_dimensions": [
+    {
+      "value": 0.1,
+      "name": "Length",
+      "hint": "geometries.system_domain.upper_bound"
+    },
+    {
+      "value": 9.81,
+      "name": "Gravity",
+      "hint": "gravity"
+    },
+    {
+      "value": 2357.0,
+      "name": "Density",
+      "hint": "fluid_bodies[name=AluminumBody].material.density"
+    }
+  ],
+  "simulation_type": "fluid_dynamics",
+
+  "geometries": {
+    "system_domain": {
+      "lower_bound": [-0.270, -0.170],
+      "upper_bound": [0.270, 0.435]
+    },
+    "global_resolution": {
+      "particle_spacing": 0.005
+    },
+    "shapes": [
+      {
+        "name": "AluminumBody",
+        "type": "bounding_box",
+        "lower_bound": [-0.1851, 0.3801],
+        "upper_bound": [-0.1507, 0.4050]
+      },
+      {
+        "name": "WallBoundary",
+        "type": "multipolygon",
+        "polygons": [
+          {
+            "operation": "union",
+            "type": "data_file",
+            "file_name": "pointset_m_1.dat"
+          },
+          {
+            "operation": "union",
+            "type": "data_file",
+            "file_name": "pointset_m_2.dat"
+          }
+        ]
+      },
+      {
+        "name": "MoldEnvelope",
+        "type": "bounding_box",
+        "lower_bound": [-0.225, -0.15],
+        "upper_bound": [0.11, 0.35]
+      },
+      {
+        "name": "PouringAirEnvelope",
+        "type": "bounding_box",
+        "lower_bound": [-0.225, 0.34],
+        "upper_bound": [-0.110, 0.43]
+      },
+      {
+        "name": "AirBody",
+        "type": "complex_shape",
+        "sub_shapes": ["MoldEnvelope", "PouringAirEnvelope", "WallBoundary", "AluminumBody"],
+        "operations": ["union", "union", "subtraction", "subtraction"]
+      }
+    ],
+    "oriented_boxes": [
+      {
+        "name": "Emitter",
+        "type": "region",
+        "half_size": [0.01245, 0.0172],
+        "transform": {
+          "translation": [-0.1679, 0.39255],
+          "rotation_angle": -1.57079632679
+        }
+      },
+      {
+        "name": "Disposer",
+        "type": "boundary",
+        "center": [0.0, 0.35],
+        "normal": [0.0, 1.0],
+        "radius": 0.002
+      },
+      {
+        "name": "AirTopPressure",
+        "type": "boundary",
+        "center": [-0.1675, 0.43],
+        "normal": [0.0, -1.0],
+        "radius": 0.0375
+      },
+      {
+        "name": "AirLeftPressure",
+        "type": "boundary",
+        "center": [-0.225, 0.38],
+        "normal": [1.0, 0.0],
+        "radius": 0.01
+      },
+      {
+        "name": "AirRightPressure",
+        "type": "boundary",
+        "center": [-0.110, 0.38],
+        "normal": [-1.0, 0.0],
+        "radius": 0.01
+      },
+      {
+        "name": "AirRiserPressure",
+        "type": "boundary",
+        "center": [0.0, 0.35],
+        "normal": [0.0, -1.0],
+        "radius": 0.002
+      }
+    ]
+  },
+  "particle_generation": {
+    "bodies": [
+      {
+        "name": "AluminumBody"
+      },
+      {
+        "name": "WallBoundary",
+        "solid_body": {}
+      },
+      {
+        "name": "AirBody"
+      }
+    ],
+    "relaxation_parameters": {
+      "total_iterations": 1000
+    }
+  },
+  "fluid_bodies": [
+    {
+      "name": "AluminumBody",
+      "surface_type": "free_surface",
+      "material": {
+        "type": "weakly_compressible_fluid",
+        "density": 2357.0,
+        "viscosity": 0.00124
+      },
+      "particle_reserve_factor": 500.0
+    },
+    {
+      "name": "AirBody",
+      "has_gravity": false,
+      "surface_type": "open_boundary",
+      "particle_reserve_factor": 1.0,
+      "material": {
+        "type": "weakly_compressible_fluid",
+        "density": 1.18,
+        "viscosity": 0.0000185
+      }
+    }
+  ],
+  "solid_bodies": [
+    {
+      "name": "WallBoundary",
+      "material": {
+        "type": "rigid_body"
+      }
+    }
+  ],
+  "fluid_boundary_conditions": [
+    {
+      "body_name": "AluminumBody",
+      "oriented_box": "Emitter",
+      "type": "emitter",
+      "inflow_speed": 0.4,
+      "on_schedule": {
+        "switch_on_time": 1.0,
+        "duration": 8
+      }
+    },
+    {
+      "body_name": "AluminumBody",
+      "oriented_box": "Disposer",
+      "type": "disposer"
+    },
+    {
+      "body_name": "AirBody",
+      "type": "wall_bounding"
+    },
+    {
+      "body_name": "AirBody",
+      "oriented_box": "AirTopPressure",
+      "type": "bi_directional",
+      "pressure": 0.0
+    },
+    {
+      "body_name": "AirBody",
+      "oriented_box": "AirLeftPressure",
+      "type": "bi_directional",
+      "pressure": 0.0
+    },
+    {
+      "body_name": "AirBody",
+      "oriented_box": "AirRightPressure",
+      "type": "bi_directional",
+      "pressure": 0.0
+    },
+    {
+      "body_name": "AirBody",
+      "oriented_box": "AirRiserPressure",
+      "type": "bi_directional",
+      "pressure": 0.0
+    }
+  ],
+  "gravity": [0.0, -9.81],
+  "solver_parameters": {
+    "end_time": 5.0,
+    "output_interval": 0.01,
+    "screen_interval": 100,
+    "fluid_dynamics": {
+      "acoustic_cfl": 0.6,
+      "advection_cfl": 0.25,
+      "particle_sort_frequency": 100,
+      "kernel_correction": "none"
+    }
+  }
+}

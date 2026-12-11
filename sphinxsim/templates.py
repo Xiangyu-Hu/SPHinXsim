@@ -43,23 +43,11 @@ def _candidate_sources(root: Path) -> list[tuple[str, Path]]:
     if sim_2d_cases.is_dir():
         for path in sorted(sim_2d_cases.glob("*/config.json")):
             candidates.append((f"2d/{path.parent.name}", path))
-    else:
-        # Backward compatibility for repositories still using a flat data directory.
-        sim_2d_data = root / "tests" / "test_simulation" / "test_2d_simulation" / "data"
-        if sim_2d_data.is_dir():
-            for path in sorted(sim_2d_data.glob("*.json")):
-                candidates.append((f"2d/{path.stem}", path))
 
     sim_3d_cases = root / "tests" / "test_simulation" / "test_3d_simulation" / "cases"
     if sim_3d_cases.is_dir():
         for path in sorted(sim_3d_cases.glob("*/config.json")):
             candidates.append((f"3d/{path.parent.name}", path))
-    else:
-        # Backward compatibility for repositories still using a flat data directory.
-        sim_3d_data = root / "tests" / "test_simulation" / "test_3d_simulation" / "data"
-        if sim_3d_data.is_dir():
-            for path in sorted(sim_3d_data.glob("*.json")):
-                candidates.append((f"3d/{path.stem}", path))
 
     examples_dir = root / "examples" / "input"
     if examples_dir.is_dir():

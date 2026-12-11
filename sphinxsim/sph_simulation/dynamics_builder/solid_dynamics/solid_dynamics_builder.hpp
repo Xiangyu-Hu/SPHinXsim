@@ -66,6 +66,14 @@ void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
         return;
     }
 
+    if (config_manager.hasEntity<NeoHookeanSolid>(solid_body.Name() + "NeoHookeanSolid"))
+    {
+        solid_relaxation_1st_half.add(
+            &main_methods.template addInteractionDynamicsOneLevel<
+                StructureIntegration1stHalf, NeoHookeanSolid, NoKernelCorrectionCK>(inner_relation));
+        return;
+    }
+
 #ifdef SPHINXSIM_PROJECT
     if (addExtraSolidRelaxation1stHalf(
             config_manager, solid_relaxation_1st_half, main_methods, inner_relation))

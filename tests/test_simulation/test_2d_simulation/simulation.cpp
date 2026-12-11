@@ -93,6 +93,18 @@ std::vector<fs::path> collectJsonConfigs(const fs::path &input_dir)
     return json_files;
 }
 
+fs::path discoverCaseRoot()
+{
+    const fs::path cases_dir("./cases");
+    if (fs::exists(cases_dir) && fs::is_directory(cases_dir))
+    {
+        return cases_dir;
+    }
+
+    // Keep compatibility with existing build trees still using ./input.
+    return fs::path("./input");
+}
+
 std::string sanitizeCaseName(const std::string &name)
 {
     std::string sanitized;
@@ -124,8 +136,9 @@ class Json : public ::testing::TestWithParam<fs::path>
 
 TEST(simulations, has_json)
 {
-    const auto json_files = collectJsonConfigs("./input");
-    ASSERT_FALSE(json_files.empty()) << "No JSON examples found in ./input";
+    const fs::path case_root = discoverCaseRoot();
+    const auto json_files = collectJsonConfigs(case_root);
+    ASSERT_FALSE(json_files.empty()) << "No JSON examples found in " << case_root.string();
 }
 
 TEST_P(Json, run)
@@ -136,7 +149,7 @@ TEST_P(Json, run)
 INSTANTIATE_TEST_SUITE_P(
     json,
     Json,
-    ::testing::ValuesIn(collectJsonConfigs("./input")),
+    ::testing::ValuesIn(collectJsonConfigs(discoverCaseRoot())),
     [](const ::testing::TestParamInfo<Json::ParamType> &info)
     {
         return sanitizeCaseName(simulation_test::caseNameFromConfig(info.param));

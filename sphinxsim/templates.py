@@ -39,15 +39,27 @@ def _collect_asset_names(value: Any) -> list[str]:
 
 def _candidate_sources(root: Path) -> list[tuple[str, Path]]:
     candidates: list[tuple[str, Path]] = []
-    sim_2d = root / "tests" / "test_simulation" / "test_2d_simulation" / "data"
-    if sim_2d.is_dir():
-        for path in sorted(sim_2d.glob("*.json")):
-            candidates.append((f"2d/{path.stem}", path))
+    sim_2d_cases = root / "tests" / "test_simulation" / "test_2d_simulation" / "cases"
+    if sim_2d_cases.is_dir():
+        for path in sorted(sim_2d_cases.glob("*/config.json")):
+            candidates.append((f"2d/{path.parent.name}", path))
+    else:
+        # Backward compatibility for repositories still using a flat data directory.
+        sim_2d_data = root / "tests" / "test_simulation" / "test_2d_simulation" / "data"
+        if sim_2d_data.is_dir():
+            for path in sorted(sim_2d_data.glob("*.json")):
+                candidates.append((f"2d/{path.stem}", path))
 
-    sim_3d = root / "tests" / "test_simulation" / "test_3d_simulation" / "data"
-    if sim_3d.is_dir():
-        for path in sorted(sim_3d.glob("*.json")):
-            candidates.append((f"3d/{path.stem}", path))
+    sim_3d_cases = root / "tests" / "test_simulation" / "test_3d_simulation" / "cases"
+    if sim_3d_cases.is_dir():
+        for path in sorted(sim_3d_cases.glob("*/config.json")):
+            candidates.append((f"3d/{path.parent.name}", path))
+    else:
+        # Backward compatibility for repositories still using a flat data directory.
+        sim_3d_data = root / "tests" / "test_simulation" / "test_3d_simulation" / "data"
+        if sim_3d_data.is_dir():
+            for path in sorted(sim_3d_data.glob("*.json")):
+                candidates.append((f"3d/{path.stem}", path))
 
     examples_dir = root / "examples" / "input"
     if examples_dir.is_dir():
@@ -83,7 +95,7 @@ def list_templates(project_root: str | Path | None = None) -> list[dict[str, Any
         templates.append(
             {
                 "id": template_id,
-                "name": path.stem,
+                "name": path.parent.name if path.name == "config.json" else path.stem,
                 "dimension": report["dimension"],
                 "simulation_type": config.simulation_type.value,
                 "bodies": bodies,

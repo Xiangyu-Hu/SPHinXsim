@@ -482,12 +482,12 @@ def _fixture_template_for_physics(
     root = Path(__file__).resolve().parents[2]
     is_3d = bool(re.search(r"\b3[\s-]*d(?:imensional)?\b", description, re.IGNORECASE))
     fixture_rel = {
-        PhysicsType.FLUID: Path("tests/test_simulation/test_2d_simulation/data/dambreak.json"),
-        PhysicsType.SOLID: Path("tests/test_simulation/test_2d_simulation/data/milling.json"),
+        PhysicsType.FLUID: Path("tests/test_simulation/test_2d_simulation/cases/dambreak/config.json"),
+        PhysicsType.SOLID: Path("tests/test_simulation/test_2d_simulation/cases/milling/config.json"),
         PhysicsType.PLASTIC_CONTINUUM: Path(
-            "tests/test_simulation/test_3d_simulation/data/repose_angle.json"
+            "tests/test_simulation/test_3d_simulation/cases/repose_angle/config.json"
             if is_3d
-            else "tests/test_simulation/test_2d_simulation/data/column_collapse.json"
+            else "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json"
         ),
     }.get(physics)
 

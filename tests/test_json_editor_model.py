@@ -61,8 +61,9 @@ def test_shared_snapshot_undo_and_config_validation():
         Path(__file__).parent
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "column_collapse.json"
+        / "cases"
+        / "column_collapse"
+        / "config.json"
     )
     payload = json.loads(source.read_text(encoding="utf-8"))
     snapshot = snapshot_payload(payload)

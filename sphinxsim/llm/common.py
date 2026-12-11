@@ -212,40 +212,45 @@ def example_config(description: str) -> Dict[str, Any]:
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "dambreak.json"
+        / "cases"
+        / "dambreak"
+        / "config.json"
     )
     fluid_3d_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_3d_simulation"
-        / "data"
-        / "dambreak.json"
+        / "cases"
+        / "dambreak"
+        / "config.json"
     )
     solid_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "milling.json"
+        / "cases"
+        / "milling"
+        / "config.json"
     )
     plastic_continuum_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "column_collapse.json"
+        / "cases"
+        / "column_collapse"
+        / "config.json"
     )
     plastic_continuum_3d_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_3d_simulation"
-        / "data"
-        / "repose_angle.json"
+        / "cases"
+        / "repose_angle"
+        / "config.json"
     )
     desc = _description_without_stl_paths(description).lower()
     is_3d_like = bool(THREE_D_KEYWORDS.search(desc))

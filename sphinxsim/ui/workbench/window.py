@@ -89,7 +89,10 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         if config_path is None:
             config_path = self.workspace / "case.json"
             if not config_path.exists():
-                shutil.copyfile(self.root / "tests/test_simulation/test_2d_simulation/data/column_collapse.json", config_path)
+                shutil.copyfile(
+                    self.root / "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json",
+                    config_path,
+                )
         self.document = WorkbenchDocument(config_path)
         self.bridge = WorkbenchBridge(self.document)
         self.chat_server = ChainlitProcess(self.root, self.workspace, self.bridge) if start_chat else None

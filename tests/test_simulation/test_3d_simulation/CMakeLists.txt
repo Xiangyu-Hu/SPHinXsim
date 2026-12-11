@@ -13,7 +13,7 @@ SET(BUILD_RELOAD_PATH "${EXECUTABLE_OUTPUT_PATH}/reload")
 # Remove stale inputs from previous configurations before copying current test data.
 file(REMOVE_RECURSE ${BUILD_INPUT_PATH})
 file(MAKE_DIRECTORY ${BUILD_INPUT_PATH})
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/ DESTINATION ${BUILD_INPUT_PATH})
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/cases/ DESTINATION ${BUILD_INPUT_PATH})
 
 if(SPHINXSIM_BUILD_PROJECT)
     if(EXISTS "${CMAKE_SOURCE_DIR}/project/simulation/3d_cases")  

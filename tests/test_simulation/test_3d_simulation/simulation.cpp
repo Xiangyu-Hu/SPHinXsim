@@ -2,7 +2,7 @@
  * @file simulation.cpp
  * @brief 3D simulation examples driven by a JSON configuration file.
  * @details All simulation parameters (domain, fluid, wall, gravity, solver,
- *          end time) are loaded from data/config.json via the SPHSimulation
+ *          end time) are loaded from cases/<case>/config.json via the SPHSimulation
  *          facade. Cases with restart settings and restore_step zero run
  *          from the beginning and again from the first saved checkpoint.
  *          A nonzero restore_step runs only from that checkpoint. Restart
@@ -75,11 +75,17 @@ std::vector<fs::path> collectJsonConfigs(const fs::path &input_dir)
         return json_files;
     }
 
-    for (const auto &entry : fs::directory_iterator(input_dir))
+    for (const auto &entry : fs::recursive_directory_iterator(input_dir))
     {
         if (entry.is_regular_file() && entry.path().extension() == ".json")
         {
-            json_files.push_back(entry.path());
+            const fs::path path = entry.path();
+            const bool is_unified_case_config = (path.filename() == "config.json");
+            const bool is_legacy_top_level_json = (path.parent_path() == input_dir);
+            if (is_unified_case_config || is_legacy_top_level_json)
+            {
+                json_files.push_back(path);
+            }
         }
     }
 
@@ -129,7 +135,8 @@ TEST_P(Json, run)
 TEST_P(Json, build_geometries)
 {
     SPH::SPHSimulation simulation(GetParam());
-    simulation.resetOutputRoot(fs::path("geometry_output") / GetParam().stem(), false);
+    simulation.resetOutputRoot(fs::path("geometry_output") / simulation_test::caseNameFromConfig(GetParam()),
+                               false);
     simulation.buildGeometries();
     EXPECT_FALSE(simulation.getShapeBounds().empty());
 }
@@ -140,7 +147,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::ValuesIn(collectJsonConfigs("./input")),
     [](const ::testing::TestParamInfo<Json::ParamType> &info)
     {
-        return sanitizeCaseName(info.param.stem().string());
+        return sanitizeCaseName(simulation_test::caseNameFromConfig(info.param));
     });
 
 int main(int argc, char **argv)

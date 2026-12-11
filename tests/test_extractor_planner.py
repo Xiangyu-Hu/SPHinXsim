@@ -89,8 +89,9 @@ def test_context_is_derived_from_validated_case() -> None:
         Path(__file__).resolve().parent
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "column_collapse.json"
+        / "cases"
+        / "column_collapse"
+        / "config.json"
     )
 
     context = ExtractorPlanningContext.from_case(case_path)
@@ -101,7 +102,7 @@ def test_context_is_derived_from_validated_case() -> None:
 
 
 def test_context_rejects_fields_ignored_by_the_native_material_builder(tmp_path):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     payload["solid_bodies"][0]["material"]["youngs_modulus"] = 1000
     path = tmp_path / "case.json"

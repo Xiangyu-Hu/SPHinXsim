@@ -14,7 +14,7 @@ from sphinxsim.visualization.agent_preview import (
 )
 
 
-CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 requires_desktop = pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",

@@ -398,8 +398,9 @@ class TestJsonEditorListItems:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "dambreak.json"
+            / "cases"
+            / "dambreak"
+            / "config.json"
         )
         raw_payload = json.loads(source_path.read_text(encoding="utf-8"))
         raw_payload["startup_acceleration"] = None
@@ -554,7 +555,7 @@ class TestCLIGenerate:
 
     def test_generate_preserves_post_llm_pi_angle_expression(self, capsys):
         payload = json.loads(
-            Path("tests/test_simulation/test_3d_simulation/data/repose_angle.json").read_text()
+            Path("tests/test_simulation/test_3d_simulation/cases/repose_angle/config.json").read_text()
         )
         payload["continuum_bodies"][0]["material"]["friction_angle"] = "pi/6"
 

@@ -55,8 +55,7 @@ The research is organized around a closed control loop:
 pile-sinking blocking action (pile spacing, burial depth, number of rows); the
 environment returns a reward that closes the training loop.*
 
-The **blocking plan** is parameterized by three design variables the agent
-controls:
+The **blocking plan** is parameterized by three design variables the agent controls:
 
 - **Pile spacing**,
 - **Number of rows of piles**, and
@@ -71,7 +70,7 @@ physical intervention the RL agent learns to optimize.
 
 The SPHinXsim side of this research is anchored by a concrete reference case — the
 **dam overtopping with a breach notch** — described in
-![`dam_full.stl`](kuiba/data/dam_full.stl).
+[`dam_full.stl`](../tests/test_simulation/kuiba/data/dam_full.stl).
 
 A concise summary of where things stand:
 

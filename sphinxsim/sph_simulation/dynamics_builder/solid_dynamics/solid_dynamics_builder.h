@@ -39,6 +39,11 @@ namespace SPH
 {
 class RealBody;
 
+struct SoildSolverParameters
+{
+    Real acoustic_cfl_{0.4};
+};
+
 class SolidDynamicsBuilder
 {
   public:

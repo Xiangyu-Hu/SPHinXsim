@@ -6,6 +6,7 @@
 #include "io_environment.h"
 #include "material_builder.h"
 #include "particle_generation.h"
+#include "solid_simulation_builder.h"
 #include "sph_solver.h"
 #include "sph_system.hpp"
 #ifdef SPHINXSIM_PROJECT
@@ -140,6 +141,13 @@ void SPHSimulation::buildSimulation()
 #ifdef SPHINXSIM_PROJECT
             initializeRLRuntimeSensors(*this, config);
 #endif
+            return;
+        }
+
+        if (simulation_type == "solid_dynamics")
+        {
+            SolidSimulationBuilder solid_simulation_builder;
+            solid_simulation_builder.buildSimulation(*this, config);
             return;
         }
 

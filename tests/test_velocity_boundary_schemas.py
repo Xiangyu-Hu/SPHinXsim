@@ -10,7 +10,7 @@ from sphinxsim.config.schemas import SimulationConfig
 
 
 def _heat_transfer_payload():
-    path = Path(__file__).parent / "test_simulation/test_2d_simulation/data/heat_transfer.json"
+    path = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/heat_transfer/config.json"
     return json.loads(path.read_text())
 
 

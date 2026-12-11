@@ -11,7 +11,7 @@ from .store import AgentTaskStore
 
 
 DEFAULT_COLUMN_COLLAPSE_CONFIG = Path(
-    "tests/test_simulation/test_2d_simulation/data/column_collapse.json"
+    "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 )
 
 

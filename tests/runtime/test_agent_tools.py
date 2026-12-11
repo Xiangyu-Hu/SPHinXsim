@@ -215,7 +215,7 @@ def test_lost_submission_reply_reuses_the_persisted_submission_id(tmp_path, monk
 
 def test_native_job_store_accepts_submission_and_resolves_complete_reference(tmp_path, monkeypatch):
     from sphinxsim.runtime import jobs as module
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     (tmp_path / "case.json").write_bytes(source.read_bytes())
     monkeypatch.setattr(module.subprocess, "Popen", lambda *args, **kwargs: None)
     jobs = JobStore(tmp_path)
@@ -227,7 +227,7 @@ def test_native_job_store_accepts_submission_and_resolves_complete_reference(tmp
 
 def test_published_job_analysis_uses_frozen_configuration_and_verified_assets(tmp_path):
     from sphinxsim.runtime.export_vtp import atomic_json
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     jobs = JobStore(tmp_path)
     job_id = str(uuid4())
     work = jobs.directory / job_id
@@ -275,7 +275,7 @@ def test_published_job_analysis_uses_frozen_configuration_and_verified_assets(tm
 
 def test_case_preparation_stages_relative_resources_for_native_project_inventory(tmp_path):
     from sphinxsim.operations import Operations
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     config = json.loads(source.read_text())
     config["geometries"]["shapes"][0]["file_name"] = None
     config["geometries"]["shapes"][1]["polygons"] = [{
@@ -302,7 +302,7 @@ def test_case_preparation_stages_relative_resources_for_native_project_inventory
 
 def test_case_preparation_migrates_legacy_generation_without_rewriting_source(tmp_path):
     from sphinxsim.operations import Operations
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     generation = payload["particle_generation"]
     payload["particle_generation"] = {"build_and_run": True, "settings": generation}
@@ -342,7 +342,7 @@ def test_atomic_job_status_retries_a_windows_reader_sharing_violation(tmp_path, 
 def test_concurrent_retries_submit_one_frozen_native_job(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from sphinxsim.runtime import jobs as module
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     (tmp_path / "case.json").write_bytes(source.read_bytes())
     monkeypatch.setattr(module.subprocess, "Popen", lambda *args, **kwargs: None)
     jobs = JobStore(tmp_path)

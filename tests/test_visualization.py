@@ -29,8 +29,8 @@ from sphinxsim.cli import main
 # Helpers / shared fixtures
 # ---------------------------------------------------------------------------
 
-_DATA_DIR = Path(__file__).parent / "test_simulation" / "test_2d_simulation" / "data"
-_HEAT_TRANSFER_JSON = _DATA_DIR / "heat_transfer.json"
+_DATA_DIR = Path(__file__).parent / "test_simulation" / "test_2d_simulation" / "cases"
+_HEAT_TRANSFER_JSON = _DATA_DIR / "heat_transfer" / "config.json"
 
 requires_desktop = pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
@@ -2610,7 +2610,7 @@ class TestShellPreview:
             pytest.skip(f"Native 2D binding unavailable: {exc}")
 
         project = Path(__file__).resolve().parents[1]
-        source = _DATA_DIR / "dambreak.json"
+        source = _DATA_DIR / "dambreak" / "config.json"
         script = """
 import json
 import sys
@@ -4611,7 +4611,14 @@ class TestPreviewGravityArrow:
     def test_dambreak_emitter_annotation_has_visible_background(self, tmp_path, monkeypatch):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
-        config_path = Path(__file__).parent / "test_simulation" / "test_3d_simulation" / "data" / "dambreak.json"
+        config_path = (
+            Path(__file__).parent
+            / "test_simulation"
+            / "test_3d_simulation"
+            / "cases"
+            / "dambreak"
+            / "config.json"
+        )
         config = SimulationConfig.model_validate_json(config_path.read_text())
         viz = ConfigVisualizer(config, tmp_path, off_screen=True)
         monkeypatch.setattr(
@@ -4642,7 +4649,14 @@ class TestPreviewGravityArrow:
         from sphinxsim.visualization.preview import ConfigVisualizer
         from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
 
-        config_path = Path(__file__).parent / "test_simulation" / "test_3d_simulation" / "data" / "dambreak.json"
+        config_path = (
+            Path(__file__).parent
+            / "test_simulation"
+            / "test_3d_simulation"
+            / "cases"
+            / "dambreak"
+            / "config.json"
+        )
         config = SimulationConfig.model_validate_json(config_path.read_text())
         viz = ConfigVisualizer(config, tmp_path, off_screen=True)
         monkeypatch.setattr(

@@ -15,7 +15,7 @@ from sphinxsim.config.schemas import (
 
 
 def _submerged_cylinder_data():
-    path = Path(__file__).parent / "test_simulation/test_2d_simulation/data/submerged_cylinder.json"
+    path = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/submerged_cylinder/config.json"
     return json.loads(path.read_text())
 
 
@@ -81,7 +81,7 @@ def test_circle_primitive_reference_must_exist_and_match_type(reference):
 
 
 def test_circle_primitive_is_not_supported_in_3d():
-    path = Path(__file__).parent / "test_simulation/test_3d_simulation/data/dambreak.json"
+    path = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/dambreak/config.json"
     data = json.loads(path.read_text())
     data["geometries"]["primitives"] = [
         {"name": "C", "type": "circle", "center": [0, 0], "radius": 1, "resolution": 32}
@@ -758,7 +758,7 @@ class TestSimulationConfig:
         assert triangle_mesh.transform.translation == [0.1, 0.2, 0.3]
 
     def test_3d_dambreak_fixture_uses_supported_shapes(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -786,7 +786,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_3d_repose_angle_fixture_uses_plastic_continuum(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/repose_angle.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/repose_angle/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -797,7 +797,7 @@ class TestSimulationConfig:
         assert all(shape.type.value != "multipolygon" for shape in cfg.geometries.shapes)
 
     def test_3d_config_rejects_multipolygon_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["geometries"]["shapes"][0] = {
             "name": "WaterBody",
@@ -1039,7 +1039,7 @@ class TestSimulationConfig:
             )
 
     def test_particle_generation_box_shape_inserts_reject_non_box_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["box_shape_inserts"] = ["WallBoundary"]
 
@@ -1047,7 +1047,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_particle_generation_cylinder_shape_inserts_accept_existing_cylinder_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -1055,7 +1055,7 @@ class TestSimulationConfig:
         assert cfg.particle_generation.bodies[0].cylinder_shape_inserts == ["EmitterCylinder"]
 
     def test_particle_generation_cylinder_shape_inserts_reject_unknown_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["cylinder_shape_inserts"] = ["MissingShape"]
 
@@ -1063,7 +1063,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_particle_generation_cylinder_shape_inserts_reject_non_cylinder_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["cylinder_shape_inserts"] = ["WallInnerBox"]
 
@@ -1171,8 +1171,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "filling_tank.json"
+            / "cases"
+            / "filling_tank"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1199,8 +1200,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "two_phase_dambreak.json"
+            / "cases"
+            / "two_phase_dambreak"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1509,8 +1511,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "column_collapse.json"
+            / "cases"
+            / "column_collapse"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1666,8 +1669,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "heat_transfer.json"
+            / "cases"
+            / "heat_transfer"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1695,8 +1699,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1713,8 +1718,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         payload["fluid_boundary_conditions"][0]["mass_fractions"] = [0.6, 0.3, 0.2]
@@ -1727,8 +1733,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         payload["fluid_boundary_conditions"][0]["mass_fractions"] = [1.2, -0.1, -0.1]
@@ -1910,8 +1917,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_3d_simulation"
-            / "data"
-            / "fuel_tank.json"
+            / "cases"
+            / "fuel_tank"
+            / "config.json"
         )
         cfg = SimulationConfig.model_validate(json.loads(fixture_path.read_text()))
 

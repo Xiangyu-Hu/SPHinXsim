@@ -1,5 +1,6 @@
 #include "fluid_simulation_builder.h"
 
+#include "body_builder.h"
 #include "constraint_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
@@ -26,8 +27,8 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Creating bodies with inital geometry, materials and particles.
     //----------------------------------------------------------------------
-    buildFluidBodies(sph_system, config_manager, config.at("fluid_bodies"));
-    buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
+    BodyBuilder::buildFluidBodies(sph_system, config_manager, config.at("fluid_bodies"));
+    BodyBuilder::buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
     //----------------------------------------------------------------------
     // Define the main numerical methods used in the simulation.
     //----------------------------------------------------------------------

@@ -1,5 +1,6 @@
 #include "continuum_simulation_builder.h"
 
+#include "body_builder.h"
 #include "constraint_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
@@ -24,8 +25,8 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     //----------------------------------------------------------------------
     //	Creating bodies with inital shape, materials and particles.
     //----------------------------------------------------------------------
-    buildContinuumBodies(sph_system, config_manager, config.at("continuum_bodies"));
-    buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
+    BodyBuilder::buildContinuumBodies(sph_system, config_manager, config.at("continuum_bodies"));
+    BodyBuilder::buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
     //----------------------------------------------------------------------
     // Define the main numerical methods used in the simulation.
     // Note that there may be data dependence on the sequence of constructions.
@@ -124,7 +125,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
                 body_state_recorder.writeToFile();
                 std::exit(EXIT_FAILURE);
             }
-                        
+
             simulation_pipeline.run_hooks(SimulationHookPoint::BeforeMainPhysicalTimeStep);
             continuum_acoustic_step_1st_half.exec(dt);
             simulation_pipeline.run_hooks(SimulationHookPoint::BoundaryCondition);

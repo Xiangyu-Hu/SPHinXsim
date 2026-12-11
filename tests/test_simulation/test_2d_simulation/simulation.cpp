@@ -80,7 +80,8 @@ std::vector<fs::path> collectJsonConfigs(const fs::path &input_dir)
         if (entry.is_regular_file() && entry.path().extension() == ".json")
         {
             const fs::path path = entry.path();
-            const bool is_unified_case_config = (path.filename() == "config.json");
+            const bool is_unified_case_config =
+                (path.filename() == "config.json") && (path.parent_path().parent_path() == input_dir);
             const bool is_legacy_top_level_json = (path.parent_path() == input_dir);
             if (is_unified_case_config || is_legacy_top_level_json)
             {
@@ -95,6 +96,20 @@ std::vector<fs::path> collectJsonConfigs(const fs::path &input_dir)
 
 fs::path discoverCaseRoot()
 {
+    bool has_direct_case_dirs = false;
+    for (const auto &entry : fs::directory_iterator("."))
+    {
+        if (entry.is_directory() && fs::exists(entry.path() / "config.json"))
+        {
+            has_direct_case_dirs = true;
+            break;
+        }
+    }
+    if (has_direct_case_dirs)
+    {
+        return fs::path(".");
+    }
+
     const fs::path cases_dir("./cases");
     if (fs::exists(cases_dir) && fs::is_directory(cases_dir))
     {

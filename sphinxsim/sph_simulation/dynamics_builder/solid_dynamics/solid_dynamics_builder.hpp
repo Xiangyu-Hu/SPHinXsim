@@ -59,11 +59,10 @@ void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
             solid_body.Name() + "SaintVenantKirchhoffSolid"))
     {
         solid_relaxation_1st_half.add(
-            &main_methods.template addInteractionDynamicsWithUpdate<
-                StructureNumericalDamping, SaintVenantKirchhoffSolid>(inner_relation));
-        solid_relaxation_1st_half.add(
             &main_methods.template addInteractionDynamicsOneLevel<
-                StructureIntegration1stHalfPK2, SaintVenantKirchhoffSolid>(inner_relation));
+                             StructureIntegration1stHalfPK2, SaintVenantKirchhoffSolid>(inner_relation)
+                 .template addGeneralPostInteraction<
+                     StructureNumericalDamping, WithUpdate, SaintVenantKirchhoffSolid>(inner_relation));
         return;
     }
 
@@ -71,7 +70,9 @@ void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
     {
         solid_relaxation_1st_half.add(
             &main_methods.template addInteractionDynamicsOneLevel<
-                StructureIntegration1stHalf, NeoHookeanSolid, NoKernelCorrectionCK>(inner_relation));
+                             StructureIntegration1stHalf, NeoHookeanSolid, NoKernelCorrectionCK>(inner_relation)
+                 .template addGeneralPostInteraction<
+                     StructureNumericalDamping, WithUpdate, NeoHookeanSolid>(inner_relation));
         return;
     }
 

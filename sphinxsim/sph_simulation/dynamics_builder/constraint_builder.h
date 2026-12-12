@@ -69,10 +69,12 @@ class ConstraintBuilder
     static void parseConstraint(
         EntityManager &config_manager, ConstraintConfig &constraint_config,
         const std::string &body_name, const json &config);
-    static void buildConstraintsIfPresent(SPHSimulation &sim, MainMethods &method_container, const json &config);
+    static void buildConstraintsIfPresent(SPHSimulation &sim, MainMethods &main_methods, const json &config);
+    static ParticleDynamicsGroup &addFixedConstraintIfPresent(
+        EntityManager &config_manager, MainMethods &main_methods, RealBody &real_body);
 
   private:
-    static void addConstraint(SPHSimulation &sim, MainMethods &method_container, RealBody &real_body, const json &config);
+    static void addConstraint(SPHSimulation &sim, MainMethods &main_methods, RealBody &real_body, const json &config);
     static std::string parseMobilizedBody(
         EntityManager &config_manager, const std::string &shape_name, const json &config);
 
@@ -81,7 +83,7 @@ class ConstraintBuilder
         SolidBodyPartForSimbodyCK &body_part, const json &config);
 
     static void addConstraintWithSimbody(
-        SPHSimulation &sim, MainMethods &method_container, RealBody &real_body, const json &config);
+        SPHSimulation &sim, MainMethods &main_methods, RealBody &real_body, const json &config);
 };
 } // namespace SPH
 #endif // CONSTRAINT_BUILDER_H

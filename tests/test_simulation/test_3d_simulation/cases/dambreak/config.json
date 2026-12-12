@@ -136,9 +136,9 @@
       "name": "XmasTree",
       "material": {
         "type": "neohookean_solid",
-        "density": 1100.0,
-        "youngs_modulus": 1.0e7,
-        "poisson_ratio": 0.45
+        "density": 1.10,
+        "youngs_modulus": 2.0e1,
+        "poisson_ratio": 0.49
       },
       "constraints": [
         {

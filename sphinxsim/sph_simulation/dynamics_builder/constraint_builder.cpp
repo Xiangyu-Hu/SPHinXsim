@@ -86,6 +86,35 @@ std::string ConstraintBuilder::parseMobilizedBody(
         "ConstraintBuilder::parseMobilizedBody:simbody unsupported mobilized body type: " + mobilized_body_type);
 }
 //=================================================================================================//
+ParticleDynamicsGroup &ConstraintBuilder::addFixedConstraintIfPresent(
+    EntityManager &config_manager, MainMethods &main_methods, RealBody &real_body)
+{
+    auto &dynamics_group = main_methods.addParticleDynamicsGroup();
+
+    std::string body_name = real_body.Name();
+    if (!config_manager.hasEntity<ConstraintConfig>(body_name))
+    {
+        return dynamics_group;
+    }
+
+    auto &constraint_config = config_manager.getEntity<ConstraintConfig>(body_name);
+    for (const auto &cs : constraint_config.fixed_)
+    {
+        if (cs != body_name)
+        {
+            auto &oriented_box = config_manager.getEntity<OrientedBox>(cs);
+            auto &body_part = real_body.template addBodyPart<OrientedBoxByParticle>(oriented_box);
+            dynamics_group.add(&main_methods.template addStateDynamics<FixConstraintCK>(body_part));
+        }
+        else
+        {
+            dynamics_group.add(&main_methods.template addStateDynamics<FixConstraintCK>(real_body));
+        }
+    }
+
+    return dynamics_group;
+}
+//=================================================================================================//
 void ConstraintBuilder::buildConstraintsIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {

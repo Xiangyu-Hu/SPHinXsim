@@ -2,6 +2,7 @@
 
 #include "base_body.hpp"
 #include "base_particles.hpp"
+#include "constraint_builder.h"
 #include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "predefined_bodies.h"
@@ -26,6 +27,7 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     auto &update_average_velocity = main_methods.addParticleDynamicsGroup();
     auto &elastic_correction_matrix = main_methods.addParticleDynamicsGroup();
     auto &solid_relaxation_1st_half = main_methods.addParticleDynamicsGroup();
+    auto &constaints = main_methods.addParticleDynamicsGroup();
     auto &solid_relaxation_2nd_half = main_methods.addParticleDynamicsGroup();
     auto &elastic_normal_direction = main_methods.addParticleDynamicsGroup();
 
@@ -50,6 +52,13 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
                 config_manager, solid_relaxation_1st_half, main_methods, inner_relation);
             solid_body.getBaseParticles().addEvolvingVariable<Vecd>("Force"); // restart: read by time step
 
+            auto &body_constraints = ConstraintBuilder::addFixedConstraintIfPresent(
+                config_manager, main_methods, solid_body);
+            if (body_constraints.hasDynamics())
+            {
+                constaints.add(body_constraints);
+            }
+
             solid_relaxation_2nd_half.add(
                 &main_methods.template addInteractionDynamicsOneLevel<
                     StructureIntegration2ndHalf>(inner_relation));
@@ -70,7 +79,12 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     if (initialize_displacement.hasDynamics())
     {
         auto &solid_relaxation = main_methods.addParticleDynamicsGroup();
-        solid_relaxation.add(&solid_relaxation_1st_half).add(&solid_relaxation_2nd_half);
+        solid_relaxation.add(&solid_relaxation_1st_half);
+        if (constaints.hasDynamics())
+        {
+            solid_relaxation.add(&constaints);
+        }
+        solid_relaxation.add(&solid_relaxation_2nd_half);
 
         auto &initialization_pipeline = sim.getInitializationPipeline();
         initialization_pipeline.insert_hook(
@@ -106,10 +120,9 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
 }
 //=================================================================================================//
 static void addConstraintsIfPresent(
-        EntityManager &config_manager, ParticleDynamicsGroup &dynamics_group,
-        MainMethods &main_methods, SolidBody &solid_body)
-        {
-            
-        }
+    EntityManager &config_manager, ParticleDynamicsGroup &dynamics_group,
+    MainMethods &main_methods, SolidBody &solid_body)
+{
+}
 //=================================================================================================//
 } // namespace SPH

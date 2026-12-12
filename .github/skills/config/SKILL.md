@@ -81,7 +81,7 @@ SimulationConfig
 
 Each body type restricts its `material.type` to specific `MaterialType` enum values:
 - `FluidBodyConfig` → `WEAKLY_COMPRESSIBLE_FLUID`, `WEAKLY_COMPRESSIBLE_MULTI_SPECIES`, or `WEAKLY_COMPRESSIBLE_MULTI_PHASE`
-- `SolidBodyConfig` → `RIGID_BODY` or `COMPOSITE_SOLID`
+- `SolidBodyConfig` → `RIGID_BODY`, `SAINT_VENANT_KIRCHHOFF_SOLID`, `NEOHOOKEAN_SOLID`, or `COMPOSITE_SOLID`
 - `ContinuumBodyConfig` → `J2_PLASTICITY`, `PLASTIC_CONTINUUM`, or `GENERAL_CONTINUUM`
 
 Current parser-aligned constraint:

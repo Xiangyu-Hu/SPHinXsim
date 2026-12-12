@@ -125,6 +125,8 @@ class MaterialType(str, Enum):
     WEAKLY_COMPRESSIBLE_MULTI_SPECIES = "weakly_compressible_multi_species"
     WEAKLY_COMPRESSIBLE_MULTI_PHASE = "weakly_compressible_multi_phase"
     RIGID_BODY = "rigid_body"
+    SAINT_VENANT_KIRCHHOFF_SOLID = "saint_venant_kirchhoff_solid"
+    NEOHOOKEAN_SOLID = "neohookean_solid"
     J2_PLASTICITY = "j2_plasticity"
     PLASTIC_CONTINUUM = "plastic_continuum"
     GENERAL_CONTINUUM = "general_continuum"
@@ -909,6 +911,15 @@ class MaterialConfig(BaseModel):
                 raise ValueError(
                     "general_continuum requires density, sound_speed, youngs_modulus and poisson_ratio"
                 )
+        elif self.type in (
+            MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID,
+            MaterialType.NEOHOOKEAN_SOLID,
+        ):
+            required = (self.density, self.youngs_modulus, self.poisson_ratio)
+            if any(v is None for v in required):
+                raise ValueError(
+                    f"{self.type.value} requires density, youngs_modulus and poisson_ratio"
+                )
         elif self.type == MaterialType.COMPOSITE_SOLID:
             required = (
                 self.density,
@@ -959,8 +970,16 @@ class SolidBodyConfig(BaseModel):
 
     @model_validator(mode="after")
     def _material_type(self) -> "SolidBodyConfig":
-        if self.material.type not in (MaterialType.RIGID_BODY, MaterialType.COMPOSITE_SOLID):
-            raise ValueError("solid body material type must be rigid_body or composite_solid")
+        if self.material.type not in (
+            MaterialType.RIGID_BODY,
+            MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID,
+            MaterialType.NEOHOOKEAN_SOLID,
+            MaterialType.COMPOSITE_SOLID,
+        ):
+            raise ValueError(
+                "solid body material type must be rigid_body, saint_venant_kirchhoff_solid, "
+                "neohookean_solid or composite_solid"
+            )
         return self
 
 
@@ -1529,9 +1548,13 @@ class SimulationConfig(BaseModel):
                     )
                 if constraint.type == BodyConstraintType.SIMBODY and body.name not in solid_body_by_name:
                     raise ValueError("simbody constraints are only supported on solid bodies")
-                if body.name in solid_body_by_name and not solid_body_by_name[body.name].is_moving:
+                if (
+                    body.name in solid_body_by_name
+                    and solid_body_by_name[body.name].material.type == MaterialType.RIGID_BODY
+                    and not solid_body_by_name[body.name].is_moving
+                ):
                     raise ValueError(
-                        f"constrained solid body '{body.name}' requires is_moving=true"
+                        f"constrained rigid solid body '{body.name}' requires is_moving=true"
                     )
 
         for constraint in self.extra_constraints:

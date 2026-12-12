@@ -55,6 +55,9 @@ class SolidDynamicsBuilder
     static void buildSolidRelaxation1stHalf(
         EntityManager &config_manager, ParticleDynamicsGroup &solid_relaxation_1st_half,
         MainMethods &main_methods, InnerRelationType &inner_relation);
+    static void addConstraintsIfPresent(
+        EntityManager &config_manager, ParticleDynamicsGroup &dynamics_group,
+        MainMethods &main_methods, SolidBody &solid_body);    
 };
 } // namespace SPH
 #endif // SOLID_DYNAMICS_BUILDER_H

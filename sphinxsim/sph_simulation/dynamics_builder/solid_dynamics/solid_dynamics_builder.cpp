@@ -105,4 +105,11 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     }
 }
 //=================================================================================================//
+static void addConstraintsIfPresent(
+        EntityManager &config_manager, ParticleDynamicsGroup &dynamics_group,
+        MainMethods &main_methods, SolidBody &solid_body)
+        {
+            
+        }
+//=================================================================================================//
 } // namespace SPH

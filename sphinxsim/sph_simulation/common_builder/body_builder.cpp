@@ -64,6 +64,16 @@ void BodyBuilder::buildContinuumBodies(
         Shape &shape = config_manager.getEntity<Shape>(name);
         auto &continuum_body = sph_system.addBody<RealBody>(shape, name);
         MaterialBuilder::addMaterial(config_manager, continuum_body, cb.at("material"));
+
+        if (cb.contains("constraints"))
+        {
+            auto &constraint_config = *config_manager.emplaceEntity<ConstraintConfig>(name);
+            for (const auto &cs : cb.at("constraints"))
+            {
+                ConstraintBuilder::parseConstraint(config_manager, constraint_config, name, cs);
+            }
+        }
+
         continuum_body.generateParticles<BaseParticles, Reload>(name);
     }
 }
@@ -97,9 +107,10 @@ void BodyBuilder::buildSolidBodies(
 
         if (sb.contains("constraints"))
         {
+            auto &constraint_config = *config_manager.emplaceEntity<ConstraintConfig>(name);
             for (const auto &cs : sb.at("constraints"))
             {
-                ConstraintBuilder::parseConstraint(config_manager, name, cs);
+                ConstraintBuilder::parseConstraint(config_manager, constraint_config, name, cs);
             }
         }
 

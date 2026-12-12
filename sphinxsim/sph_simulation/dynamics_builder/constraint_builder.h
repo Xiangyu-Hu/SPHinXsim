@@ -37,12 +37,6 @@ class RealBody;
 class SolidBodyPartForSimbodyCK;
 class SimbodySystem;
 
-struct SimbodyConstraintConfig
-{
-    std::string shape_{};
-    std::string mobilized_body_;
-};
-
 struct MobilizedBodyPlanarConfig
 {
     Vec2d velocity_;
@@ -56,18 +50,31 @@ struct MobilizedBodyPinConfig
 
 struct FixedConstraintConfig
 {
-    std::string region_{};
+};
+
+struct ConstraintConfig
+{
+    StdVec<std::string> fixed_;
+    StdVec<std::string> simbody_;
+};
+
+struct SimbodyConstraintConfig
+{
+    std::string mobilized_body_type_;
 };
 
 class ConstraintBuilder
 {
   public:
-    static void parseConstraint(EntityManager &config_manager, const std::string &body_name, const json &config);
+    static void parseConstraint(
+        EntityManager &config_manager, ConstraintConfig &constraint_config,
+        const std::string &body_name, const json &config);
     static void buildConstraintsIfPresent(SPHSimulation &sim, MainMethods &method_container, const json &config);
 
   private:
     static void addConstraint(SPHSimulation &sim, MainMethods &method_container, RealBody &real_body, const json &config);
-    static void parseMobilizedBody(EntityManager &config_manager, SimbodyConstraintConfig constraint, const json &config);
+    static std::string parseMobilizedBody(
+        EntityManager &config_manager, const std::string &shape_name, const json &config);
 
     static void parseSimbodyMobilizedBody(
         EntityManager &config_manager, SimbodySystem &simbody_system,

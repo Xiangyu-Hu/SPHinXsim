@@ -21,33 +21,35 @@ namespace SPH
 {
 //=================================================================================================//
 void ConstraintBuilder::parseConstraint(
-    EntityManager &config_manager, const std::string &body_name, const json &config)
+    EntityManager &config_manager, ConstraintConfig &constraint_config,
+    const std::string &body_name, const json &config)
 {
     auto &sph_body_config = config_manager.getEntity<SPHBodyConfig>(body_name);
     if (sph_body_config.is_moving_ == false)
     {
         throw std::runtime_error(
-            "ConstraintBuilder::ConstraintBuilder: constrained body must be moving: " + body_name);
+            "ConstraintBuilder::parseConstraint: constrained body must be moving: " + body_name);
     };
 
     const std::string type = config.at("type").get<std::string>();
 
     if (type == "fixed")
     {
-        auto &constraint = *config_manager.emplaceEntity<FixedConstraintConfig>(body_name);
-        if (config.contains("region"))
-        {
-            constraint.region_ = config.at("region").get<std::string>();
-        }
+        std::string region_name =
+            config.contains("region") ? config.at("region").get<std::string>() : body_name;
+        constraint_config.fixed_.push_back(region_name);
+        config_manager.emplaceEntity<FixedConstraintConfig>(region_name);
         return;
     }
 
     if (type == "simbody")
     {
-        auto &constraint = *config_manager.emplaceEntity<SimbodyConstraintConfig>(body_name);
-        constraint.shape_ =
+        std::string shape_name =
             !config.contains("shape") ? body_name : config.at("shape").get<std::string>();
-        parseMobilizedBody(config_manager, constraint, config);
+        constraint_config.simbody_.push_back(shape_name);
+        auto &constraint = *config_manager.emplaceEntity<SimbodyConstraintConfig>(shape_name);
+        constraint.mobilized_body_type_ =
+            parseMobilizedBody(config_manager, shape_name, config);
         return;
     }
 
@@ -55,30 +57,29 @@ void ConstraintBuilder::parseConstraint(
         "ConstraintBuilder::parseConstraint: unsupported: " + type);
 }
 //=================================================================================================//
-void ConstraintBuilder::parseMobilizedBody(
-    EntityManager &config_manager, SimbodyConstraintConfig constraint, const json &config)
+std::string ConstraintBuilder::parseMobilizedBody(
+    EntityManager &config_manager, const std::string &shape_name, const json &config)
 {
-    const std::string &mobilized_body_type = config.at("mobilized_body").get<std::string>();
-    constraint.mobilized_body_ = mobilized_body_type;
+    std::string mobilized_body_type = config.at("mobilized_body").get<std::string>();
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
 
     if (mobilized_body_type == "planar")
     {
         auto &mobilized_body_config =
-            *config_manager.emplaceEntity<MobilizedBodyPlanarConfig>(constraint.shape_);
+            *config_manager.emplaceEntity<MobilizedBodyPlanarConfig>(shape_name);
         mobilized_body_config.angular_velocity_ =
             2.0 * Pi * scaling_config.jsonToReal(config.at("angular_velocity"), "AngularVelocity");
         mobilized_body_config.velocity_ = scaling_config.jsonToVec2d(config.at("velocity"), "Velocity");
-        return;
+        return mobilized_body_type;
     }
 
     if (mobilized_body_type == "pin")
     {
         auto &mobilized_body_config =
-            *config_manager.emplaceEntity<MobilizedBodyPinConfig>(constraint.shape_);
+            *config_manager.emplaceEntity<MobilizedBodyPinConfig>(shape_name);
         mobilized_body_config.angular_velocity_ =
             2.0 * Pi * scaling_config.jsonToReal(config.at("angular_velocity"), "AngularVelocity");
-        return;
+        return mobilized_body_type;
     }
 
     throw std::runtime_error(
@@ -147,7 +148,7 @@ void ConstraintBuilder::addConstraint(
         simbody_system.checkInitialSimbodyState(shape.Name());
 
         auto &restart_config = config_manager.getEntity<RestartConfig>("RestartConfig");
-        
+
         simulation_pipeline.insert_hook(
             SimulationHookPoint::ExtraOutput, [&]()
             { 

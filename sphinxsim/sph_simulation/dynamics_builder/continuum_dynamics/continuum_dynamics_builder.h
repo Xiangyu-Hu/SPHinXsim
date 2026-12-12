@@ -63,6 +63,7 @@ class ContinuumDynamicsBuilder
     static void buildContactRepulsionIfPresent(SPHSimulation &sim, MainMethods &main_methods);
     static void buildDensityRegularizationIfPresent(SPHSimulation &sim, MainMethods &main_methods);
     static void buildStressDiffusionIfPresent(SPHSimulation &sim, MainMethods &main_methods);
+    static void buildConstraintsIfPresent(SPHSimulation &sim, MainMethods &main_methods);
 
   private:
     template <class InnerRelationType>

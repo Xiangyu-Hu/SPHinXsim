@@ -112,7 +112,13 @@
           "critical_equivalent_plastic_strain": 0.5,
           "critical_damage": 1.0
         }
-      }
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "ClampingRegion"
+        }
+      ]
     }
   ],
 
@@ -141,12 +147,6 @@
       "mobilized_body": "planar",
       "velocity": [0.0, -0.03],
       "angular_velocity": 2.0
-    },
-
-    {
-      "body_name": "ProcessingPiece",
-      "type": "fixed",
-      "region": "ClampingRegion"
     }
   ],
 

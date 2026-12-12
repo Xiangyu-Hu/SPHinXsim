@@ -89,16 +89,14 @@
       "is_moving": true,
       "material": {
         "type": "rigid_body"
-      }
-    }
-  ],
-
-  "body_constraints": [
-    {
-      "body_name": "FuelTank",
-      "type": "simbody",
-      "mobilized_body": "pin",
-      "angular_velocity": 0.1
+      },
+      "constraints": [
+        {
+          "type": "simbody",
+          "mobilized_body": "pin",
+          "angular_velocity": 0.1
+        }
+      ]
     }
   ],
 

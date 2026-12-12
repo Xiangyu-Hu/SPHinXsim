@@ -69,6 +69,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Define initial and boundary conditions, particle deletion and sorting.
     //----------------------------------------------------------------------
+    SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
     ConstraintBuilder::buildConstraintsIfPresent(sim, main_methods, config);
     buildInitialConditionIfPresent(sim, main_methods, config);
     buildRestartFromFileIfPresent(sim, main_methods, config);

@@ -818,6 +818,28 @@ def test_animation_sequences_have_no_default_timeout(monkeypatch: pytest.MonkeyP
     assert result["rendered_files"] == []
 
 
+def test_scene_state_captures_particle_representation() -> None:
+    from sphinxsim.visualization.cycles_export import CyclesSceneState
+
+    state = CyclesSceneState.from_particle_visibility(
+        SimpleNamespace(sphere_splats={"WaterBody"})
+    )
+    assert state.sphere_splats == {"WaterBody"}
+
+
+def test_scene_state_captures_hidden_geometry_visibility() -> None:
+    from sphinxsim.visualization.cycles_export import CyclesSceneState
+
+    visibility = SimpleNamespace(
+        hidden={"WaterBody"},
+        shape_visibility={"shape:WallBoundary": False, "shape:WaterBody": True},
+        body_geometry_visibility={"surface:XmasTree": False},
+    )
+    state = CyclesSceneState.from_particle_visibility(visibility)
+    assert state.hidden_bodies == {"WaterBody"}
+    assert state.hidden_scene_keys == {"shape:WallBoundary", "surface:XmasTree"}
+
+
 def test_vtk_animation_checks_ffmpeg_before_rendering(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from sphinxsim.results import AnalysisError, render_run_results
 
@@ -917,7 +939,10 @@ def test_encode_cycles_video_runs_ffmpeg_for_sequence(tmp_path: Path, monkeypatc
     ffmpeg.write_text("#!/bin/sh\nexit 0\n")
     ffmpeg.chmod(0o755)
 
+    captured: list[list[str]] = []
+
     def fake_run(command, **_kwargs):
+        captured.append(list(command))
         Path(command[-1]).write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -925,6 +950,7 @@ def test_encode_cycles_video_runs_ffmpeg_for_sequence(tmp_path: Path, monkeypatc
     video = tmp_path / "animation.mp4"
     result = encode_cycles_video(frames, video, fps=24, ffmpeg_executable=ffmpeg)
 
+    assert "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p" in captured[0]
     assert result["file"] == str(video.resolve())
     assert result["frames"] == 2
     assert result["fps"] == 24.0

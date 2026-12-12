@@ -2273,6 +2273,58 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 return Path(candidate).resolve()
         return None
 
+    def _render_vtk_animation_from_preview(
+        self,
+        destination: str | Path | None = None,
+        *,
+        sequence_dir: str | Path | None = None,
+        fps: float = 30.0,
+        ffmpeg_executable: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Render VTK animation by updating and screenshotting the active preview."""
+        from sphinxsim.visualization.cycles_runner import encode_cycles_video
+
+        if self.plotter is None:
+            raise RuntimeError("No active shell preview is available")
+        snapshots = self._replay_snapshots()[False]
+        if not snapshots:
+            raise RuntimeError("No completed simulation particle frames are available")
+        temporary: tempfile.TemporaryDirectory[str] | None = None
+        if sequence_dir is None:
+            temporary = tempfile.TemporaryDirectory(prefix="sphinxsim_vtk_shell_frames_")
+            frame_dir = Path(temporary.name)
+        else:
+            frame_dir = Path(sequence_dir).resolve()
+            frame_dir.mkdir(parents=True, exist_ok=True)
+
+        frames = sorted(snapshots.items())
+        rendered_files: list[str] = []
+        try:
+            for index, (sequence, body_snapshots) in enumerate(frames):
+                frame_file = frame_dir / f"frame_{index:04d}.png"
+                print(f"🎨 VTK rendering frame {index + 1}/{len(frames)}: {frame_file}", flush=True)
+                if not self._render_replay_snapshot(sequence, body_snapshots):
+                    raise RuntimeError(f"No particles could be loaded for frame {index + 1}")
+                self.pump_ui_events()
+                self.plotter.screenshot(str(frame_file))
+                rendered_files.append(str(frame_file.resolve()))
+                print(f"✅ VTK rendered frame {index + 1}/{len(frames)}", flush=True)
+            result: dict[str, Any] = {
+                "rendered_files": rendered_files,
+                "frames_rendered": len(rendered_files),
+            }
+            if destination is not None:
+                result["video"] = encode_cycles_video(
+                    rendered_files,
+                    destination,
+                    fps=fps,
+                    ffmpeg_executable=ffmpeg_executable,
+                )
+            return result
+        finally:
+            if temporary is not None:
+                temporary.cleanup()
+
     def _interactive_animation_action(self, *, renderer: str) -> int:
         from qtpy import QtWidgets
         from sphinxsim.results import render_run_results
@@ -2299,14 +2351,19 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if not chosen_dir:
                 return 0
             try:
-                res = render_run_results(
-                    self._last_config_path,
-                    output_dir,
-                    sequence_dir=chosen_dir,
-                    frame="all",
-                    renderer=renderer,
-                    project_root=PROJECT_ROOT,
-                )
+                if renderer == "vtk":
+                    res = self._render_vtk_animation_from_preview(
+                        sequence_dir=chosen_dir
+                    )
+                else:
+                    res = render_run_results(
+                        self._last_config_path,
+                        output_dir,
+                        sequence_dir=chosen_dir,
+                        frame="all",
+                        renderer=renderer,
+                        project_root=PROJECT_ROOT,
+                    )
                 print(f"🖼  Saved {res['frames_rendered']} {renderer.upper()} frames to {chosen_dir}")
                 return 0
             except Exception as exc:
@@ -2335,15 +2392,21 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._particle_visibility,
                 camera_state=self._capture_camera_state(),
             )
-            res = render_run_results(
-                self._last_config_path,
-                output_dir,
-                video_path=chosen_file,
-                frame="all",
-                renderer=renderer,
-                scene_state=state,
-                project_root=PROJECT_ROOT,
+            state.hidden_scene_keys.update(
+                key for key, visible in self._preview_visibility.items() if visible is False
             )
+            if renderer == "vtk":
+                res = self._render_vtk_animation_from_preview(chosen_file)
+            else:
+                res = render_run_results(
+                    self._last_config_path,
+                    output_dir,
+                    video_path=chosen_file,
+                    frame="all",
+                    renderer=renderer,
+                    scene_state=state,
+                    project_root=PROJECT_ROOT,
+                )
             video = res["video"]
             msg = f"Saved {renderer.upper()} animation ({video['frames']} frames) to {video['file']}"
             if status is not None:

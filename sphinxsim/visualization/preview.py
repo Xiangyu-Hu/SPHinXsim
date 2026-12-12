@@ -749,14 +749,17 @@ class ConfigVisualizer:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def populate_existing_run(self, plotter: Any, output_dir: Path) -> None:
-        """Draw an existing Run using Preview's layout without invoking C++."""
+    def populate_existing_run(
+        self, plotter: Any, output_dir: Path, *, include_sidebar: bool = True
+    ) -> None:
+        """Draw an existing run without invoking C++."""
         root = Path(output_dir)
         vtp_dir = root / "output" if (root / "output").is_dir() else root
         self._vtp_dir = vtp_dir
         plotter.clear()
         self._configure_layout(plotter)
-        self._draw_preview_sidebar(plotter)
+        if include_sidebar:
+            self._draw_preview_sidebar(plotter)
         self._populate_plotter(plotter, vtp_dir, {})
         self._configure_layout(plotter)
         self._configure_default_view(plotter, self._spatial_dim())

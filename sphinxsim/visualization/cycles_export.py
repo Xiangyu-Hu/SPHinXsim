@@ -62,6 +62,8 @@ class CyclesSceneState:
 
     camera_state: dict[str, Any] | None = None
     hidden_bodies: set[str] = field(default_factory=set)
+    hidden_scene_keys: set[str] = field(default_factory=set)
+    sphere_splats: set[str] = field(default_factory=set)
     colouring: dict[str, str] = field(default_factory=dict)
     palettes: dict[tuple[str, bool], str] = field(default_factory=dict)
     rescale_ranges: dict[tuple[str, bool], tuple[float, float]] = field(default_factory=dict)
@@ -94,6 +96,15 @@ class CyclesSceneState:
         return cls(
             camera_state=camera_state,
             hidden_bodies=set(getattr(visibility, "hidden", set())),
+            hidden_scene_keys={
+                key
+                for key, visible in (
+                    *getattr(visibility, "shape_visibility", {}).items(),
+                    *getattr(visibility, "body_geometry_visibility", {}).items(),
+                )
+                if visible is False
+            },
+            sphere_splats=set(getattr(visibility, "sphere_splats", set())),
             colouring=dict(getattr(visibility, "colouring", {})),
             palettes=dict(getattr(visibility, "palettes", {})),
             rescale_ranges=dict(getattr(visibility, "rescale_ranges", {})),

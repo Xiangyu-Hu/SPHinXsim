@@ -173,7 +173,7 @@ def encode_cycles_video(
             "-i",
             str(concat_file),
             "-vf",
-            "format=yuv420p",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
             "-r",
             str(float(fps)),
             "-c:v",

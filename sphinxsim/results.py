@@ -1058,6 +1058,7 @@ def render_run_results(
                     project_root=project_root,
                     renderer="vtk",
                     resolution=resolution,
+                    scene_state=scene_state,
                     _clamp_frame_indexes=True,
                 )
                 rendered_files.append(str(frame_file.resolve()))
@@ -1096,7 +1097,7 @@ def render_run_results(
     plotter = pv.Plotter(
         title="SPHinXsim - Simulation Results",
         off_screen=True,
-        shape=(1, 2),
+        shape=(1, 1),
         border=False,
         window_size=(width, height),
     )
@@ -1107,7 +1108,11 @@ def render_run_results(
             config_path=resolved_config,
             off_screen=True,
         )
-        visualizer.populate_existing_run(plotter, data_dir.parent if data_dir.name == "output" else data_dir)
+        visualizer.populate_existing_run(
+            plotter,
+            data_dir.parent if data_dir.name == "output" else data_dir,
+            include_sidebar=False,
+        )
         visibility = ParticleVisibility(plotter)
         visibility.set_scene(("results-render", resolved_config, data_dir, frame), config, visualizer.legend_actor)
         time_display = ParticleTimeDisplay(plotter)
@@ -1147,7 +1152,7 @@ def render_run_results(
         if not frames:
             raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
 
-        for body in config.fluid_bodies + config.continuum_bodies:
+        for body in bodies:
             if body.name in versions:
                 try:
                     plotter.remove_actor(f"preview-shape-{body.name}", reset_camera=False)
@@ -1169,9 +1174,64 @@ def render_run_results(
                     f"Field {color_by!r} is not available in solver frames (available: {available_list})"
                 )
 
+        if scene_state is not None:
+            for visibility_key in getattr(scene_state, "hidden_scene_keys", set()):
+                visualizer.set_visibility(visibility_key, False)
+                if visibility_key.startswith("shape:"):
+                    body = visibility_key.removeprefix("shape:")
+                    if body in visibility.bodies:
+                        visibility.shape_visibility[visibility_key] = False
+                        visibility.refresh_body_visibility(body)
+            for body in visibility.bodies:
+                if body in getattr(scene_state, "sphere_splats", set()):
+                    visibility.set_sphere_splats(body, True)
+                if body in getattr(scene_state, "hidden_bodies", set()):
+                    visibility.set_visible(body, False)
+                if body in getattr(scene_state, "opaque_bodies", set()):
+                    visibility.set_opaque(body, True)
+                selected_field = getattr(scene_state, "colouring", {}).get(body)
+                if selected_field in visibility.colourable_fields(body):
+                    visibility.set_colour(body, selected_field)
+                if body in getattr(scene_state, "clipped_bodies", set()):
+                    origin = getattr(scene_state, "clip_origins", {}).get(body)
+                    normal = getattr(scene_state, "clip_normals", {}).get(body)
+                    if origin is not None and normal is not None:
+                        visibility.set_clip_plane(
+                            body,
+                            tuple(float(value) for value in origin),
+                            tuple(float(value) for value in normal),
+                            inverted=body in getattr(scene_state, "inverted_clip_bodies", set()),
+                        )
+                    visibility.set_clipping(body, True)
+            for (field, is_vector), palette in getattr(scene_state, "palettes", {}).items():
+                matching = [
+                    body
+                    for body in visibility.bodies
+                    if visibility.colouring.get(body) == field
+                    and visibility.colourable_fields(body).get(field) is is_vector
+                ]
+                if matching:
+                    visibility.set_palette(matching[0], palette)
+            for (field, is_vector), (low, high) in getattr(scene_state, "rescale_ranges", {}).items():
+                matching = [
+                    body
+                    for body in visibility.bodies
+                    if visibility.colouring.get(body) == field
+                    and visibility.colourable_fields(body).get(field) is is_vector
+                ]
+                if matching:
+                    visibility.set_prescribed_range(matching[0], float(low), float(high))
+
         visualizer._select_subplot(plotter, 0)
         visualizer._configure_default_view(plotter, visualizer._spatial_dim())
-        plotter.reset_camera()
+        camera_state = getattr(scene_state, "camera_state", None) if scene_state is not None else None
+        if camera_state is not None:
+            plotter.camera.parallel_projection = bool(camera_state.get("parallel_projection", False))
+            plotter.camera.parallel_scale = float(camera_state.get("parallel_scale", 1.0))
+            plotter.camera.view_angle = float(camera_state.get("view_angle", 30.0))
+            plotter.camera_position = camera_state["position"]
+        else:
+            plotter.reset_camera()
         plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
         visualizer._configure_layout(plotter)
         plotter.screenshot(str(destination))

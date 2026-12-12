@@ -206,9 +206,9 @@ void ContinuumDynamicsBuilder::buildConstraintsIfPresent(
         "ContinuumBodiesConfig");
     auto &constraints = main_methods.addParticleDynamicsGroup();
 
-    for (const auto &cb_src : continuum_bodies_config)
+    for (const auto &cb : continuum_bodies_config)
     {
-        std::string body_name = cb_src->name_;
+        std::string body_name = cb->name_;
         auto &continuum_body = sph_system.getBodyByName<RealBody>(body_name);
         auto &body_constraints = ConstraintBuilder::addFixedConstraintIfPresent(
             config_manager, main_methods, continuum_body);

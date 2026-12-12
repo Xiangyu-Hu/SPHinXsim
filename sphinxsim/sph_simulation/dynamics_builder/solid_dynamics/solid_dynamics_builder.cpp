@@ -148,6 +148,12 @@ void SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(
     for (const auto &solid_config : solid_bodies_config)
     {
         std::string body_name = solid_config->name_;
+        if (solid_config->is_moving_ == false)
+        {
+            throw std::runtime_error(
+                "ConstraintBuilder::ConstraintBuilder: constrained body must be moving: " + body_name);
+        };
+
         if (config_manager.hasEntity<SimbodyConstraintConfig>(body_name))
         {
             RealBody &real_body = sph_system.getBodyByName<RealBody>(body_name);
@@ -156,7 +162,7 @@ void SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(
         }
     }
     simbody_system.initializeStateForIntegrator();
-    // simbody_system.checkInitialSimbodyState();
+    simbody_system.checkInitialSimbodyState();
 
     auto &restart_config = config_manager.getEntity<RestartConfig>("RestartConfig");
 

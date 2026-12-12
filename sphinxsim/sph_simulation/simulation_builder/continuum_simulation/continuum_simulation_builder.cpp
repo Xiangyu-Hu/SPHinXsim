@@ -62,7 +62,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     //----------------------------------------------------------------------
     ContinuumDynamicsBuilder::buildConstraintsIfPresent(sim, main_methods);
     SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
-    ConstraintBuilder::buildConstraintsIfPresent(sim, main_methods, config);
+    ConstraintBuilder::buildExtraConstraintsIfPresent(sim, main_methods, config);
     buildExternalForceIfPresent(sim, main_methods, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
     //----------------------------------------------------------------------

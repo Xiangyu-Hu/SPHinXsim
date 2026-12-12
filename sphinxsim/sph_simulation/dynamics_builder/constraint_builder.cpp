@@ -115,6 +115,41 @@ ParticleDynamicsGroup &ConstraintBuilder::addFixedConstraintIfPresent(
     return dynamics_group;
 }
 //=================================================================================================//
+void ConstraintBuilder::buildSimbodyMobilizedBody(
+    EntityManager &config_manager, SimbodySystem &simbody_system, RealBody &real_body)
+{
+    std::string body_name = real_body.Name();
+    auto &constraint_config = config_manager.getEntity<ConstraintConfig>(body_name);
+    for (const auto &cs : constraint_config.simbody_)
+    {
+        Shape &shape = config_manager.getEntity<Shape>(cs);
+        SolidBodyPartForSimbodyCK &body_part = real_body.addBodyPart<SolidBodyPartForSimbodyCK>(shape);
+        config_manager.addEntity<SolidBodyPartForSimbodyCK>(cs, &body_part);
+
+        std::string simbody_name = simbody_system.createRigidBody(body_part);
+        std::string mobilized_body_type =
+            config_manager.getEntity<SimbodyConstraintConfig>(cs).mobilized_body_type_;
+
+        if (mobilized_body_type == "planar")
+        {
+            auto &planar_config = config_manager.getEntity<MobilizedBodyPlanarConfig>(cs);
+            simbody_system.setUForMobilizedPlanar(
+                simbody_name, planar_config.velocity_, planar_config.angular_velocity_);
+            continue;
+        }
+
+        if (mobilized_body_type == "pin")
+        {
+            auto &pin_config = config_manager.getEntity<MobilizedBodyPinConfig>(cs);
+            simbody_system.setUForMobilizedPin(simbody_name, pin_config.angular_velocity_);
+            continue;
+        }
+
+        throw std::runtime_error(
+            "ConstraintBuilder::buildSimbodyMobilizedBody: unsupported mobilized body type: " + mobilized_body_type);
+    }
+}
+//=================================================================================================//
 void ConstraintBuilder::buildConstraintsIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {

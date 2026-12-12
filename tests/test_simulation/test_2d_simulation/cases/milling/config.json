@@ -128,7 +128,15 @@
       "is_moving": true,
       "material": {
         "type": "rigid_body"
-      }
+      },
+      "constraints": [
+        {
+          "type": "simbody",
+          "mobilized_body": "planar",
+          "velocity": [0.0, -0.03],
+          "angular_velocity": 2.0
+        }
+      ]
     },
     {
       "name": "WallBoundary",

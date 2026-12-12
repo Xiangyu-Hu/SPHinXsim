@@ -6,6 +6,8 @@
 #include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "predefined_bodies.h"
+#include "simbody_system.h"
+#include "solid_constraint.hpp"
 #include "sph_simulation.h"
 #include "sph_system.hpp"
 #include "structure_surface_motion.h"
@@ -117,6 +119,82 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
                 { elastic_normal_direction.exec(); });
         }
     }
+}
+//=================================================================================================//
+void SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(
+    SPHSimulation &sim, MainMethods &main_methods)
+{
+    auto &sph_system = sim.getSPHSystem();
+    auto &config_manager = sim.getConfigManager();
+    auto &solid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("SolidBodiesConfig");
+
+    bool has_simbody_constraint = false;
+    for (const auto &solid_config : solid_bodies_config)
+    {
+        std::string body_name = solid_config->name_;
+        if (config_manager.hasEntity<SimbodyConstraintConfig>(body_name))
+            has_simbody_constraint = true;
+    }
+
+    if (!has_simbody_constraint)
+    {
+        return;
+    }
+
+    TimeStepper &time_stepper = sim.getSPHSolver().getTimeStepper();
+    StagePipeline<SimulationHookPoint> &simulation_pipeline = sim.getSimulationPipeline();
+
+    auto &simbody_system = sph_system.getSimbodySystem();
+    for (const auto &solid_config : solid_bodies_config)
+    {
+        std::string body_name = solid_config->name_;
+        if (config_manager.hasEntity<SimbodyConstraintConfig>(body_name))
+        {
+            RealBody &real_body = sph_system.getBodyByName<RealBody>(body_name);
+            ConstraintBuilder::buildSimbodyMobilizedBody(
+                config_manager, simbody_system, real_body);
+        }
+    }
+    simbody_system.initializeStateForIntegrator();
+    // simbody_system.checkInitialSimbodyState();
+
+    auto &restart_config = config_manager.getEntity<RestartConfig>("RestartConfig");
+
+    simulation_pipeline.insert_hook(
+        SimulationHookPoint::ExtraOutput, [&]()
+        { 
+                        UnsignedInt iteration_step = time_stepper.getIterationStep();
+                        if (iteration_step % restart_config.save_interval_ == 0)
+                        {
+                            simbody_system.writeStateToXml(iteration_step);
+                        } });
+
+    if (restart_config.restore_step_ != 0)
+    {
+        simbody_system.readStateFromXml(restart_config.restore_step_);
+    }
+
+    auto &simbody_constraints = main_methods.addParticleDynamicsGroup();
+    StdVec<SolidBodyPartForSimbodyCK *> all_constrained_body_parts =
+        config_manager.entitiesWith<SolidBodyPartForSimbodyCK>();
+    for (auto &body_part : all_constrained_body_parts)
+    {
+        simbody_constraints.add(
+            &main_methods.template addStateDynamics<
+                solid_dynamics::ConstraintBodyPartBySimBodyCK>(*body_part, simbody_system));
+    }
+
+    simulation_pipeline.insert_hook(
+        SimulationHookPoint::PositionConstraint, [&]()
+        {
+                // (A) move the mobilized body to the target state at the current physical time
+                Real t_target = time_stepper.getPhysicalTime();
+                if (t_target > simbody_system.getSimbodySystemTime())
+                {
+                    simbody_system.stepSimbodySystemTo(t_target);
+                }
+                // (B) carry out the constraint
+                simbody_constraints.exec(); });
 }
 //=================================================================================================//
 } // namespace SPH

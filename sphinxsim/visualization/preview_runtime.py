@@ -2277,11 +2277,41 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         from qtpy import QtWidgets
         from sphinxsim.results import render_run_results
         from sphinxsim.visualization.cycles_export import CyclesSceneState
+        from sphinxsim.visualization.cycles_runner import find_ffmpeg_executable
 
         output_dir = self._cycles_result_output_dir()
         if self._last_config_path is None or output_dir is None:
             return 1
         parent = getattr(self.plotter, "app_window", None)
+        if find_ffmpeg_executable() is None:
+            reply = QtWidgets.QMessageBox.question(
+                parent,
+                "ffmpeg Not Found",
+                "ffmpeg is required to encode MP4 video. Render a PNG frame sequence instead?",
+            )
+            if reply != QtWidgets.QMessageBox.StandardButton.Yes:
+                return 0
+            chosen_dir = QtWidgets.QFileDialog.getExistingDirectory(
+                parent,
+                "Select Destination Directory for Animation Frames",
+                str(self._last_config_path.parent if self._last_config_path else Path.cwd()),
+            )
+            if not chosen_dir:
+                return 0
+            try:
+                res = render_run_results(
+                    self._last_config_path,
+                    output_dir,
+                    sequence_dir=chosen_dir,
+                    frame="all",
+                    renderer=renderer,
+                    project_root=PROJECT_ROOT,
+                )
+                print(f"🖼  Saved {res['frames_rendered']} {renderer.upper()} frames to {chosen_dir}")
+                return 0
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(parent, f"{renderer.upper()} Animation Error", str(exc))
+                return 1
         default_file = str(
             (self._last_config_path.parent if self._last_config_path else Path.cwd())
             / f"{renderer}_animation.mp4"

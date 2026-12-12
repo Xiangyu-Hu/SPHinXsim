@@ -818,6 +818,82 @@ def test_animation_sequences_have_no_default_timeout(monkeypatch: pytest.MonkeyP
     assert result["rendered_files"] == []
 
 
+def test_vtk_animation_checks_ffmpeg_before_rendering(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from sphinxsim.results import AnalysisError, render_run_results
+
+    monkeypatch.setattr(
+        "sphinxsim.visualization.cycles_runner.find_ffmpeg_executable",
+        lambda _explicit=None: None,
+    )
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps(_sample_2d_config_dict()), encoding="utf-8")
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    with pytest.raises(AnalysisError, match="sequence-dir"):
+        render_run_results(
+            cfg,
+            output_dir,
+            renderer="vtk",
+            video_path=tmp_path / "animation.mp4",
+        )
+
+
+def test_vtk_animation_clamps_static_body_frame_count(tmp_path: Path) -> None:
+    from sphinxsim.results import _select_body_frames
+
+    fluid = tmp_path / "WaterBody_0001.vtp"
+    wall = tmp_path / "WallBody_0001.vtp"
+    fluid.write_text("", encoding="utf-8")
+    wall.write_text("", encoding="utf-8")
+    monkeypatch_reader = pytest.MonkeyPatch()
+    monkeypatch_reader.setattr(
+        "sphinxsim.results.VTPPositionReader._read_time_value",
+        lambda _self, path: 0.0 if path.name.startswith("Wall") else float(path.stem[-4:]),
+    )
+    for index in range(2, 5):
+        (tmp_path / f"WaterBody_{index:04d}.vtp").write_text("", encoding="utf-8")
+    try:
+        selected = _select_body_frames(
+            tmp_path,
+            ["WaterBody", "WallBody"],
+            "3",
+            clamp_index=True,
+        )
+    finally:
+        monkeypatch_reader.undo()
+
+    assert selected["WaterBody"].path.name == "WaterBody_0004.vtp"
+    assert selected["WallBody"].path.name == "WallBody_0001.vtp"
+
+
+def test_vtk_animation_does_not_enter_cycles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from sphinxsim.results import render_run_results
+
+    monkeypatch.setattr(
+        "sphinxsim.visualization.cycles_runner.find_ffmpeg_executable",
+        lambda _explicit=None: "/usr/bin/ffmpeg",
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.cycles_runner.render_results_with_cycles",
+        lambda *_args, **_kwargs: pytest.fail("VTK animation unexpectedly used Blender Cycles"),
+    )
+    monkeypatch.setattr(
+        "sphinxsim.results._select_all_body_frame_sets",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("vtk-path")),
+    )
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps(_sample_2d_config_dict()), encoding="utf-8")
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    with pytest.raises(RuntimeError, match="vtk-path"):
+        render_run_results(
+            cfg,
+            output_dir,
+            renderer="vtk",
+            video_path=tmp_path / "animation.mp4",
+        )
+
+
 def test_cycles_progress_messages_include_frame_numbers() -> None:
     from sphinxsim.visualization.cycles_runner import _cycles_progress_message
 

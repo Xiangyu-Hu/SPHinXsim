@@ -115,6 +115,19 @@ def blender_render_command(
     return cmd
 
 
+def find_ffmpeg_executable(explicit_path: str | Path | None = None) -> str | None:
+    """Locate ffmpeg via an explicit path, PATH, or a relative executable."""
+    if explicit_path:
+        found = shutil.which(str(explicit_path))
+        if found:
+            return found
+        candidate = Path(explicit_path).expanduser()
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate.resolve())
+        raise FileNotFoundError(f"ffmpeg executable was not found or is not executable: {explicit_path}")
+    return shutil.which("ffmpeg")
+
+
 def encode_cycles_video(
     rendered_files: list[str | Path],
     video_path: str | Path,
@@ -129,15 +142,11 @@ def encode_cycles_video(
     if not frames:
         raise RuntimeError("No rendered PNG frames are available to encode")
 
-    ffmpeg = shutil.which(str(ffmpeg_executable)) if ffmpeg_executable else shutil.which("ffmpeg")
-    if not ffmpeg and ffmpeg_executable:
-        candidate = Path(ffmpeg_executable).expanduser()
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            ffmpeg = str(candidate.resolve())
+    ffmpeg = find_ffmpeg_executable(ffmpeg_executable)
     if not ffmpeg:
         raise RuntimeError(
-            "ffmpeg was not found on PATH. Install ffmpeg or pass an explicit executable "
-            "to encode the Blender-rendered animation."
+            "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or render "
+            "only a PNG sequence with --sequence-dir DIR."
         )
 
     destination = Path(video_path).resolve()
@@ -374,6 +383,11 @@ def render_results_with_cycles(
     from sphinxsim.runtime.physics import check_config
     from sphinxsim.visualization.preview import ConfigVisualizer
 
+    if video_path is not None and find_ffmpeg_executable(ffmpeg_executable) is None:
+        raise RuntimeError(
+            "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or use "
+            "a sequence output directory without video encoding."
+        )
     if (video_path is not None or sequence_dir is not None) and frame.strip().lower() != "all":
         frame = "all"
     resolved_config = Path(config_path).resolve()

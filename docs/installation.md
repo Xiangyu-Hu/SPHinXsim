@@ -64,6 +64,23 @@ CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" python3 -m pip install -e ".[dev,visu
 
 ## 4. Optional Tools & Shell Completion
 
+### Animation Video Encoding
+
+Install `ffmpeg` to encode VTK or Blender-rendered frame sequences into MP4 video:
+
+```bash
+# Ubuntu / Debian
+sudo apt-get install -y ffmpeg
+
+# macOS (Homebrew)
+brew install ffmpeg
+
+# Windows (winget)
+winget install --id Gyan.FFmpeg -e
+```
+
+Ensure `ffmpeg` is on `PATH`, or use `--ffmpeg /path/to/ffmpeg`. For PNG-only output, use `--sequence-dir DIR`; that mode does not require `ffmpeg`.
+
 ### Blender Cycles (Ray-Traced Rendering)
 
 To enable `--renderer cycles` and the interactive **Render ▾** menu:

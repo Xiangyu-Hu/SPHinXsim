@@ -862,6 +862,8 @@ def _select_body_frames(
     data_dir: Path,
     body_names: Sequence[str],
     frame_selector: str,
+    *,
+    clamp_index: bool = False,
 ) -> dict[str, ResultFrame]:
     """Select ``latest``, ``first``, or 0-based/negative frame index per body."""
     selector = frame_selector.strip().lower()
@@ -908,6 +910,8 @@ def _select_body_frames(
                 raise AnalysisError(
                     f"Invalid --frame selector {frame_selector!r}; use 'latest', 'first', or an integer index"
                 ) from exc
+            if clamp_index and idx >= len(pool):
+                idx = len(pool) - 1
             if idx < -len(pool) or idx >= len(pool):
                 raise AnalysisError(
                     f"Frame index {idx} out of range for {body_name!r} ({len(pool)} frames available)"
@@ -942,12 +946,12 @@ def render_run_results(
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
     scene_state: Any | None = None,
+    _clamp_frame_indexes: bool = False,
 ) -> dict[str, Any]:
     """Render an off-screen PNG (or Cycles scene bundle/.blend) of a simulation output directory."""
+    selected_renderer = str(renderer or "vtk").strip().lower()
     use_cycles = (
-        str(renderer or "vtk").strip().lower() == "cycles"
-        or sequence_dir is not None
-        or video_path is not None
+        selected_renderer == "cycles"
         or save_bundle is not None
         or save_blend is not None
     )
@@ -1013,7 +1017,16 @@ def render_run_results(
     root = Path(project_root).resolve() if project_root is not None else _default_project_root()
 
     if sequence_dir is not None or video_path is not None:
-        from sphinxsim.visualization.cycles_runner import encode_cycles_video
+        from sphinxsim.visualization.cycles_runner import (
+            encode_cycles_video,
+            find_ffmpeg_executable,
+        )
+
+        if video_path is not None and find_ffmpeg_executable(ffmpeg_executable) is None:
+            raise AnalysisError(
+                "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or use "
+                "--sequence-dir DIR to retain PNG frames without encoding."
+            )
 
         body_names = [
             body.name
@@ -1045,6 +1058,7 @@ def render_run_results(
                     project_root=project_root,
                     renderer="vtk",
                     resolution=resolution,
+                    _clamp_frame_indexes=True,
                 )
                 rendered_files.append(str(frame_file.resolve()))
                 print(f"✅ VTK rendered frame {index + 1}/{len(frame_sets)}", flush=True)
@@ -1112,7 +1126,12 @@ def render_run_results(
                 time_display,
             )
         else:
-            frames = _select_body_frames(data_dir, list(colours), frame)
+            frames = _select_body_frames(
+                data_dir,
+                list(colours),
+                frame,
+                clamp_index=_clamp_frame_indexes,
+            )
             for body_name, selected_frame in frames.items():
                 mesh = read_particle_mesh(selected_frame.path)
                 actor = add_or_update_particle_actor(

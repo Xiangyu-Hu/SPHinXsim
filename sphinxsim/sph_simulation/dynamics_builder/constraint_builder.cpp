@@ -155,11 +155,11 @@ void ConstraintBuilder::buildSimbodyMobilizedBody(
 void ConstraintBuilder::buildExtraConstraintsIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {
-    if (!config.contains("body_constraints"))
+    if (!config.contains("extra_constraints"))
         return;
 
     SPHSystem &sph_system = sim.getSPHSystem();
-    for (const auto &constraint_config : config.at("body_constraints"))
+    for (const auto &constraint_config : config.at("extra_constraints"))
     {
         const std::string body_name = constraint_config.at("body_name").get<std::string>();
         RealBody &real_body = sph_system.getBodyByName<RealBody>(body_name);

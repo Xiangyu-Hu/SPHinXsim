@@ -132,6 +132,7 @@ void ConstraintBuilder::buildSimbodyMobilizedBody(
 
         if (mobilized_body_type == "planar")
         {
+            simbody_system.createMobilizedBody(simbody_name, "Ground", "Planar");
             auto &planar_config = config_manager.getEntity<MobilizedBodyPlanarConfig>(cs);
             simbody_system.setUForMobilizedPlanar(
                 simbody_name, planar_config.velocity_, planar_config.angular_velocity_);
@@ -140,6 +141,7 @@ void ConstraintBuilder::buildSimbodyMobilizedBody(
 
         if (mobilized_body_type == "pin")
         {
+            simbody_system.createMobilizedBody(simbody_name, "Ground", "Pin");
             auto &pin_config = config_manager.getEntity<MobilizedBodyPinConfig>(cs);
             simbody_system.setUForMobilizedPin(simbody_name, pin_config.angular_velocity_);
             continue;

@@ -4,6 +4,7 @@
 #include "constraint_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
+#include "solid_dynamics_builder.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"
 
@@ -60,6 +61,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     // Constraints carried at last due to possible third-party dependencies.
     //----------------------------------------------------------------------
     ContinuumDynamicsBuilder::buildConstraintsIfPresent(sim, main_methods);
+    SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
     ConstraintBuilder::buildConstraintsIfPresent(sim, main_methods, config);
     buildExternalForceIfPresent(sim, main_methods, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);

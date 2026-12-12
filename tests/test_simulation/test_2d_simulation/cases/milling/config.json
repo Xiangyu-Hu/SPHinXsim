@@ -148,16 +148,6 @@
 
   "gravity": [0.0, -9.8e-4],
 
-  "body_constraints": [
-    {
-      "body_name": "MillingTool",
-      "type": "simbody",
-      "mobilized_body": "planar",
-      "velocity": [0.0, -0.03],
-      "angular_velocity": 2.0
-    }
-  ],
-
   "extra_state_recording": [
     {
       "name": "ProcessingPiece",

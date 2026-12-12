@@ -619,8 +619,32 @@ def build_and_render_scene(
         if target_img is not None and not no_render:
             target_img.parent.mkdir(parents=True, exist_ok=True)
             scene.render.filepath = str(target_img)
+            print(
+                "SPHINXSIM_CYCLES_PROGRESS:"
+                + json.dumps(
+                    {
+                        "event": "frame_started",
+                        "frame": idx + 1,
+                        "total_frames": len(frames),
+                        "output": str(target_img),
+                    }
+                ),
+                flush=True,
+            )
             backend = _render_still_with_fallback(bpy_module, scene, backend)
             rendered_files.append(str(target_img))
+            print(
+                "SPHINXSIM_CYCLES_PROGRESS:"
+                + json.dumps(
+                    {
+                        "event": "frame_finished",
+                        "frame": idx + 1,
+                        "total_frames": len(frames),
+                        "output": str(target_img),
+                    }
+                ),
+                flush=True,
+            )
 
     saved_blend_path: str | None = None
     if save_blend is not None:

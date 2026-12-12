@@ -791,6 +791,44 @@ print("SPHINXSIM_CYCLES_RESULT:" + json.dumps(summary))
     assert (final_img.width(), final_img.height()) == (400, 240)
 
 
+def test_animation_sequences_have_no_default_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sphinxsim.visualization import cycles_runner
+
+    monkeypatch.setattr(cycles_runner, "find_blender_executable", lambda *_args: Path("/bin/true"))
+    observed: dict[str, Any] = {}
+
+    class FakeProcess:
+        stdout = None
+        stderr = None
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            observed["timeout"] = timeout
+            return 0
+
+    monkeypatch.setattr(cycles_runner.subprocess, "Popen", lambda *_args, **_kwargs: FakeProcess())
+    result = cycles_runner.run_blender_cycles(
+        "/tmp/scene.json",
+        sequence_dir="/tmp/frames",
+    )
+
+    assert observed["timeout"] is None
+    assert result["rendered_files"] == []
+
+
+def test_cycles_progress_messages_include_frame_numbers() -> None:
+    from sphinxsim.visualization.cycles_runner import _cycles_progress_message
+
+    assert "2/10" in _cycles_progress_message(
+        {"event": "frame_started", "frame": 2, "total_frames": 10, "output": "frame.png"}
+    )
+    assert _cycles_progress_message(
+        {"event": "frame_finished", "frame": 10, "total_frames": 10}
+    ).endswith("10/10")
+
+
 def test_encode_cycles_video_runs_ffmpeg_for_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from sphinxsim.visualization.cycles_runner import encode_cycles_video
 
@@ -860,9 +898,10 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
     assert preview_menu is not None
     assert len(preview_menu.actions()) == 2
     assert render_menu is not None
-    assert len(render_menu.actions()) == 4
+    assert len(render_menu.actions()) == 5
     assert {action.text() for action in render_menu.actions()} >= {
         "Render with Cycles…",
+        "Render animation with VTK…",
         "Render animation with Cycles…",
     }
 

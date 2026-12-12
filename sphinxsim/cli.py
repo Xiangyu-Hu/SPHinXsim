@@ -895,7 +895,7 @@ def cmd_results(args: argparse.Namespace) -> int:
             video = rendered["video"]
             print(f"🎬 Cycles animation saved to: {video['file']} ({video['frames']} frames, {video['fps']:g} fps)")
         if rendered.get("rendered_files"):
-            print(f"🖼  Cycles sequence saved ({len(rendered['rendered_files'])} frames)")
+            print(f"🖼  {rendered.get('renderer', 'Animation').upper()} sequence saved ({len(rendered['rendered_files'])} frames)")
         elif rendered.get("file"):
             label = "Cycles render" if rendered.get("renderer") == "cycles" else "Result screenshot"
             print(f"📸 {label} saved to: {rendered['file']}")
@@ -2609,13 +2609,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--sequence-dir",
         default=None,
         metavar="DIR",
-        help="Render all selected Cycles frames into DIR (implies --renderer cycles and --frame all).",
+        help="Render all selected frames into DIR (implies --frame all; supports VTK or Cycles).",
     )
     res_p.add_argument(
         "--video",
         default=None,
         metavar="FILE",
-        help="Render all Cycles frames and encode them into FILE with ffmpeg (implies --renderer cycles and --frame all).",
+        help="Render all frames and encode them into FILE with ffmpeg (implies --frame all; supports VTK or Cycles).",
     )
     res_p.add_argument(
         "--fps",

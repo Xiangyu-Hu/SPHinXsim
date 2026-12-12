@@ -6,9 +6,12 @@ import glob
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from typing import Any
 
 from sphinxsim.runtime.export_vtp import hash_file
@@ -170,11 +173,13 @@ def encode_cycles_video(
             "+faststart",
             str(destination),
         ]
+        print(f"🎬 Encoding {len(frames)} frames to {destination} at {float(fps):g} fps…", flush=True)
         proc = subprocess.run(command, capture_output=True, text=True, check=False)
         if proc.returncode != 0 or not destination.is_file():
             detail = "\n".join((proc.stderr or proc.stdout or "").splitlines()[-20:])
             raise RuntimeError(f"ffmpeg failed to encode animation: {detail}")
 
+    print(f"✅ Encoded Cycles animation: {destination}", flush=True)
     return {
         "file": str(destination),
         "frames": len(frames),
@@ -182,6 +187,25 @@ def encode_cycles_video(
         "bytes": destination.stat().st_size,
         "sha256": hash_file(destination),
     }
+
+
+def _read_process_stream(stream: Any, lines: "queue.Queue[str | None]") -> None:
+    try:
+        for line in iter(stream.readline, ""):
+            lines.put(line)
+    finally:
+        lines.put(None)
+        stream.close()
+
+
+def _cycles_progress_message(event: dict[str, Any]) -> str | None:
+    frame = int(event.get("frame", 0))
+    total = int(event.get("total_frames", 0))
+    if event.get("event") == "frame_started":
+        return f"🎨 Cycles rendering frame {frame}/{total}: {event.get('output', '')}"
+    if event.get("event") == "frame_finished":
+        return f"✅ Cycles rendered frame {frame}/{total}"
+    return None
 
 
 def run_blender_cycles(
@@ -192,9 +216,13 @@ def run_blender_cycles(
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
     apply_overlay: bool = True,
-    timeout_seconds: float = 900.0,
+    timeout_seconds: float | None = 900.0,
 ) -> dict[str, Any]:
-    """Invoke Blender headless subprocess on ``scene_file`` and apply optional 2D scientific overlays."""
+    """Invoke Blender headless and bound only single-frame renders by default.
+
+    Multi-frame sequence renders have no timeout because total duration is
+    inherently user- and scene-dependent.
+    """
     resolved_scene = Path(scene_file).resolve()
     blender_bin = find_blender_executable(blender_executable)
     if blender_bin is None:
@@ -212,6 +240,8 @@ def run_blender_cycles(
         )
 
     no_render = output_image is None and sequence_dir is None
+    if sequence_dir is not None and timeout_seconds == 900.0:
+        timeout_seconds = None
     cmd = blender_render_command(
         resolved_scene,
         blender_executable=blender_bin,
@@ -220,20 +250,69 @@ def run_blender_cycles(
         save_blend=save_blend,
         no_render=no_render,
     )
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         cmd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout_seconds,
-        check=False,
+        bufsize=1,
     )
-    if proc.returncode != 0:
-        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-        tail = "\n".join(combined.splitlines()[-25:])
-        raise RuntimeError(f"Blender Cycles worker exited with code {proc.returncode}:\n{tail}")
+    captured: list[str] = []
+    output_lines: queue.Queue[str | None] = queue.Queue()
+    readers = [
+        threading.Thread(
+            target=_read_process_stream,
+            args=(stream, output_lines),
+            daemon=True,
+        )
+        for stream in (proc.stdout, proc.stderr)
+        if stream is not None
+    ]
+    for reader in readers:
+        reader.start()
+    finished_streams = 0
+    started_at = time.monotonic()
+    while finished_streams < len(readers):
+        if timeout_seconds is not None and time.monotonic() - started_at > timeout_seconds:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise RuntimeError(f"Blender Cycles worker timed out after {timeout_seconds:g} seconds")
+        try:
+            line = output_lines.get(timeout=0.5)
+        except queue.Empty:
+            if proc.poll() is not None and all(not reader.is_alive() for reader in readers):
+                break
+            continue
+        if line is None:
+            finished_streams += 1
+            continue
+        captured.append(line)
+        if line.startswith("SPHINXSIM_CYCLES_PROGRESS:"):
+            try:
+                event = json.loads(line.split("SPHINXSIM_CYCLES_PROGRESS:", 1)[1])
+                message = _cycles_progress_message(event)
+                if message:
+                    print(message, flush=True)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
+    remaining_timeout = (
+        max(0.1, timeout_seconds - (time.monotonic() - started_at))
+        if timeout_seconds is not None
+        else None
+    )
+    return_code = proc.wait(timeout=remaining_timeout)
+    for reader in readers:
+        reader.join(timeout=0.1)
+    combined_output = "".join(captured)
+    if return_code != 0:
+        tail = "\n".join(combined_output.strip().splitlines()[-25:])
+        raise RuntimeError(f"Blender Cycles worker exited with code {return_code}:\n{tail}")
 
     worker_result: dict[str, Any] = {}
-    for line in reversed((proc.stdout or "").splitlines()):
+    for line in reversed(combined_output.splitlines()):
         if line.startswith("SPHINXSIM_CYCLES_RESULT:"):
             try:
                 worker_result = json.loads(line.split("SPHINXSIM_CYCLES_RESULT:", 1)[1])

@@ -313,9 +313,15 @@ sphinxsim results case.json --output-dir runs/run_01 \
 sphinxsim results case.json --output-dir runs/run_01 \
   --renderer cycles --frame all --screenshot renders/sequence
 
-# Render all solver frames and encode an MP4 in one command (requires Blender + ffmpeg)
+# Fast interactive-quality animation using VTK/PyVista (requires ffmpeg)
+sphinxsim results config.json --output-dir run_01 --renderer vtk \
+  --video animation-vtk.mp4 --fps 30
+
+# High-quality ray-traced animation using Blender Cycles (requires Blender + ffmpeg)
 sphinxsim results config.json --output-dir run_01 --renderer cycles \
-  --video animation.mp4 --fps 30
+  --video animation-cycles.mp4 --fps 30
+
+Multi-frame Cycles animation renders have no process timeout. The 900-second timeout remains for single-frame Cycles renders so a stalled individual image does not wait indefinitely.
 
 # Keep the PNG sequence as well as the encoded video
 sphinxsim results config.json --output-dir run_01 --renderer cycles \

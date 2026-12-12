@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import shlex
+import tempfile
 from typing import Any, Sequence
 import xml.etree.ElementTree as ET
 import xml.sax
@@ -821,6 +822,42 @@ def summarize_run_results(
     return result
 
 
+def _select_all_body_frame_sets(
+    data_dir: Path, body_names: Sequence[str]
+) -> list[dict[str, ResultFrame]]:
+    """Return aligned solver frame sets ordered by physical time."""
+    root = data_dir / "output" if (data_dir / "output").is_dir() else data_dir
+    frames: dict[float, dict[str, ResultFrame]] = {}
+    for path in root.glob("*.vtp"):
+        for body_name in sorted(body_names, key=len, reverse=True):
+            prefix = body_name + "_"
+            if not path.stem.startswith(prefix) or path.stem[len(prefix):].startswith("ite_"):
+                continue
+            try:
+                time_value = None
+                for _, element in ET.iterparse(path, events=("end",)):
+                    if (
+                        element.tag.rsplit("}", 1)[-1] == "DataArray"
+                        and element.get("Name") == "TimeValue"
+                    ):
+                        time_value = float(element.text or "")
+                    element.clear()
+                if time_value is None or not math.isfinite(time_value):
+                    break
+                stat = path.stat()
+                frames.setdefault(time_value, {})[body_name] = ResultFrame(
+                    body_name,
+                    path.resolve(),
+                    time_value,
+                    False,
+                    (stat.st_size, stat.st_mtime_ns),
+                )
+            except (OSError, ValueError, ET.ParseError):
+                pass
+            break
+    return [frames[time_value] for time_value in sorted(frames)]
+
+
 def _select_body_frames(
     data_dir: Path,
     body_names: Sequence[str],
@@ -904,6 +941,7 @@ def render_run_results(
     save_bundle: str | Path | None = None,
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
+    scene_state: Any | None = None,
 ) -> dict[str, Any]:
     """Render an off-screen PNG (or Cycles scene bundle/.blend) of a simulation output directory."""
     use_cycles = (
@@ -934,10 +972,13 @@ def render_run_results(
             transparent_bg=transparent_bg,
             apply_overlay=apply_overlay,
             blender_executable=blender_executable,
+            scene_state=scene_state,
         )
 
-    if screenshot_path is None:
-        raise AnalysisError("screenshot_path is required when rendering with the VTK backend")
+    if screenshot_path is None and sequence_dir is None and video_path is None:
+        raise AnalysisError(
+            "screenshot_path, sequence_dir, or video_path is required when rendering with the VTK backend"
+        )
 
     import pyvista as pv
 
@@ -971,15 +1012,79 @@ def render_run_results(
     config = SimulationConfig.model_validate(normalized)
     root = Path(project_root).resolve() if project_root is not None else _default_project_root()
 
+    if sequence_dir is not None or video_path is not None:
+        from sphinxsim.visualization.cycles_runner import encode_cycles_video
+
+        body_names = [
+            body.name
+            for body in (*config.fluid_bodies, *config.continuum_bodies, *config.solid_bodies)
+        ]
+        frame_sets = _select_all_body_frame_sets(data_dir, body_names)
+        if not frame_sets:
+            raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
+        sequence_target = Path(sequence_dir).resolve() if sequence_dir is not None else None
+        if sequence_target is not None:
+            sequence_target.mkdir(parents=True, exist_ok=True)
+        temporary_frames: tempfile.TemporaryDirectory[str] | None = None
+        if sequence_target is None:
+            temporary_frames = tempfile.TemporaryDirectory(prefix="sphinxsim_vtk_frames_")
+            frame_root = Path(temporary_frames.name)
+        else:
+            frame_root = sequence_target
+        rendered_files: list[str] = []
+        try:
+            for index in range(len(frame_sets)):
+                frame_file = frame_root / f"frame_{index:04d}.png"
+                print(f"🎨 VTK rendering frame {index + 1}/{len(frame_sets)}: {frame_file}", flush=True)
+                render_run_results(
+                    config_path,
+                    output_dir,
+                    frame_file,
+                    color_by=color_by,
+                    frame=str(index),
+                    project_root=project_root,
+                    renderer="vtk",
+                    resolution=resolution,
+                )
+                rendered_files.append(str(frame_file.resolve()))
+                print(f"✅ VTK rendered frame {index + 1}/{len(frame_sets)}", flush=True)
+
+            result: dict[str, Any] = {
+                "renderer": "vtk",
+                "bodies_rendered": sorted(
+                    {body for frame_set in frame_sets for body in frame_set}
+                ),
+                "frame": "all",
+                "frames_rendered": len(rendered_files),
+                "rendered_files": rendered_files,
+            }
+            if video_path is not None:
+                result["video"] = encode_cycles_video(
+                    rendered_files,
+                    video_path,
+                    fps=fps,
+                    ffmpeg_executable=ffmpeg_executable,
+                )
+                result["file"] = result["video"]["file"]
+            elif rendered_files:
+                result["file"] = rendered_files[-1]
+            return result
+        finally:
+            if temporary_frames is not None:
+                temporary_frames.cleanup()
+
     destination = Path(screenshot_path).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
 
+    from sphinxsim.visualization.cycles_runner import parse_resolution
+
+    width, height = parse_resolution(resolution, default=(1400, 800))
     plotter = pv.Plotter(
         title="SPHinXsim - Simulation Results",
         off_screen=True,
         shape=(1, 2),
         border=False,
-        window_size=(1400, 800),
+        window_size=(width, height),
     )
     try:
         visualizer = ConfigVisualizer(

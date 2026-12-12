@@ -2179,9 +2179,17 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 and bool(getattr(self._last_config, "fluid_bodies", ())),
             ),
             (
+                "vtk-animation",
+                "Render animation with VTK…",
+                lambda: self._interactive_animation_action(renderer="vtk"),
+                lambda: self._last_config is not None
+                and self._last_config_path is not None
+                and self._cycles_result_output_dir() is not None,
+            ),
+            (
                 "cycles-animation",
                 "Render animation with Cycles…",
-                lambda: self._interactive_cycles_animation_action(),
+                lambda: self._interactive_animation_action(renderer="cycles"),
                 lambda: self._last_config is not None
                 and self._last_config_path is not None
                 and self._cycles_result_output_dir() is not None,
@@ -2265,10 +2273,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 return Path(candidate).resolve()
         return None
 
-    def _interactive_cycles_animation_action(self) -> int:
+    def _interactive_animation_action(self, *, renderer: str) -> int:
         from qtpy import QtWidgets
+        from sphinxsim.results import render_run_results
         from sphinxsim.visualization.cycles_export import CyclesSceneState
-        from sphinxsim.visualization.cycles_runner import render_results_with_cycles
 
         output_dir = self._cycles_result_output_dir()
         if self._last_config_path is None or output_dir is None:
@@ -2276,11 +2284,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         parent = getattr(self.plotter, "app_window", None)
         default_file = str(
             (self._last_config_path.parent if self._last_config_path else Path.cwd())
-            / "cycles_animation.mp4"
+            / f"{renderer}_animation.mp4"
         )
         chosen_file, _ = QtWidgets.QFileDialog.getSaveFileName(
             parent,
-            "Save Blender Cycles Animation",
+            f"Save {renderer.upper()} Animation",
             default_file,
             "MP4 Videos (*.mp4)",
         )
@@ -2290,30 +2298,32 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             chosen_file += ".mp4"
         status = self._json_editor.get("status") if isinstance(self._json_editor, dict) else None
         if status is not None:
-            status.setText("Rendering Blender Cycles animation…")
+            status.setText(f"Rendering {renderer.upper()} animation…")
         self.pump_ui_events()
         try:
             state = CyclesSceneState.from_particle_visibility(
                 self._particle_visibility,
                 camera_state=self._capture_camera_state(),
             )
-            res = render_results_with_cycles(
+            res = render_run_results(
                 self._last_config_path,
                 output_dir,
                 video_path=chosen_file,
                 frame="all",
+                renderer=renderer,
                 scene_state=state,
+                project_root=PROJECT_ROOT,
             )
             video = res["video"]
-            msg = f"Saved Cycles animation ({video['frames']} frames) to {video['file']}"
+            msg = f"Saved {renderer.upper()} animation ({video['frames']} frames) to {video['file']}"
             if status is not None:
                 status.setText(msg)
             print(f"🎬 {msg}")
             return 0
         except Exception as exc:
             if status is not None:
-                status.setText(f"Cycles animation failed: {exc}")
-            QtWidgets.QMessageBox.warning(parent, "Cycles Animation Error", str(exc))
+                status.setText(f"{renderer.upper()} animation failed: {exc}")
+            QtWidgets.QMessageBox.warning(parent, f"{renderer.upper()} Animation Error", str(exc))
             return 1
 
     def _interactive_cycles_action(self, *, fluid_surface: bool, bundle_only: bool) -> int:

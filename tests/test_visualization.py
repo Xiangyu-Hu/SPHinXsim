@@ -1193,16 +1193,13 @@ class TestOrientedBoxLabel:
         assert "WaterBody" in label
         assert "fixed" in label
 
-    def test_label_does_not_use_body_constraints_for_oriented_box(self, fluid_config):
+    def test_label_does_not_use_nested_body_constraints_for_oriented_box(self, fluid_config):
         from sphinxsim.visualization.annotations import oriented_box_label
 
         data = copy.deepcopy(fluid_config.model_dump(exclude_none=True))
-        data["body_constraints"] = [
-            {
-                "body_name": "WallBoundary",
-                "type": "fixed",
-                "region": "Inlet",
-            }
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [
+            {"type": "fixed", "region": "Inlet"}
         ]
         cfg = SimulationConfig(**data)
 
@@ -1321,9 +1318,9 @@ class TestSpatialDimensionInference:
         data = _minimal_fluid_config()
         data["geometries"].pop("system_domain", None)
         data.pop("gravity", None)
-        data["body_constraints"] = [
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [
             {
-                "body_name": "WallBoundary",
                 "type": "simbody",
                 "mobilized_body": "planar",
                 "velocity": [0.0, -0.03],
@@ -1773,12 +1770,11 @@ class TestConstraintLabel:
         from sphinxsim.visualization.annotations import body_constraint_label
 
         data = copy.deepcopy(fluid_config.model_dump(exclude_none=True))
-        data["body_constraints"] = [
-            {"body_name": "WallBoundary", "type": "fixed"}
-        ]
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [{"type": "fixed"}]
         cfg = SimulationConfig(**data)
 
-        label = body_constraint_label(cfg.body_constraints[0])
+        label = body_constraint_label(cfg.solid_bodies[0].constraints[0], "WallBoundary")
         assert "Constraint → WallBoundary" in label
         assert "type=fixed" in label
 
@@ -1798,12 +1794,13 @@ class TestConstraintLabel:
                 },
             }
         )
-        data["body_constraints"] = [
-            {"body_name": "WallBoundary", "type": "fixed", "region": "ClampRegion"}
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [
+            {"type": "fixed", "region": "ClampRegion"}
         ]
         cfg = SimulationConfig(**data)
 
-        label = body_constraint_label(cfg.body_constraints[0])
+        label = body_constraint_label(cfg.solid_bodies[0].constraints[0], "WallBoundary")
         assert "Constraint → WallBoundary" in label
         assert "type=fixed" in label
         assert "region=ClampRegion" in label
@@ -1818,9 +1815,9 @@ class TestConstraintLabel:
             "save_interval": 1000,
             "summary_enabled": False,
         }
-        data["body_constraints"] = [
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [
             {
-                "body_name": "WallBoundary",
                 "type": "simbody",
                 "mobilized_body": "planar",
                 "velocity": [0.0, -0.03],
@@ -1829,7 +1826,7 @@ class TestConstraintLabel:
         ]
         cfg = SimulationConfig(**data)
 
-        label = body_constraint_label(cfg.body_constraints[0])
+        label = body_constraint_label(cfg.solid_bodies[0].constraints[0], "WallBoundary")
         assert "Constraint → WallBoundary" in label
         assert "type=simbody" in label
         assert "mob=planar" in label
@@ -1860,8 +1857,9 @@ class TestPreviewConstraints:
                 },
             }
         )
-        data["body_constraints"] = [
-            {"body_name": "WallBoundary", "type": "fixed", "region": "ClampRegion"}
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [
+            {"type": "fixed", "region": "ClampRegion"}
         ]
         cfg = SimulationConfig(**data)
         viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
@@ -1921,9 +1919,8 @@ class TestPreviewConstraints:
 
         data = copy.deepcopy(fluid_config.model_dump(exclude_none=True))
         data["geometries"].pop("system_domain", None)
-        data["body_constraints"] = [
-            {"body_name": "WallBoundary", "type": "fixed"}
-        ]
+        data["solid_bodies"][0]["is_moving"] = True
+        data["solid_bodies"][0]["constraints"] = [{"type": "fixed"}]
         cfg = SimulationConfig(**data)
         viz = ConfigVisualizer(cfg, tmp_path, off_screen=True)
 
@@ -5450,7 +5447,7 @@ class TestAnnotationSettingsContextHelpers:
         )
         assert parse_annotation_settings_target("observers.2") == ("observer", 2)
         assert parse_annotation_settings_target("geometries.shapes.0") is None
-        assert parse_annotation_settings_target("body_constraints.0") is None
+        assert parse_annotation_settings_target("solid_bodies.0.constraints.0") is None
         assert parse_annotation_settings_target("observers.abc") is None
         assert parse_annotation_settings_target(None) is None
 

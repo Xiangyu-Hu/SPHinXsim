@@ -806,7 +806,7 @@ def sanitize_config_dict(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "continuum_bodies",
         "observers",
         "fluid_boundary_conditions",
-        "body_constraints",
+        "extra_constraints",
         "extra_state_recording",
         "initial_conditions",
     ):
@@ -904,7 +904,7 @@ def sanitize_config_dict(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(entry, dict):
             entry["body_name"] = _canonical_body_name(entry.get("body_name"))
 
-    for entry in updated.get("body_constraints", []):
+    for entry in updated.get("extra_constraints", []):
         if isinstance(entry, dict):
             entry["body_name"] = _canonical_body_name(entry.get("body_name"))
 
@@ -1103,8 +1103,13 @@ def apply_shape_rename(config_dict: Dict[str, Any], old_name: str, new_name: str
 
     for section in ("fluid_bodies", "continuum_bodies", "solid_bodies"):
         for body in updated.get(section, []):
-            if isinstance(body, dict) and body.get("name") == old_name:
+            if not isinstance(body, dict):
+                continue
+            if body.get("name") == old_name:
                 body["name"] = new_name
+            for constraint in body.get("constraints", []):
+                if isinstance(constraint, dict) and constraint.get("shape") == old_name:
+                    constraint["shape"] = new_name
 
     for body in updated.get("particle_generation", {}).get("bodies", []):
         if isinstance(body, dict) and body.get("name") == old_name:
@@ -1121,7 +1126,7 @@ def apply_shape_rename(config_dict: Dict[str, Any], old_name: str, new_name: str
         if isinstance(bc, dict) and bc.get("body_name") == old_name:
             bc["body_name"] = new_name
 
-    for constraint in updated.get("body_constraints", []):
+    for constraint in updated.get("extra_constraints", []):
         if isinstance(constraint, dict) and constraint.get("body_name") == old_name:
             constraint["body_name"] = new_name
 

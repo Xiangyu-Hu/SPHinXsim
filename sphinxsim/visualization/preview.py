@@ -375,12 +375,13 @@ class ConfigVisualizer:
             return len(self.config.gravity)
 
         # Simbody planar constraints are an explicit 2-D signal.
-        for constraint in self.config.body_constraints:
-            if constraint.type.value == "simbody":
-                if (constraint.mobilized_body or "").lower() == "planar":
-                    return 2
-                if constraint.velocity is not None:
-                    return len(constraint.velocity)
+        for body in (*self.config.continuum_bodies, *self.config.solid_bodies):
+            for constraint in body.constraints:
+                if constraint.type.value == "simbody":
+                    if (constraint.mobilized_body or "").lower() == "planar":
+                        return 2
+                    if constraint.velocity is not None:
+                        return len(constraint.velocity)
 
         # Walk shapes: bounding_box / box / expanded_box carry explicit vectors.
         for shape in geo.shapes:
@@ -1496,11 +1497,25 @@ class ConfigVisualizer:
             ob.name: index
             for index, ob in enumerate(config.geometries.oriented_boxes)
         }
-        for constraint_index, constraint in enumerate(config.body_constraints):
-            label_text = body_constraint_label(constraint)
+        constraint_entries = [
+            (constraint, body.name, (group_name, body_index, "constraints", constraint_index))
+            for group_name, bodies in (
+                ("continuum_bodies", config.continuum_bodies),
+                ("solid_bodies", config.solid_bodies),
+            )
+            for body_index, body in enumerate(bodies)
+            for constraint_index, constraint in enumerate(body.constraints)
+        ]
+        constraint_entries.extend(
+            (constraint, constraint.body_name, ("extra_constraints", constraint_index))
+            for constraint_index, constraint in enumerate(config.extra_constraints)
+        )
+        for constraint, body_name, config_path in constraint_entries:
+            label_text = body_constraint_label(constraint, body_name)
+            region = getattr(constraint, "region", None)
 
-            if constraint.region is not None and constraint.region in oriented_box_lookup:
-                ob = oriented_box_lookup[constraint.region]
+            if region is not None and region in oriented_box_lookup:
+                ob = oriented_box_lookup[region]
                 mesh = self._load_oriented_box_mesh(ob, vtp_dir)
                 if mesh is not None:
                     actor = plotter.add_mesh(
@@ -1509,9 +1524,9 @@ class ConfigVisualizer:
                         opacity=0.30,
                         style="wireframe",
                         line_width=3,
-                        label=f"Constraint: {constraint.body_name}",
+                        label=f"Constraint: {body_name}",
                     )
-                    self._register_visibility(actor, f"box:{ob.name}", f"shape:{constraint.body_name}")
+                    self._register_visibility(actor, f"box:{ob.name}", f"shape:{body_name}")
                     self._register_preview_pick_target(
                         actor,
                         (
@@ -1525,13 +1540,13 @@ class ConfigVisualizer:
                         [label_text],
                         font_size=7,
                         text_color=(0.55, 0.20, 0.0),
-                        visibility_keys=(f"box:{ob.name}", f"shape:{constraint.body_name}"),
-                        config_path=("body_constraints", constraint_index),
+                        visibility_keys=(f"box:{ob.name}", f"shape:{body_name}"),
+                        config_path=config_path,
                         object_bounds=mesh.bounds,
                     )
             else:
                 # No region — try to label at the body shape centroid.
-                shape = shape_lookup.get(constraint.body_name)
+                shape = shape_lookup.get(body_name)
                 if shape is not None:
                     mesh = self._load_shape_mesh(shape, vtp_dir, config)
                     if mesh is not None:
@@ -1540,8 +1555,8 @@ class ConfigVisualizer:
                             [label_text],
                             font_size=7,
                             text_color=(0.55, 0.20, 0.0),
-                            visibility_keys=(f"shape:{constraint.body_name}",),
-                            config_path=("body_constraints", constraint_index),
+                            visibility_keys=(f"shape:{body_name}",),
+                            config_path=config_path,
                             object_bounds=mesh.bounds,
                         )
 

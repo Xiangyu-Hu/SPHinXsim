@@ -232,8 +232,8 @@ Guidelines:
 Use fixed semantic color constants in `preview.py` for element classes (fluid, solid, continuum, region, observer, constraint, etc.).
 
 ## Body constraints rendering pattern
-For each `config.body_constraints` item:
-- Build label with `body_constraint_label(...)`.
+For each constraint nested under `continuum_bodies` or `solid_bodies` (and applicable project `extra_constraints`):
+- Build labels with `body_constraint_label(...)`, passing the owning body name for nested constraints.
 - If constraint has a valid `region` referencing an oriented box:
   - render region overlay (wireframe style, constraint color).
   - place label at overlay center.

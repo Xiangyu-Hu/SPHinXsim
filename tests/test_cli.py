@@ -433,8 +433,10 @@ class TestJsonEditorListItems:
         source_payload = json.loads(source_path.read_text(encoding="utf-8"))
         assert "continuum_bodies" not in source_payload
         assert "body_constraints" not in source_payload
+        assert "extra_constraints" not in source_payload
         assert "continuum_bodies" not in displayed_paths
         assert "body_constraints" not in displayed_paths
+        assert "extra_constraints" not in displayed_paths
         assert "geometries.system_domain" not in displayed_paths
         assert "startup_acceleration" not in displayed_paths
 
@@ -495,6 +497,7 @@ class TestJsonEditorListItems:
 
         saved_payload = json.loads(config_path.read_text(encoding="utf-8"))
         assert "body_constraints" not in saved_payload
+        assert "extra_constraints" not in saved_payload
         assert "continuum_bodies" not in saved_payload
         assert "primitives" not in saved_payload["geometries"]
         assert saved_payload["solver_parameters"]["end_time"] == pytest.approx(2.0)

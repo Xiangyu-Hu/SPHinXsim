@@ -94,15 +94,22 @@ def reject_inactive_fields(payload):
             ):
                 fields += " temperature"
         admit(boundary, {"body_name", "oriented_box", "type", *fields.split()}, f"fluid_boundary_conditions[{index}]")
-    for index, constraint in enumerate(payload.get("body_constraints", [])):
-        if constraint.get("type") == "fixed":
-            admit(constraint, {"body_name", "type", "region"}, f"body_constraints[{index}]")
-        elif constraint.get("type") == "kinematic_controlled":
-            admit(
-                constraint,
-                {"body_name", "type", "velocity", "lower_offset_bound", "upper_offset_bound"},
-                f"body_constraints[{index}]",
-            )
+    for group in ("continuum_bodies", "solid_bodies"):
+        for body_index, body in enumerate(payload.get(group, [])):
+            for index, constraint in enumerate(body.get("constraints", [])):
+                if constraint.get("type") == "fixed":
+                    fields = {"type", "region"}
+                elif constraint.get("type") == "simbody":
+                    fields = {"type", "shape", "mobilized_body", "velocity", "angular_velocity"}
+                else:
+                    fields = set()
+                admit(constraint, fields, f"{group}[{body_index}].constraints[{index}]")
+    for index, constraint in enumerate(payload.get("extra_constraints", [])):
+        admit(
+            constraint,
+            {"body_name", "type", "velocity", "lower_offset_bound", "upper_offset_bound"},
+            f"extra_constraints[{index}]",
+        )
 
 
 @lru_cache(maxsize=1)
@@ -110,7 +117,8 @@ def catalog():
     from sphinxsim.config import schemas
     groups = {"simulation_types": schemas.SimulationType, "shapes": schemas.BodyShapeType,
               "materials": schemas.MaterialType, "boundaries": schemas.FluidBoundaryConditionType,
-              "constraints": schemas.BodyConstraintType}
+              "constraints": schemas.BodyConstraintType,
+              "extra_constraints": schemas.ExtraConstraintType}
     builders = SOURCE / "sph_simulation"
     texts = [(p, p.read_text()) for p in builders.rglob("*.cpp")] if builders.exists() else []
     result = {}
@@ -245,7 +253,11 @@ def check_config(payload):
     if changes:
         notes.append({"code": "configuration_changed", "severity": "warning", "changes": changes,
                       "message": "Native validation normalized supplied values; review before applying."})
-    if normalized.get("body_constraints") or any(b.get("is_moving") for b in normalized.get("solid_bodies", [])):
+    if normalized.get("extra_constraints") or any(
+        body.get("constraints") or body.get("is_moving")
+        for group in ("continuum_bodies", "solid_bodies")
+        for body in normalized.get(group, [])
+    ):
         notes.append({"code": "motion_unverified", "severity": "warning",
                       "message": "Motion/constraint combination requires a short trial; this is not free-floating validation."})
     notes.append({"code": "combination_unverified", "severity": "warning",

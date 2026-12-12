@@ -164,7 +164,7 @@ void ConstraintBuilder::buildExtraConstraintsIfPresent(
         const std::string body_name = constraint_config.at("body_name").get<std::string>();
         RealBody &real_body = sph_system.getBodyByName<RealBody>(body_name);
 #ifdef SPHINXSIM_PROJECT
-        addExtraBodyConstraint(sim, main_methods, real_body, config);
+        addExtraBodyConstraint(sim, main_methods, real_body, constraint_config);
 #endif
     }
 }

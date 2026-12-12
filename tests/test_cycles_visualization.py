@@ -605,6 +605,30 @@ def test_blender_cycles_worker_mock_bpy_pointcloud_fluid_surface_and_sequence(tm
     assert res_fs["rendered_files"] == [str(still_png)]
 
 
+def test_blender_cycles_render_falls_back_to_cpu_without_denoising() -> None:
+    from sphinxsim.visualization.blender_cycles_worker import _render_still_with_fallback
+
+    fake_bpy, _ = _make_fake_blender()
+    scene = fake_bpy.context.scene
+    scene.cycles.device = "GPU"
+    scene.cycles.use_denoising = True
+    calls = 0
+
+    def flaky_render(*, write_still: bool) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("GPU shader compilation failed")
+        assert write_still is True
+
+    fake_bpy.ops.render.render = flaky_render
+
+    assert _render_still_with_fallback(fake_bpy, scene, "CUDA") == "CPU"
+    assert calls == 2
+    assert scene.cycles.device == "CPU"
+    assert scene.cycles.use_denoising is False
+
+
 def test_scientific_qt_overlay_compositor_headless(tmp_path: Path) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["test"])
@@ -767,6 +791,32 @@ print("SPHINXSIM_CYCLES_RESULT:" + json.dumps(summary))
     assert (final_img.width(), final_img.height()) == (400, 240)
 
 
+def test_encode_cycles_video_runs_ffmpeg_for_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sphinxsim.visualization.cycles_runner import encode_cycles_video
+
+    frames = []
+    for index in range(2):
+        frame = tmp_path / f"frame_{index:04d}.png"
+        frame.write_bytes(b"png")
+        frames.append(frame)
+    ffmpeg = tmp_path / "ffmpeg"
+    ffmpeg.write_text("#!/bin/sh\nexit 0\n")
+    ffmpeg.chmod(0o755)
+
+    def fake_run(command, **_kwargs):
+        Path(command[-1]).write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("sphinxsim.visualization.cycles_runner.subprocess.run", fake_run)
+    video = tmp_path / "animation.mp4"
+    result = encode_cycles_video(frames, video, fps=24, ffmpeg_executable=ffmpeg)
+
+    assert result["file"] == str(video.resolve())
+    assert result["frames"] == 2
+    assert result["fps"] == 24.0
+    assert video.read_bytes() == b"mp4"
+
+
 def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: Path) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["test"])
@@ -810,7 +860,11 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
     assert preview_menu is not None
     assert len(preview_menu.actions()) == 2
     assert render_menu is not None
-    assert len(render_menu.actions()) == 3
+    assert len(render_menu.actions()) == 4
+    assert {action.text() for action in render_menu.actions()} >= {
+        "Render with Cycles…",
+        "Render animation with Cycles…",
+    }
 
     bundle_dir = tmp_path / "live_preview_bundle"
     exported = runtime.export_or_render_cycles(save_bundle=bundle_dir)

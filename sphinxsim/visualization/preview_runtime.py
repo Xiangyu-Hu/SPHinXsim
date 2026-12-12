@@ -2179,6 +2179,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 and bool(getattr(self._last_config, "fluid_bodies", ())),
             ),
             (
+                "cycles-animation",
+                "Render animation with Cycles…",
+                lambda: self._interactive_cycles_animation_action(),
+                lambda: self._last_config is not None
+                and self._last_config_path is not None
+                and self._cycles_result_output_dir() is not None,
+            ),
+            (
                 "cycles-export-bundle",
                 "Export Cycles scene bundle…",
                 lambda: self._interactive_cycles_action(fluid_surface=False, bundle_only=True),
@@ -2245,6 +2253,68 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             apply_overlay=apply_overlay,
             blender_executable=blender_executable,
         )
+
+    def _cycles_result_output_dir(self) -> Path | None:
+        for candidate in (
+            self._live_output_dir,
+            self._watch_output_dir,
+            self._animation_output_dir,
+            self._last_vtp_dir,
+        ):
+            if candidate is not None and Path(candidate).is_dir():
+                return Path(candidate).resolve()
+        return None
+
+    def _interactive_cycles_animation_action(self) -> int:
+        from qtpy import QtWidgets
+        from sphinxsim.visualization.cycles_export import CyclesSceneState
+        from sphinxsim.visualization.cycles_runner import render_results_with_cycles
+
+        output_dir = self._cycles_result_output_dir()
+        if self._last_config_path is None or output_dir is None:
+            return 1
+        parent = getattr(self.plotter, "app_window", None)
+        default_file = str(
+            (self._last_config_path.parent if self._last_config_path else Path.cwd())
+            / "cycles_animation.mp4"
+        )
+        chosen_file, _ = QtWidgets.QFileDialog.getSaveFileName(
+            parent,
+            "Save Blender Cycles Animation",
+            default_file,
+            "MP4 Videos (*.mp4)",
+        )
+        if not chosen_file:
+            return 0
+        if not chosen_file.lower().endswith(".mp4"):
+            chosen_file += ".mp4"
+        status = self._json_editor.get("status") if isinstance(self._json_editor, dict) else None
+        if status is not None:
+            status.setText("Rendering Blender Cycles animation…")
+        self.pump_ui_events()
+        try:
+            state = CyclesSceneState.from_particle_visibility(
+                self._particle_visibility,
+                camera_state=self._capture_camera_state(),
+            )
+            res = render_results_with_cycles(
+                self._last_config_path,
+                output_dir,
+                video_path=chosen_file,
+                frame="all",
+                scene_state=state,
+            )
+            video = res["video"]
+            msg = f"Saved Cycles animation ({video['frames']} frames) to {video['file']}"
+            if status is not None:
+                status.setText(msg)
+            print(f"🎬 {msg}")
+            return 0
+        except Exception as exc:
+            if status is not None:
+                status.setText(f"Cycles animation failed: {exc}")
+            QtWidgets.QMessageBox.warning(parent, "Cycles Animation Error", str(exc))
+            return 1
 
     def _interactive_cycles_action(self, *, fluid_surface: bool, bundle_only: bool) -> int:
         from qtpy import QtWidgets

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -83,9 +84,16 @@ def _configure_cycles_engine(bpy_mod: Any, scene: Any, render_cfg: dict[str, Any
             except Exception:
                 continue
 
-    # Probe GPU backends safely; fall back to CPU when unavailable.
+    # GPU selection is opt-in. Blender distributions can report a modern GPU
+    # whose compute capability is unsupported by their bundled CUDA toolkit
+    # (for example an sm_120 device), causing a fatal shader compilation error
+    # before Cycles can fall back. CPU is reliable across Blender builds.
+    cycles.device = "CPU"
     selected_backend = "CPU"
-    cycles_.device = "CPU" if (cycles_ := cycles) else "CPU"
+    requested_device = str(os.getenv("SPHINXSIM_CYCLES_DEVICE", "CPU")).strip().upper()
+    if requested_device != "GPU":
+        return selected_backend
+
     try:
         prefs = bpy_mod.context.preferences.addons["cycles"].preferences
         for backend in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
@@ -95,9 +103,10 @@ def _configure_cycles_engine(bpy_mod: Any, scene: Any, render_cfg: dict[str, Any
                     prefs.get_devices()
                 elif hasattr(prefs, "refresh_devices"):
                     prefs.refresh_devices()
-                non_cpu = [d for d in getattr(prefs, "devices", []) if getattr(d, "type", "CPU") != "CPU"]
+                devices = list(getattr(prefs, "devices", []))
+                non_cpu = [d for d in devices if getattr(d, "type", "CPU") != "CPU"]
                 if non_cpu:
-                    for dev in prefs.devices:
+                    for dev in devices:
                         dev.use = getattr(dev, "type", "CPU") != "CPU"
                     cycles.device = "GPU"
                     selected_backend = backend
@@ -108,6 +117,33 @@ def _configure_cycles_engine(bpy_mod: Any, scene: Any, render_cfg: dict[str, Any
         cycles.device = "CPU"
 
     return selected_backend
+
+
+def _render_still_with_fallback(bpy_mod: Any, scene: Any, backend: str) -> str:
+    """Render once, retrying on CPU without denoising after Cycles device failures."""
+    try:
+        bpy_mod.ops.render.render(write_still=True)
+        return backend
+    except RuntimeError as exc:
+        cycles = scene.cycles
+        using_cpu_without_denoising = (
+            cycles.device == "CPU"
+            and not getattr(cycles, "use_denoising", False)
+        )
+        if using_cpu_without_denoising:
+            raise
+
+        print(
+            "SPHINXSIM_CYCLES_FALLBACK: first render failed; retrying on CPU "
+            f"without denoising ({exc})",
+            file=sys.stderr,
+            flush=True,
+        )
+        cycles.device = "CPU"
+        if hasattr(cycles, "use_denoising"):
+            cycles.use_denoising = False
+        bpy_mod.ops.render.render(write_still=True)
+        return "CPU"
 
 
 def _clear_default_scene(bpy_mod: Any) -> None:
@@ -583,7 +619,7 @@ def build_and_render_scene(
         if target_img is not None and not no_render:
             target_img.parent.mkdir(parents=True, exist_ok=True)
             scene.render.filepath = str(target_img)
-            bpy_module.ops.render.render(write_still=True)
+            backend = _render_still_with_fallback(bpy_module, scene, backend)
             rendered_files.append(str(target_img))
 
     saved_blend_path: str | None = None

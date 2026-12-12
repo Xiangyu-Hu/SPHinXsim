@@ -17,7 +17,7 @@ SPHinXsim provides complementary visualization layers:
   (`PySide6` and `qtpy` are installed with base `sphinxsim`.)
 * **Headless results without Qt**: Install the `results` extra (`vtk`, `manifold3d`).
 * **Compiled C++ bindings (`_sphinxsys_core_2d` / `_sphinxsys_core_3d`)**: Required for `buildGeometries()` and `generateParticles()`.
-* **Blender Cycles rendering (`--renderer cycles`)**: Install [Blender](https://www.blender.org/) 3.6 LTS or 4.x+ and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`, or pass `--blender PATH`). GPU backends (`OPTIX`, `CUDA`, `HIP`, `ONEAPI`, `METAL`) and OpenImageDenoise (`OIDN`) are probed automatically with CPU fallback.
+* **Blender Cycles rendering (`--renderer cycles`)**: Install [Blender](https://www.blender.org/) 3.6 LTS or 4.x+ and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`, or pass `--blender PATH`). CPU rendering is the reliable default; set `SPHINXSIM_CYCLES_DEVICE=GPU` to opt into probing `OPTIX`, `CUDA`, `HIP`, `ONEAPI`, or `METAL`. If a render-device or denoiser backend fails during rendering, the worker retries once on CPU without denoising.
 * **Portable Cycles bundle export (`--save-bundle DIR`)**: Works with base `sphinxsim` alone—no Blender or PyVista installation required.
 
 ---
@@ -312,6 +312,14 @@ sphinxsim results case.json --output-dir runs/run_01 \
 # Render all solver snapshots as an animation frame sequence
 sphinxsim results case.json --output-dir runs/run_01 \
   --renderer cycles --frame all --screenshot renders/sequence
+
+# Render all solver frames and encode an MP4 in one command (requires Blender + ffmpeg)
+sphinxsim results config.json --output-dir run_01 --renderer cycles \
+  --video animation.mp4 --fps 30
+
+# Keep the PNG sequence as well as the encoded video
+sphinxsim results config.json --output-dir run_01 --renderer cycles \
+  --frame all --sequence-dir rendered_frames --video animation.mp4
 
 # Export a portable scene bundle on a headless cluster (no Blender required)
 sphinxsim results case.json --output-dir runs/run_01 \

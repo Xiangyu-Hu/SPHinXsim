@@ -112,6 +112,78 @@ def blender_render_command(
     return cmd
 
 
+def encode_cycles_video(
+    rendered_files: list[str | Path],
+    video_path: str | Path,
+    *,
+    fps: float = 30.0,
+    ffmpeg_executable: str | Path | None = None,
+) -> dict[str, Any]:
+    """Encode rendered PNG frames into a broadly compatible video."""
+    if fps <= 0:
+        raise ValueError("Animation frame rate must be greater than zero")
+    frames = [Path(path).resolve() for path in rendered_files if Path(path).is_file()]
+    if not frames:
+        raise RuntimeError("No rendered PNG frames are available to encode")
+
+    ffmpeg = shutil.which(str(ffmpeg_executable)) if ffmpeg_executable else shutil.which("ffmpeg")
+    if not ffmpeg and ffmpeg_executable:
+        candidate = Path(ffmpeg_executable).expanduser()
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            ffmpeg = str(candidate.resolve())
+    if not ffmpeg:
+        raise RuntimeError(
+            "ffmpeg was not found on PATH. Install ffmpeg or pass an explicit executable "
+            "to encode the Blender-rendered animation."
+        )
+
+    destination = Path(video_path).resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sphinxsim_ffmpeg_") as tmp:
+        concat_file = Path(tmp) / "frames.txt"
+        duration = 1.0 / float(fps)
+        concat_lines = []
+        for frame in frames:
+            quoted_path = "'" + str(frame).replace("'", "'\\''") + "'"
+            concat_lines.append(f"file {quoted_path}\n")
+            concat_lines.append(f"duration {duration:.10f}\n")
+        concat_file.write_text("".join(concat_lines), encoding="utf-8")
+        command = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(concat_file),
+            "-vf",
+            "format=yuv420p",
+            "-r",
+            str(float(fps)),
+            "-c:v",
+            "libx264",
+            "-movflags",
+            "+faststart",
+            str(destination),
+        ]
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not destination.is_file():
+            detail = "\n".join((proc.stderr or proc.stdout or "").splitlines()[-20:])
+            raise RuntimeError(f"ffmpeg failed to encode animation: {detail}")
+
+    return {
+        "file": str(destination),
+        "frames": len(frames),
+        "fps": float(fps),
+        "bytes": destination.stat().st_size,
+        "sha256": hash_file(destination),
+    }
+
+
 def run_blender_cycles(
     scene_file: str | Path,
     *,
@@ -201,6 +273,9 @@ def render_results_with_cycles(
     screenshot_path: str | Path | None = None,
     *,
     sequence_dir: str | Path | None = None,
+    video_path: str | Path | None = None,
+    fps: float = 30.0,
+    ffmpeg_executable: str | Path | None = None,
     save_bundle: str | Path | None = None,
     save_blend: str | Path | None = None,
     color_by: str | None = None,
@@ -220,6 +295,8 @@ def render_results_with_cycles(
     from sphinxsim.runtime.physics import check_config
     from sphinxsim.visualization.preview import ConfigVisualizer
 
+    if (video_path is not None or sequence_dir is not None) and frame.strip().lower() != "all":
+        frame = "all"
     resolved_config = Path(config_path).resolve()
     resolved_output = Path(output_dir).resolve()
     data_dir, _ = _resolve_run_data_dir(resolved_output)
@@ -251,9 +328,18 @@ def render_results_with_cycles(
         if frame.strip().lower() != "all" and not export_info["bodies_rendered"]:
             raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
 
-        needs_blender = screenshot_path is not None or sequence_dir is not None or save_blend is not None
+        needs_blender = (
+            screenshot_path is not None
+            or sequence_dir is not None
+            or video_path is not None
+            or save_blend is not None
+        )
         out_img = screenshot_path
         seq_out = sequence_dir
+        temporary_sequence_dir: tempfile.TemporaryDirectory[str] | None = None
+        if video_path is not None and seq_out is None:
+            temporary_sequence_dir = tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_frames_")
+            seq_out = temporary_sequence_dir.name
         if frame.strip().lower() == "all" and seq_out is None and out_img is not None:
             # When --frame all is combined with --screenshot dir_or_file, write sequence frames into a directory.
             cand = Path(out_img)
@@ -300,6 +386,21 @@ def render_results_with_cycles(
             result["backend"] = render_info.get("backend", "CPU")
         if render_info.get("saved_blend"):
             result["saved_blend"] = render_info["saved_blend"]
+        try:
+            if video_path is not None:
+                video_info = encode_cycles_video(
+                    render_info.get("rendered_files", []),
+                    video_path,
+                    fps=fps,
+                    ffmpeg_executable=ffmpeg_executable,
+                )
+                result["video"] = video_info
+                result["file"] = video_info["file"]
+                result["bytes"] = video_info["bytes"]
+                result["sha256"] = video_info["sha256"]
+        finally:
+            if temporary_sequence_dir is not None:
+                temporary_sequence_dir.cleanup()
         return result
 
     if save_bundle is not None:

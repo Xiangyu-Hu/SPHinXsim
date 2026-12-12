@@ -897,6 +897,10 @@ def render_run_results(
     fluid_surface: bool = False,
     transparent_bg: bool = False,
     apply_overlay: bool = True,
+    sequence_dir: str | Path | None = None,
+    video_path: str | Path | None = None,
+    fps: float = 30.0,
+    ffmpeg_executable: str | Path | None = None,
     save_bundle: str | Path | None = None,
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
@@ -904,6 +908,8 @@ def render_run_results(
     """Render an off-screen PNG (or Cycles scene bundle/.blend) of a simulation output directory."""
     use_cycles = (
         str(renderer or "vtk").strip().lower() == "cycles"
+        or sequence_dir is not None
+        or video_path is not None
         or save_bundle is not None
         or save_blend is not None
     )
@@ -914,6 +920,10 @@ def render_run_results(
             config_path,
             output_dir,
             screenshot_path,
+            sequence_dir=sequence_dir,
+            video_path=video_path,
+            fps=fps,
+            ffmpeg_executable=ffmpeg_executable,
             save_bundle=save_bundle,
             save_blend=save_blend,
             color_by=color_by,

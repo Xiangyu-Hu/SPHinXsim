@@ -1,5 +1,6 @@
 #include "base_simulation_builder.hpp"
 
+#include "base_body.hpp"
 #include "complex_geometry.h"
 #include "external_force.h"
 #include "force_prior_ck.hpp"

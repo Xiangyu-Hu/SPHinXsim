@@ -96,7 +96,15 @@ class CyclesSceneState:
                     pass
         return cls(
             camera_state=camera_state,
-            hidden_bodies=set(getattr(visibility, "hidden", set())),
+            hidden_bodies=set(getattr(visibility, "hidden", set())) | {
+                key.removeprefix("shape:")
+                for key, visible in getattr(visibility, "shape_visibility", {}).items()
+                if key.startswith("shape:") and visible is False
+            } | {
+                key.removeprefix("surface:")
+                for key, visible in getattr(visibility, "body_geometry_visibility", {}).items()
+                if key.startswith("surface:") and visible is False
+            },
             hidden_scene_keys={
                 key
                 for key, visible in (

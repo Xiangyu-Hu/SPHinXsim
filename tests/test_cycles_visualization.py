@@ -865,7 +865,7 @@ def test_scene_state_captures_hidden_geometry_visibility() -> None:
         body_geometry_visibility={"surface:XmasTree": False},
     )
     state = CyclesSceneState.from_particle_visibility(visibility)
-    assert state.hidden_bodies == {"WaterBody"}
+    assert state.hidden_bodies == {"WaterBody", "WallBoundary", "XmasTree"}
     assert state.hidden_scene_keys == {"shape:WallBoundary", "surface:XmasTree"}
 
 

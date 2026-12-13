@@ -2392,8 +2392,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._particle_visibility,
                 camera_state=self._capture_camera_state(),
             )
-            state.hidden_scene_keys.update(
+            hidden_preview_keys = {
                 key for key, visible in self._preview_visibility.items() if visible is False
+            }
+            state.hidden_scene_keys.update(hidden_preview_keys)
+            state.hidden_bodies.update(
+                key.removeprefix("shape:")
+                for key in hidden_preview_keys
+                if key.startswith("shape:")
             )
             if renderer == "vtk":
                 res = self._render_vtk_animation_from_preview(chosen_file)

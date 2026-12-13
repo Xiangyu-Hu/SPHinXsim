@@ -115,7 +115,7 @@
     }
   ],
   "gravity": [0.0, -9.81],
-  "body_constraints": [
+  "extra_constraints": [
     {
       "body_name": "ActiveBaffle",
       "type": "kinematic_controlled",

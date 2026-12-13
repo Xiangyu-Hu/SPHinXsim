@@ -17,7 +17,7 @@ from sphinxsim.services import CLICommandResult
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_CASE = (
     PROJECT_ROOT
-    / "tests/test_simulation/test_2d_simulation/data/column_collapse.json"
+    / "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 )
 
 

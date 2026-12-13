@@ -33,8 +33,9 @@ SOURCE_CASE = (
     / "tests"
     / "test_simulation"
     / "test_2d_simulation"
-    / "data"
-    / "column_collapse.json"
+    / "cases"
+    / "column_collapse"
+    / "config.json"
 )
 
 

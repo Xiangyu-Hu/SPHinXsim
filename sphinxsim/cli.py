@@ -821,17 +821,21 @@ def cmd_results(args: argparse.Namespace) -> int:
             summary["time_series_plot"] = plot_dat_series(summary["data_dir"], plot_path)
         has_render_target = any(
             getattr(args, attr, None) is not None
-            for attr in ("screenshot", "save_bundle", "save_blend")
+            for attr in ("screenshot", "sequence_dir", "video", "save_bundle", "save_blend")
         )
         if getattr(args, "renderer", "vtk") == "cycles" and not has_render_target:
             raise ValueError(
-                "--renderer cycles requires --screenshot FILE, --save-bundle DIR, or --save-blend FILE"
+                "--renderer cycles requires --screenshot FILE, --sequence-dir DIR, --video FILE, --save-bundle DIR, or --save-blend FILE"
             )
         if has_render_target:
             rendered = render_run_results(
                 config_path,
                 output_dir,
                 Path(args.screenshot) if getattr(args, "screenshot", None) else None,
+                sequence_dir=getattr(args, "sequence_dir", None),
+                video_path=getattr(args, "video", None),
+                fps=float(getattr(args, "fps", 30.0)),
+                ffmpeg_executable=getattr(args, "ffmpeg", None),
                 color_by=getattr(args, "color_by", None),
                 frame=getattr(args, "frame", None) or "latest",
                 project_root=PROJECT_ROOT,
@@ -887,7 +891,13 @@ def cmd_results(args: argparse.Namespace) -> int:
                 print(f"   Render command: {rendered['render_command']}")
         if rendered.get("saved_blend"):
             print(f"🧱 Blender project saved to: {rendered['saved_blend']}")
-        if rendered.get("file"):
+        if rendered.get("video"):
+            video = rendered["video"]
+            renderer = rendered.get("renderer", "vtk").upper()
+            print(f"🎬 {renderer} animation saved to: {video['file']} ({video['frames']} frames, {video['fps']:g} fps)")
+        if rendered.get("rendered_files"):
+            print(f"🖼  {rendered.get('renderer', 'Animation').upper()} sequence saved ({len(rendered['rendered_files'])} frames)")
+        elif rendered.get("file") and not rendered.get("video"):
             label = "Cycles render" if rendered.get("renderer") == "cycles" else "Result screenshot"
             print(f"📸 {label} saved to: {rendered['file']}")
     if summary.get("time_series_plot"):
@@ -1347,7 +1357,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             print("                                 - Run config synchronously, with animation, or detached")
             print("  job <status|logs|wait|continue|cancel|results> [REF_JSON]")
             print("                                 - Inspect, wait on, or control a detached job (defaults to latest)")
-            print("  results [--output-dir DIR] [--screenshot FILE] [--renderer vtk|cycles] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]")
+            print("  results [--output-dir DIR] [--screenshot FILE] [--renderer vtk|cycles] [--sequence-dir DIR] [--video FILE] [--fps RATE] [--save-bundle DIR] [--color-by FIELD] [--frame FRAME] [--json]")
             print("                                 - Summarize VTP frames, .dat series, and quality checks")
             print("  plot [--output-dir DIR]         - Show recorded .dat series in a full-size preview tab")
             print("  capabilities / compile / geometry / project / agent ...")
@@ -2597,6 +2607,31 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Render an off-screen PNG screenshot of the selected solver frames.",
     )
     res_p.add_argument(
+        "--sequence-dir",
+        default=None,
+        metavar="DIR",
+        help="Render all selected frames into DIR (implies --frame all; supports VTK or Cycles).",
+    )
+    res_p.add_argument(
+        "--video",
+        default=None,
+        metavar="FILE",
+        help="Render all frames and encode them into FILE with ffmpeg (implies --frame all; supports VTK or Cycles).",
+    )
+    res_p.add_argument(
+        "--fps",
+        type=float,
+        default=30.0,
+        metavar="RATE",
+        help="Frames per second for --video (default: 30).",
+    )
+    res_p.add_argument(
+        "--ffmpeg",
+        default=None,
+        metavar="PATH",
+        help="Explicit ffmpeg executable for --video.",
+    )
+    res_p.add_argument(
         "--plot-time-series",
         nargs="?",
         const="auto",
@@ -2612,7 +2647,7 @@ def _build_parser() -> argparse.ArgumentParser:
     res_p.add_argument(
         "--frame",
         default="latest",
-        help="Select 'latest' (default), 'first', 'all' (Cycles sequence), or a 0-based/negative frame index.",
+        help="Select 'latest' (default), 'first', 'all' (animation sequence), or a 0-based/negative frame index.",
     )
     _add_cycles_render_options(res_p)
     res_p.set_defaults(func=cmd_results)

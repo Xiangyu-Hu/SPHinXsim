@@ -204,8 +204,9 @@ def test_agent_cli_plans_lists_and_runs_declarative_extractor(
             / "tests"
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "column_collapse.json"
+            / "cases"
+            / "column_collapse"
+            / "config.json"
         ),
         "--response-file",
         str(response_path),

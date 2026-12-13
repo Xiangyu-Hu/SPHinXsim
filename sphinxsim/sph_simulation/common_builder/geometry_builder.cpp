@@ -529,10 +529,10 @@ Shape *GeometryBuilder::addShape(
 
     if (type == "triangle_mesh")
     {
-        Vec3d translation = Vec3d::Zero();
-        if (config.contains("translation"))
+        Transform transform = Transform();
+        if (config.contains("transform"))
         {
-            translation = scaling_config.jsonToVecd(config.at("translation"), "Length");
+            transform = scaling_config.jsonToTransform(config.at("transform"));
         }
 
         Real scale = 1.0;
@@ -543,7 +543,7 @@ Shape *GeometryBuilder::addShape(
 
         scale /= scaling_factor;
         TriangleMeshShapeSTL *shape = config_manager.emplaceEntity<TriangleMeshShapeSTL>(
-            name, config.at("file_name").get<std::string>(), translation, scale, name);
+            name, config.at("file_name").get<std::string>(), transform, scale, name);
         shape->writTriangleMeshShapeToVtp(Transform(), scaling_factor);
         return shape;
     }

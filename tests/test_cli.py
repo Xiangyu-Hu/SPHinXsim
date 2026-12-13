@@ -398,8 +398,9 @@ class TestJsonEditorListItems:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "dambreak.json"
+            / "cases"
+            / "dambreak"
+            / "config.json"
         )
         raw_payload = json.loads(source_path.read_text(encoding="utf-8"))
         raw_payload["startup_acceleration"] = None
@@ -432,8 +433,10 @@ class TestJsonEditorListItems:
         source_payload = json.loads(source_path.read_text(encoding="utf-8"))
         assert "continuum_bodies" not in source_payload
         assert "body_constraints" not in source_payload
+        assert "extra_constraints" not in source_payload
         assert "continuum_bodies" not in displayed_paths
         assert "body_constraints" not in displayed_paths
+        assert "extra_constraints" not in displayed_paths
         assert "geometries.system_domain" not in displayed_paths
         assert "startup_acceleration" not in displayed_paths
 
@@ -494,6 +497,7 @@ class TestJsonEditorListItems:
 
         saved_payload = json.loads(config_path.read_text(encoding="utf-8"))
         assert "body_constraints" not in saved_payload
+        assert "extra_constraints" not in saved_payload
         assert "continuum_bodies" not in saved_payload
         assert "primitives" not in saved_payload["geometries"]
         assert saved_payload["solver_parameters"]["end_time"] == pytest.approx(2.0)
@@ -552,27 +556,24 @@ class TestCLIGenerate:
         rc = main(["generate", ""])
         assert rc != 0
 
-    def test_generate_reports_post_llm_angle_correction(self, capsys):
+    def test_generate_preserves_post_llm_pi_angle_expression(self, capsys):
         payload = json.loads(
-            Path("tests/test_simulation/test_3d_simulation/data/repose_angle.json").read_text()
+            Path("tests/test_simulation/test_3d_simulation/cases/repose_angle/config.json").read_text()
         )
-        payload["continuum_bodies"][0]["material"]["friction_angle"] = 30.0
+        payload["continuum_bodies"][0]["material"]["friction_angle"] = "pi/6"
 
-        class DegreeAngleLLM:
+        class PiAngleLLM:
             def generate(self, description):
                 return sphinxsim.SimulationConfig.model_validate(payload)
 
-        with patch("sphinxsim.cli.get_llm", return_value=DegreeAngleLLM()):
-            rc = main(["generate", "landslide with friction angle 30 degrees"])
+        with patch("sphinxsim.cli.get_llm", return_value=PiAngleLLM()):
+            rc = main(["generate", "landslide with friction angle pi/6"])
 
         captured = capsys.readouterr()
         assert rc == 0
-        assert "Physical correction applied" in captured.err
-        assert "friction_angle from 30 degrees" in captured.err
+        assert "Physical correction applied" not in captured.err
         generated = json.loads(captured.out)
-        assert generated["continuum_bodies"][0]["material"]["friction_angle"] == pytest.approx(
-            0.5235987755982988
-        )
+        assert generated["continuum_bodies"][0]["material"]["friction_angle"] == "pi/6"
 
     def test_generate_reports_llm_repair_changes(self, capsys):
         config = sphinxsim.SimulationConfig.model_validate(_valid_data())

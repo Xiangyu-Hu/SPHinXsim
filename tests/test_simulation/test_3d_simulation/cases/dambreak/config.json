@@ -42,6 +42,17 @@
         "type": "complex_shape",
         "sub_shapes": ["WallOuterBox", "WallInnerBox"],
         "operations": ["union", "subtraction"]
+      },
+      {
+        "name": "XmasTree",
+        "type": "triangle_mesh",
+        "file_name": "xmas_tree.stl",
+        "transform": {
+          "translation": [4.0, 0.0, 0.25],
+          "rotation_angle": "- pi / 2.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        },
+        "scale": 0.01
       }
     ],
     "oriented_boxes": [
@@ -64,6 +75,16 @@
           "rotation_angle": 0.0,
           "rotation_axis": [0.0, 0.0, 1.0]
         }
+      },
+      {
+        "name": "Clamp",
+        "type": "region",
+        "half_size": [0.3, 0.025, 0.3],
+        "transform": {
+          "translation": [4.0, 0.025, 0.25],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
       }
     ]
   },
@@ -77,6 +98,15 @@
       {
         "name": "WallBoundary",
         "solid_body": {}
+      },
+      {
+        "name": "XmasTree",
+        "solid_body": {
+          "refinement_to_global": 2.0
+        },
+        "relaxation": {
+          "level_set": {}
+        }
       }
     ],
     "relaxation_parameters": {
@@ -101,6 +131,21 @@
       "material": {
         "type": "rigid_body"
       }
+    },
+    {
+      "name": "XmasTree",
+      "material": {
+        "type": "neohookean_solid",
+        "density": 1.10,
+        "youngs_modulus": 2.0e1,
+        "poisson_ratio": 0.49
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "Clamp"
+        }
+      ]
     }
   ],
 

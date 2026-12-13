@@ -37,21 +37,47 @@ class RealBody;
 class SolidBodyPartForSimbodyCK;
 class SimbodySystem;
 
+struct MobilizedBodyPlanarConfig
+{
+    Vec2d velocity_;
+    Real angular_velocity_;
+};
+
+struct MobilizedBodyPinConfig
+{
+    Real angular_velocity_;
+};
+
+struct FixedConstraintConfig
+{
+};
+
+struct ConstraintConfig
+{
+    StdVec<std::string> fixed_;
+    StdVec<std::string> simbody_;
+};
+
+struct SimbodyConstraintConfig
+{
+    std::string mobilized_body_type_;
+};
+
 class ConstraintBuilder
 {
   public:
-    static void buildConstraintsIfPresent(SPHSimulation &sim, MainMethods &method_container, const json &config);
-    static void checkInitialSimbodyState(SimbodySystem &simbody_system, SolidBodyPartForSimbodyCK &body_part);
+    static void parseConstraint(
+        EntityManager &config_manager, ConstraintConfig &constraint_config,
+        const std::string &body_name, const json &config);
+    static void buildExtraConstraintsIfPresent(SPHSimulation &sim, MainMethods &main_methods, const json &config);
+    static ParticleDynamicsGroup &addFixedConstraintIfPresent(
+        EntityManager &config_manager, MainMethods &main_methods, RealBody &real_body);
+    static void buildSimbodyMobilizedBody(
+        EntityManager &config_manager, SimbodySystem &simbody_system, RealBody &real_body);
 
   private:
-    static void addConstraint(SPHSimulation &sim, MainMethods &method_container, RealBody &real_body, const json &config);
-
-    static void parseSimbodyMobilizedBody(
-        EntityManager &config_manager, SimbodySystem &simbody_system,
-        SolidBodyPartForSimbodyCK &body_part, const json &config);
-
-    static void addConstraintWithSimbody(
-        SPHSimulation &sim, MainMethods &method_container, RealBody &real_body, const json &config);
+    static std::string parseMobilizedBody(
+        EntityManager &config_manager, const std::string &shape_name, const json &config);
 };
 } // namespace SPH
 #endif // CONSTRAINT_BUILDER_H

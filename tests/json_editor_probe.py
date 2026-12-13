@@ -16,7 +16,7 @@ from sphinxsim.ui.workbench.document import WorkbenchDocument
 app = QtWidgets.QApplication([])
 workspace = Path(sys.argv[1]).resolve()
 workspace.mkdir(parents=True, exist_ok=True)
-source = (ROOT / "tests/test_simulation/test_2d_simulation/data/column_collapse.json").read_text(encoding="utf-8")
+source = (ROOT / "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json").read_text(encoding="utf-8")
 payload = json.loads(source)
 payload["gravity"] = [0.0, -9.8]
 payload["fluid_boundary_conditions"] = []

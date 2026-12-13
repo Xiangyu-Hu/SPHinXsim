@@ -2,9 +2,12 @@
 
 #include "base_body.hpp"
 #include "base_particles.hpp"
+#include "constraint_builder.h"
 #include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "predefined_bodies.h"
+#include "simbody_system.h"
+#include "solid_constraint.hpp"
 #include "sph_simulation.h"
 #include "sph_system.hpp"
 #include "structure_surface_motion.h"
@@ -26,6 +29,7 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     auto &update_average_velocity = main_methods.addParticleDynamicsGroup();
     auto &elastic_correction_matrix = main_methods.addParticleDynamicsGroup();
     auto &solid_relaxation_1st_half = main_methods.addParticleDynamicsGroup();
+    auto &constraints = main_methods.addParticleDynamicsGroup();
     auto &solid_relaxation_2nd_half = main_methods.addParticleDynamicsGroup();
     auto &elastic_normal_direction = main_methods.addParticleDynamicsGroup();
 
@@ -50,6 +54,13 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
                 config_manager, solid_relaxation_1st_half, main_methods, inner_relation);
             solid_body.getBaseParticles().addEvolvingVariable<Vecd>("Force"); // restart: read by time step
 
+            auto &body_constraints = ConstraintBuilder::addFixedConstraintIfPresent(
+                config_manager, main_methods, solid_body);
+            if (body_constraints.hasDynamics())
+            {
+                constraints.add(body_constraints);
+            }
+
             solid_relaxation_2nd_half.add(
                 &main_methods.template addInteractionDynamicsOneLevel<
                     StructureIntegration2ndHalf>(inner_relation));
@@ -70,7 +81,12 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     if (initialize_displacement.hasDynamics())
     {
         auto &solid_relaxation = main_methods.addParticleDynamicsGroup();
-        solid_relaxation.add(&solid_relaxation_1st_half).add(&solid_relaxation_2nd_half);
+        solid_relaxation.add(&solid_relaxation_1st_half);
+        if (constraints.hasDynamics())
+        {
+            solid_relaxation.add(&constraints);
+        }
+        solid_relaxation.add(&solid_relaxation_2nd_half);
 
         auto &initialization_pipeline = sim.getInitializationPipeline();
         initialization_pipeline.insert_hook(
@@ -103,6 +119,82 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
                 { elastic_normal_direction.exec(); });
         }
     }
+}
+//=================================================================================================//
+void SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(
+    SPHSimulation &sim, MainMethods &main_methods)
+{
+    auto &sph_system = sim.getSPHSystem();
+    auto &config_manager = sim.getConfigManager();
+    auto &solid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("SolidBodiesConfig");
+
+    bool has_simbody_constraint = false;
+    for (const auto &solid_config : solid_bodies_config)
+    {
+        std::string body_name = solid_config->name_;
+        if (config_manager.hasEntity<SimbodyConstraintConfig>(body_name))
+            has_simbody_constraint = true;
+    }
+
+    if (!has_simbody_constraint)
+    {
+        return;
+    }
+
+    TimeStepper &time_stepper = sim.getSPHSolver().getTimeStepper();
+    StagePipeline<SimulationHookPoint> &simulation_pipeline = sim.getSimulationPipeline();
+
+    auto &simbody_system = sph_system.getSimbodySystem();
+    for (const auto &solid_config : solid_bodies_config)
+    {
+        std::string body_name = solid_config->name_;
+        if (config_manager.hasEntity<SimbodyConstraintConfig>(body_name))
+        {
+            RealBody &real_body = sph_system.getBodyByName<RealBody>(body_name);
+            ConstraintBuilder::buildSimbodyMobilizedBody(
+                config_manager, simbody_system, real_body);
+        }
+    }
+    simbody_system.initializeStateForIntegrator();
+    simbody_system.checkInitialSimbodyState();
+
+    auto &restart_config = config_manager.getEntity<RestartConfig>("RestartConfig");
+
+    simulation_pipeline.insert_hook(
+        SimulationHookPoint::ExtraOutput, [&]()
+        { 
+                        UnsignedInt iteration_step = time_stepper.getIterationStep();
+                        if (iteration_step % restart_config.save_interval_ == 0)
+                        {
+                            simbody_system.writeStateToXml(iteration_step);
+                        } });
+
+    if (restart_config.restore_step_ != 0)
+    {
+        simbody_system.readStateFromXml(restart_config.restore_step_);
+    }
+
+    auto &simbody_constraints = main_methods.addParticleDynamicsGroup();
+    StdVec<SolidBodyPartForSimbodyCK *> all_constrained_body_parts =
+        config_manager.entitiesWith<SolidBodyPartForSimbodyCK>();
+    for (auto &body_part : all_constrained_body_parts)
+    {
+        simbody_constraints.add(
+            &main_methods.template addStateDynamics<
+                solid_dynamics::ConstraintBodyPartBySimBodyCK>(*body_part, simbody_system));
+    }
+
+    simulation_pipeline.insert_hook(
+        SimulationHookPoint::PositionConstraint, [&]()
+        {
+                // (A) move the mobilized body to the target state at the current physical time
+                Real t_target = time_stepper.getPhysicalTime();
+                if (t_target > simbody_system.getSimbodySystemTime())
+                {
+                    simbody_system.stepSimbodySystemTo(t_target);
+                }
+                // (B) carry out the constraint
+                simbody_constraints.exec(); });
 }
 //=================================================================================================//
 } // namespace SPH

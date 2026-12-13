@@ -281,7 +281,11 @@ class TestSTLGeometryOverrides:
             if shape["name"] == body_name
         )
         assert shape["file_name"] == "milling.stl"
-        assert shape["translation"] == [0.0, 0.0, 0.0]
+        assert shape["transform"] == {
+            "translation": [0.0, 0.0, 0.0],
+            "rotation_angle": 0.0,
+            "rotation_axis": [0.0, 0.0, 1.0],
+        }
         assert shape["scale"] == pytest.approx(1.0)
         assert "system_domain" not in updated["geometries"]
 

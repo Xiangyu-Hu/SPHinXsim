@@ -137,6 +137,16 @@ Design rule:
 - Live/replay updates should reuse particle, time-overlay, and scalar-bar actors:
   update particle inputs and labels in place, rendering once per frame batch.
   Remove scalar bars only when field coloring is disabled or unavailable.
+- Animation exports share the results frame collector: order solver snapshots
+  by each body's VTP TimeValue, align by frame index, and hold the last frame
+  of shorter body sequences. Exclude relaxation snapshots.
+- In Cycles preview exports, `surface:<body>` controls geometry independently
+  of particles: surface visibility defaults to false when particles are shown.
+  Do not treat a hidden surface as a hidden particle body. Exercise this with a
+  real Blender render and check scene contents and pixels, not just file output.
+- Reused off-screen VTK plotters need an explicit render after updating frame
+  actors and before each subsequent screenshot. Test image changes, not just
+  screenshot calls; video-only temporary PNGs must not be reported as saved.
 - `ParticleVisibility` keeps each body's visibility, representation, opacity,
   field, and clipping across replacement actors and frame updates in the same
   scene; a new scene resets these choices. Palette and rescale settings are
@@ -232,8 +242,8 @@ Guidelines:
 Use fixed semantic color constants in `preview.py` for element classes (fluid, solid, continuum, region, observer, constraint, etc.).
 
 ## Body constraints rendering pattern
-For each `config.body_constraints` item:
-- Build label with `body_constraint_label(...)`.
+For each constraint nested under `continuum_bodies` or `solid_bodies` (and applicable project `extra_constraints`):
+- Build labels with `body_constraint_label(...)`, passing the owning body name for nested constraints.
 - If constraint has a valid `region` referencing an oriented box:
   - render region overlay (wireframe style, constraint color).
   - place label at overlay center.

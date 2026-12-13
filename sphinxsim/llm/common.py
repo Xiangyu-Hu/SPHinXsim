@@ -85,7 +85,7 @@ BODY_TYPE_RULES: str = (
     "0 <= dilatancy_angle <= friction_angle. "
     "(7) observers[].variable.real_type must be a plain string such as 'Pressure', never a list. "
     "(8) If the user mentions an STL file or .stl path, represent that geometry as a "
-    "triangle_mesh shape with file_name, translation, and scale. "
+    "triangle_mesh shape with file_name, transform, and scale. "
     "(9) Return ONLY the JSON object - no markdown fences, no comments, no extra keys. "
     "(10) For plastic_continuum, preserve an explicitly supplied sound_speed. When it is "
     "omitted, runtime calculates sqrt(youngs_modulus / (3 * density * (1 - 2 * poisson_ratio))). "
@@ -212,40 +212,45 @@ def example_config(description: str) -> Dict[str, Any]:
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "dambreak.json"
+        / "cases"
+        / "dambreak"
+        / "config.json"
     )
     fluid_3d_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_3d_simulation"
-        / "data"
-        / "dambreak.json"
+        / "cases"
+        / "dambreak"
+        / "config.json"
     )
     solid_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "milling.json"
+        / "cases"
+        / "milling"
+        / "config.json"
     )
     plastic_continuum_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_2d_simulation"
-        / "data"
-        / "column_collapse.json"
+        / "cases"
+        / "column_collapse"
+        / "config.json"
     )
     plastic_continuum_3d_fixture = (
         project_root
         / "tests"
         / "test_simulation"
         / "test_3d_simulation"
-        / "data"
-        / "repose_angle.json"
+        / "cases"
+        / "repose_angle"
+        / "config.json"
     )
     desc = _description_without_stl_paths(description).lower()
     is_3d_like = bool(THREE_D_KEYWORDS.search(desc))
@@ -603,7 +608,11 @@ def _triangle_mesh_shape(
         "file_name": file_name,
     }
     if include_default_transform:
-        shape["translation"] = [0.0, 0.0, 0.0]
+        shape["transform"] = {
+            "translation": [0.0, 0.0, 0.0],
+            "rotation_angle": 0.0,
+            "rotation_axis": [0.0, 0.0, 1.0],
+        }
         shape["scale"] = 1.0
     return shape
 
@@ -762,7 +771,7 @@ _SHAPE_FIELDS_BY_TYPE = {
         "primitive",
         "_description",
     },
-    "triangle_mesh": {"name", "type", "file_name", "translation", "scale"},
+    "triangle_mesh": {"name", "type", "file_name", "transform", "scale"},
 }
 
 
@@ -797,7 +806,7 @@ def sanitize_config_dict(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "continuum_bodies",
         "observers",
         "fluid_boundary_conditions",
-        "body_constraints",
+        "extra_constraints",
         "extra_state_recording",
         "initial_conditions",
     ):
@@ -895,7 +904,7 @@ def sanitize_config_dict(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(entry, dict):
             entry["body_name"] = _canonical_body_name(entry.get("body_name"))
 
-    for entry in updated.get("body_constraints", []):
+    for entry in updated.get("extra_constraints", []):
         if isinstance(entry, dict):
             entry["body_name"] = _canonical_body_name(entry.get("body_name"))
 
@@ -1094,8 +1103,13 @@ def apply_shape_rename(config_dict: Dict[str, Any], old_name: str, new_name: str
 
     for section in ("fluid_bodies", "continuum_bodies", "solid_bodies"):
         for body in updated.get(section, []):
-            if isinstance(body, dict) and body.get("name") == old_name:
+            if not isinstance(body, dict):
+                continue
+            if body.get("name") == old_name:
                 body["name"] = new_name
+            for constraint in body.get("constraints", []):
+                if isinstance(constraint, dict) and constraint.get("shape") == old_name:
+                    constraint["shape"] = new_name
 
     for body in updated.get("particle_generation", {}).get("bodies", []):
         if isinstance(body, dict) and body.get("name") == old_name:
@@ -1112,7 +1126,7 @@ def apply_shape_rename(config_dict: Dict[str, Any], old_name: str, new_name: str
         if isinstance(bc, dict) and bc.get("body_name") == old_name:
             bc["body_name"] = new_name
 
-    for constraint in updated.get("body_constraints", []):
+    for constraint in updated.get("extra_constraints", []):
         if isinstance(constraint, dict) and constraint.get("body_name") == old_name:
             constraint["body_name"] = new_name
 

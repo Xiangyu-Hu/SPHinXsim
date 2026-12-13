@@ -10,12 +10,32 @@ from pydantic import ValidationError
 from sphinxsim.config.schemas import (
     DomainConfig, LogLevel, MultiPolygonEntryConfig, PrimitiveConfig,
     ReducedQuantityRecordingConfig, RelaxationBodyConfig, SimulationConfig,
+    TransformConfig, parse_angle_expression,
 )
 
 
 def _submerged_cylinder_data():
-    path = Path(__file__).parent / "test_simulation/test_2d_simulation/data/submerged_cylinder.json"
+    path = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/submerged_cylinder/config.json"
     return json.loads(path.read_text())
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("pi", math.pi),
+        ("pi/2", math.pi / 2),
+        ("-pi/4", -math.pi / 4),
+        ("3*pi/4", 3 * math.pi / 4),
+        ("π/2", math.pi / 2),
+    ],
+)
+def test_transform_accepts_pi_angle_expressions(expression, expected):
+    transform = TransformConfig.model_validate({
+        "translation": [0.0, 0.0],
+        "rotation_angle": expression,
+    })
+    assert transform.rotation_angle == expression
+    assert parse_angle_expression(transform.rotation_angle) == pytest.approx(expected)
 
 
 def test_circle_primitive_and_references_round_trip():
@@ -61,7 +81,7 @@ def test_circle_primitive_reference_must_exist_and_match_type(reference):
 
 
 def test_circle_primitive_is_not_supported_in_3d():
-    path = Path(__file__).parent / "test_simulation/test_3d_simulation/data/dambreak.json"
+    path = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/dambreak/config.json"
     data = json.loads(path.read_text())
     data["geometries"]["primitives"] = [
         {"name": "C", "type": "circle", "center": [0, 0], "radius": 1, "resolution": 32}
@@ -690,6 +710,11 @@ class TestSimulationConfig:
                     "name": "TetraBody",
                     "type": "triangle_mesh",
                     "file_name": "tetra.stl",
+                    "transform": {
+                        "translation": [0.1, 0.2, 0.3],
+                        "rotation_angle": 0.0,
+                        "rotation_axis": [0.0, 0.0, 1.0],
+                    },
                 },
                 {
                     "name": "WallBoundary",
@@ -729,9 +754,11 @@ class TestSimulationConfig:
         triangle_mesh = cfg.geometries.shapes[0]
         assert triangle_mesh.type.value == "triangle_mesh"
         assert triangle_mesh.file_name == "tetra.stl"
+        assert triangle_mesh.transform is not None
+        assert triangle_mesh.transform.translation == [0.1, 0.2, 0.3]
 
     def test_3d_dambreak_fixture_uses_supported_shapes(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -759,7 +786,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_3d_repose_angle_fixture_uses_plastic_continuum(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/repose_angle.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/repose_angle/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -770,7 +797,7 @@ class TestSimulationConfig:
         assert all(shape.type.value != "multipolygon" for shape in cfg.geometries.shapes)
 
     def test_3d_config_rejects_multipolygon_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["geometries"]["shapes"][0] = {
             "name": "WaterBody",
@@ -1012,7 +1039,7 @@ class TestSimulationConfig:
             )
 
     def test_particle_generation_box_shape_inserts_reject_non_box_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["box_shape_inserts"] = ["WallBoundary"]
 
@@ -1020,7 +1047,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_particle_generation_cylinder_shape_inserts_accept_existing_cylinder_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
 
         cfg = SimulationConfig.model_validate(data)
@@ -1028,7 +1055,7 @@ class TestSimulationConfig:
         assert cfg.particle_generation.bodies[0].cylinder_shape_inserts == ["EmitterCylinder"]
 
     def test_particle_generation_cylinder_shape_inserts_reject_unknown_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["cylinder_shape_inserts"] = ["MissingShape"]
 
@@ -1036,7 +1063,7 @@ class TestSimulationConfig:
             SimulationConfig.model_validate(data)
 
     def test_particle_generation_cylinder_shape_inserts_reject_non_cylinder_shape(self):
-        data_path = Path("tests/test_simulation/test_3d_simulation/data/dambreak.json")
+        data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")
         data = json.loads(data_path.read_text())
         data["particle_generation"]["bodies"][0]["cylinder_shape_inserts"] = ["WallInnerBox"]
 
@@ -1068,23 +1095,60 @@ class TestSimulationConfig:
 
     def test_body_constraint_region_requires_existing_oriented_box(self):
         cfg = _make_minimal_fluid_config(
-            body_constraints=[
+            solid_bodies=[
                 {
-                    "body_name": "WallBoundary",
-                    "type": "fixed",
-                    "region": "Inlet",
+                    "name": "WallBoundary",
+                    "is_moving": True,
+                    "material": {"type": "rigid_body"},
+                    "constraints": [{"type": "fixed", "region": "Inlet"}],
                 }
             ]
         )
-        assert cfg.body_constraints[0].region == "Inlet"
+        assert cfg.solid_bodies[0].constraints[0].region == "Inlet"
 
         with pytest.raises(ValidationError, match="existing oriented box"):
             _make_minimal_fluid_config(
-                body_constraints=[
+                solid_bodies=[
                     {
-                        "body_name": "WallBoundary",
-                        "type": "fixed",
-                        "region": "WallBoundary",
+                        "name": "WallBoundary",
+                        "is_moving": True,
+                        "material": {"type": "rigid_body"},
+                        "constraints": [{"type": "fixed", "region": "WallBoundary"}],
+                    }
+                ]
+            )
+
+    def test_project_constraint_uses_extra_constraints(self):
+        cfg = _make_minimal_fluid_config(
+            solid_bodies=[
+                {
+                    "name": "WallBoundary",
+                    "is_moving": True,
+                    "material": {"type": "rigid_body"},
+                }
+            ],
+            extra_constraints=[
+                {
+                    "body_name": "WallBoundary",
+                    "type": "kinematic_controlled",
+                    "velocity": [0.0, 0.0],
+                }
+            ],
+        )
+
+        assert cfg.extra_constraints[0].body_name == "WallBoundary"
+        assert cfg.extra_constraints[0].type.value == "kinematic_controlled"
+
+    def test_body_constraint_does_not_accept_redundant_body_name(self):
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+            _make_minimal_fluid_config(
+                solid_bodies=[
+                    {
+                        "name": "WallBoundary",
+                        "material": {"type": "rigid_body"},
+                        "constraints": [
+                            {"body_name": "WallBoundary", "type": "fixed"}
+                        ],
                     }
                 ]
             )
@@ -1144,8 +1208,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "filling_tank.json"
+            / "cases"
+            / "filling_tank"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1172,8 +1237,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "two_phase_dambreak.json"
+            / "cases"
+            / "two_phase_dambreak"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1482,8 +1548,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "column_collapse.json"
+            / "cases"
+            / "column_collapse"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1494,9 +1561,9 @@ class TestSimulationConfig:
         assert material.cohesion is not None
         assert material.dilatancy_angle is not None
 
-    def test_plastic_continuum_converts_degree_angles_to_radians(self):
-        with pytest.warns(UserWarning, match="Corrected friction_angle from 30 degrees"):
-            cfg = _make_minimal_continuum_config(
+    def test_plastic_continuum_rejects_degree_value_in_radian_field(self):
+        with pytest.raises(ValidationError, match="friction_angle in radians"):
+            _make_minimal_continuum_config(
                 continuum_bodies=[
                     {
                         "name": "ContinuumBody",
@@ -1510,11 +1577,26 @@ class TestSimulationConfig:
                     }
                 ]
             )
+
+    def test_plastic_continuum_accepts_pi_angle_expression(self):
+        cfg = _make_minimal_continuum_config(
+            continuum_bodies=[
+                {
+                    "name": "ContinuumBody",
+                    "material": {
+                        "type": "plastic_continuum",
+                        "density": 1000.0,
+                        "youngs_modulus": 1.0e6,
+                        "poisson_ratio": 0.3,
+                        "friction_angle": "pi/6",
+                        "dilatancy_angle": "pi/12",
+                    },
+                }
+            ]
+        )
         material = cfg.continuum_bodies[0].material
-        assert material.type.value == "plastic_continuum"
-        assert material.friction_angle == pytest.approx(math.pi / 6)
-        assert material.cohesion is None
-        assert material.dilatancy_angle is None
+        assert material.friction_angle == "pi/6"
+        assert material.dilatancy_angle == "pi/12"
 
     def test_plastic_continuum_accepts_optional_sound_speed_override(self):
         material = {
@@ -1557,7 +1639,7 @@ class TestSimulationConfig:
                 continuum_bodies=[{"name": "ContinuumBody", "material": material}]
             )
 
-    def test_plastic_continuum_converts_dilatancy_degrees(self):
+    def test_plastic_continuum_rejects_degree_values(self):
         material = {
             "type": "plastic_continuum",
             "density": 1000.0,
@@ -1566,13 +1648,10 @@ class TestSimulationConfig:
             "friction_angle": 30.0,
             "dilatancy_angle": 10.0,
         }
-        with pytest.warns(UserWarning) as caught:
-            cfg = _make_minimal_continuum_config(
+        with pytest.raises(ValidationError, match="friction_angle in radians"):
+            _make_minimal_continuum_config(
                 continuum_bodies=[{"name": "ContinuumBody", "material": material}]
             )
-        assert len(caught) == 2
-        assert cfg.continuum_bodies[0].material.friction_angle == pytest.approx(math.pi / 6)
-        assert cfg.continuum_bodies[0].material.dilatancy_angle == pytest.approx(math.radians(10))
 
     def test_plastic_continuum_requires_friction_angle(self):
         with pytest.raises(ValidationError, match="plastic_continuum requires"):
@@ -1627,8 +1706,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "heat_transfer.json"
+            / "cases"
+            / "heat_transfer"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1656,8 +1736,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         cfg = SimulationConfig.model_validate(payload)
@@ -1674,8 +1755,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         payload["fluid_boundary_conditions"][0]["mass_fractions"] = [0.6, 0.3, 0.2]
@@ -1688,8 +1770,9 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_2d_simulation"
-            / "data"
-            / "t_junction.json"
+            / "cases"
+            / "t_junction"
+            / "config.json"
         )
         payload = json.loads(fixture_path.read_text())
         payload["fluid_boundary_conditions"][0]["mass_fractions"] = [1.2, -0.1, -0.1]
@@ -1871,11 +1954,12 @@ class TestSimulationConfig:
             Path(__file__).parent
             / "test_simulation"
             / "test_3d_simulation"
-            / "data"
-            / "fuel_tank.json"
+            / "cases"
+            / "fuel_tank"
+            / "config.json"
         )
         cfg = SimulationConfig.model_validate(json.loads(fixture_path.read_text()))
 
         assert cfg.solid_bodies[0].is_moving is True
-        assert cfg.body_constraints[0].mobilized_body == "pin"
-        assert cfg.body_constraints[0].velocity is None
+        assert cfg.solid_bodies[0].constraints[0].mobilized_body == "pin"
+        assert cfg.solid_bodies[0].constraints[0].velocity is None

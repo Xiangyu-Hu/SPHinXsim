@@ -70,9 +70,9 @@ class ProjectInputTests(unittest.TestCase):
         from sphinxsim.operations import Operations
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data"
-            for name in ("milling.json", "milling_tool.dat"):
-                (root / name).write_bytes((source / name).read_bytes())
+            source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/milling"
+            for name, target in (("config.json", "milling.json"), ("milling_tool.dat", "milling_tool.dat")):
+                (root / target).write_bytes((source / name).read_bytes())
             snapshot = Operations(root).call("project_inspect", {"config_file": "milling.json"})
             resource = next(item for item in snapshot["files"] if item["path"] == "milling_tool.dat")
             self.assertEqual(resource["sha256"], hashlib.sha256((root / "milling_tool.dat").read_bytes()).hexdigest())

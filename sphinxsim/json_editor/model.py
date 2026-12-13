@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 
+
 _MISSING = object()
 
 
@@ -38,7 +39,12 @@ def parse_field_value(original: Any, raw: Any, path: tuple = ()) -> Any:
     if isinstance(original, int):
         return int(raw)
     if isinstance(original, float):
-        return float(raw)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            if path and path[-1] in ("rotation_angle", "friction_angle", "dilatancy_angle"):
+                return str(raw)
+            raise
     if original is None:
         return json.loads(raw)
     if isinstance(original, (dict, list)):

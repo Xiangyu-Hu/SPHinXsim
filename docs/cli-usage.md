@@ -205,8 +205,8 @@ sphinxsim results case.json --output-dir runs/collapse_01 \
 ### Example 3: Continuum Dynamics (Soil Column Collapse)
 
 ```bash
-sphinxsim validate tests/test_simulation/test_2d_simulation/data/column_collapse.json
-sphinxsim run tests/test_simulation/test_2d_simulation/data/column_collapse.json --output-dir runs/soil
+sphinxsim validate tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json
+sphinxsim run tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json --output-dir runs/soil
 ```
 
 ---

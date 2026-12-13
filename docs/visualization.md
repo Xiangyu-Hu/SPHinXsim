@@ -16,8 +16,9 @@ SPHinXsim provides complementary visualization layers:
   ```
   (`PySide6` and `qtpy` are installed with base `sphinxsim`.)
 * **Headless results without Qt**: Install the `results` extra (`vtk`, `manifold3d`).
+* **Animation video encoding (`--video FILE`)**: Install `ffmpeg` and ensure it is on `PATH`, or pass `--ffmpeg /path/to/ffmpeg`. This is required for both VTK and Blender Cycles MP4 output. PNG-only output remains available with `--sequence-dir DIR` and does not require `ffmpeg`.
 * **Compiled C++ bindings (`_sphinxsys_core_2d` / `_sphinxsys_core_3d`)**: Required for `buildGeometries()` and `generateParticles()`.
-* **Blender Cycles rendering (`--renderer cycles`)**: Install [Blender](https://www.blender.org/) 3.6 LTS or 4.x+ and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`, or pass `--blender PATH`). GPU backends (`OPTIX`, `CUDA`, `HIP`, `ONEAPI`, `METAL`) and OpenImageDenoise (`OIDN`) are probed automatically with CPU fallback.
+* **Blender Cycles rendering (`--renderer cycles`)**: Install [Blender](https://www.blender.org/) 3.6 LTS or later and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`, or pass `--blender PATH`). `SPHINXSIM_CYCLES_DEVICE=AUTO` is the default: Blender 5+ automatically probes and uses a compatible GPU; older Blender releases default to CPU. Set it to `GPU` to force probing or `CPU` to disable GPU use. If a render-device or denoiser backend fails, the worker retries once on CPU without denoising.
 * **Portable Cycles bundle export (`--save-bundle DIR`)**: Works with base `sphinxsim` alone—no Blender or PyVista installation required.
 
 ---
@@ -309,14 +310,37 @@ sphinxsim results case.json --output-dir runs/run_01 \
   --renderer cycles --fluid-surface --transparent-bg \
   --screenshot dam_break_water.png --save-blend dam_break.blend
 
-# Render all solver snapshots as an animation frame sequence
+# Render all solver snapshots as an animation frame sequence (VTK or Cycles)
 sphinxsim results case.json --output-dir runs/run_01 \
-  --renderer cycles --frame all --screenshot renders/sequence
+  --renderer vtk --frame all --screenshot renders/sequence
+
+# Fast interactive-quality animation using VTK/PyVista (requires ffmpeg)
+sphinxsim results config.json --output-dir run_01 --renderer vtk \
+  --video animation-vtk.mp4 --fps 30
+
+# High-quality ray-traced animation using Blender Cycles (requires Blender + ffmpeg)
+sphinxsim results config.json --output-dir run_01 --renderer cycles \
+  --video animation-cycles.mp4 --fps 30
+
+# Keep the PNG sequence as well as the encoded video
+sphinxsim results config.json --output-dir run_01 --renderer cycles \
+  --frame all --sequence-dir rendered_frames --video animation.mp4
 
 # Export a portable scene bundle on a headless cluster (no Blender required)
 sphinxsim results case.json --output-dir runs/run_01 \
   --save-bundle ./cycles_bundle --color-by Pressure
 ```
+
+For both renderers, solver snapshots are ordered by each body's VTP
+`TimeValue` and aligned by frame index. A body with fewer frames holds its last
+frame for the remainder of the sequence; relaxation snapshots are excluded.
+`--frame all --screenshot` writes a directory of PNGs (a `.png` suffix is
+removed from the directory name). Video-only rendering uses temporary PNGs,
+which are deleted after encoding; add `--sequence-dir` to retain them.
+
+Multi-frame Cycles animation renders have no process timeout. The 900-second
+timeout remains for single-frame Cycles renders so a stalled individual image
+does not wait indefinitely.
 
 ### Cycles Visual Parity
 

@@ -26,12 +26,22 @@
     "global_resolution": {
       "particle_spacing": 0.005
     },
+    "primitives": [
+      {
+        "name": "EmitterBox",
+        "type": "box",
+        "half_size": [0.01245, 0.0172],
+        "transform": {
+          "translation": [-0.1679, 0.39255],
+          "rotation_angle": -1.57079632679
+        }
+      }
+    ],
     "shapes": [
       {
         "name": "AluminumBody",
-        "type": "bounding_box",
-        "lower_bound": [-0.1851, 0.3801],
-        "upper_bound": [-0.1507, 0.4050]
+        "type": "box",
+        "primitive": "EmitterBox"
       },
       {
         "name": "WallBoundary",
@@ -72,11 +82,7 @@
       {
         "name": "Emitter",
         "type": "region",
-        "half_size": [0.01245, 0.0172],
-        "transform": {
-          "translation": [-0.1679, 0.39255],
-          "rotation_angle": -1.57079632679
-        }
+        "primitive": "EmitterBox"
       },
       {
         "name": "Disposer",
@@ -95,16 +101,16 @@
       {
         "name": "AirLeftPressure",
         "type": "boundary",
-        "center": [-0.225, 0.38],
+        "center": [-0.225, 0.39],
         "normal": [1.0, 0.0],
-        "radius": 0.01
+        "radius": 0.02
       },
       {
         "name": "AirRightPressure",
         "type": "boundary",
-        "center": [-0.110, 0.38],
+        "center": [-0.110, 0.39],
         "normal": [-1.0, 0.0],
-        "radius": 0.01
+        "radius": 0.02
       },
       {
         "name": "AirRiserPressure",

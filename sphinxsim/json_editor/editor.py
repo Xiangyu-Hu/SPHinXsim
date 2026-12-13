@@ -244,12 +244,13 @@ def _config_spatial_dim(config: SimulationConfig) -> int:
     if config.gravity is not None:
         return len(config.gravity)
 
-    for constraint in config.body_constraints:
-        if constraint.type.value == "simbody":
-            if (constraint.mobilized_body or "").lower() == "planar":
-                return 2
-            if constraint.velocity is not None:
-                return len(constraint.velocity)
+    for body in (*config.continuum_bodies, *config.solid_bodies):
+        for constraint in body.constraints:
+            if constraint.type.value == "simbody":
+                if (constraint.mobilized_body or "").lower() == "planar":
+                    return 2
+                if constraint.velocity is not None:
+                    return len(constraint.velocity)
 
     for shape in geo.shapes:
         for vec in (shape.lower_bound, shape.upper_bound, shape.half_size):
@@ -411,14 +412,21 @@ def _new_json_editor_list_item(
                 "wall_bounding": {},
             }.get(variant or "emitter", {}),
         },
-        ("body_constraints",): {
-            "body_name": "",
+        ("continuum_bodies", "constraints"): {
+            "type": "fixed",
+        },
+        ("solid_bodies", "constraints"): {
             "type": variant or "fixed",
             **(
                 {"mobilized_body": "pin", "angular_velocity": 0.0}
                 if variant == "simbody"
                 else {}
             ),
+        },
+        ("extra_constraints",): {
+            "body_name": "",
+            "type": "kinematic_controlled",
+            "velocity": vector,
         },
         ("initial_conditions",): {
             "body_name": "",

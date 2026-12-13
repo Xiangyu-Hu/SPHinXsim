@@ -1,6 +1,7 @@
 #include "continuum_dynamics_builder.h"
 
 #include "base_body.hpp"
+#include "constraint_builder.h"
 #include "continuum_dynamics_variable_ck.hpp"
 #include "density_regularization.hpp"
 #include "fluid_time_step_ck.hpp"
@@ -193,6 +194,36 @@ void ContinuumDynamicsBuilder::buildStressDiffusionIfPresent(
             SimulationHookPoint::BeforeMainPhysicalTimeStep, [&]()
             {   Real dt = time_stepper.getGlobalTimeStepSize();
                 stress_diffusion.exec(dt); });
+    }
+}
+//=================================================================================================//
+void ContinuumDynamicsBuilder::buildConstraintsIfPresent(
+    SPHSimulation &sim, MainMethods &main_methods)
+{
+    auto &sph_system = sim.getSPHSystem();
+    auto &config_manager = sim.getConfigManager();
+    auto &continuum_bodies_config = config_manager.getEntity<SPHBodiesConfig>(
+        "ContinuumBodiesConfig");
+    auto &constraints = main_methods.addParticleDynamicsGroup();
+
+    for (const auto &cb : continuum_bodies_config)
+    {
+        std::string body_name = cb->name_;
+        auto &continuum_body = sph_system.getBodyByName<RealBody>(body_name);
+        auto &body_constraints = ConstraintBuilder::addFixedConstraintIfPresent(
+            config_manager, main_methods, continuum_body);
+        if (body_constraints.hasDynamics())
+        {
+            constraints.add(body_constraints);
+        }
+    }
+
+    if (constraints.hasDynamics())
+    {
+        auto &simulation_pipeline = sim.getSimulationPipeline();
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::BoundaryCondition, [&]()
+            { constraints.exec(); });
     }
 }
 //=================================================================================================//

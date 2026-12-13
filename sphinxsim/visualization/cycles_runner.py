@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import glob
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from typing import Any
 
 from sphinxsim.runtime.export_vtp import hash_file
+from sphinxsim.visualization.animation import (
+    animation_frame_directory,
+    encode_video,
+    find_ffmpeg_executable,
+)
 from sphinxsim.visualization.cycles_export import (
     CyclesSceneState,
     export_cycles_scene_bundle,
@@ -43,32 +52,47 @@ def parse_resolution(spec: str | tuple[int, int] | None, default: tuple[int, int
     return w, h
 
 
+def _usable_blender_path(candidate: str | Path) -> Path | None:
+    """Resolve snap launchers to the executable inside the mounted snap."""
+    path = Path(candidate).expanduser()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        return None
+    resolved = path.resolve()
+    if resolved == Path("/usr/bin/snap") or Path("/snap/bin") in path.parents:
+        direct = Path("/snap/blender/current/blender")
+        if direct.is_file() and os.access(direct, os.X_OK):
+            return direct.resolve()
+    return resolved
+
+
 def find_blender_executable(explicit_path: str | Path | None = None) -> Path | None:
     """Locate a local ``blender`` binary via explicit path, env var, PATH, or standard install roots."""
     if explicit_path:
         candidate = Path(explicit_path).expanduser()
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate.resolve()
+        usable = _usable_blender_path(candidate)
+        if usable is not None:
+            return usable
         found = shutil.which(str(explicit_path))
-        if found:
-            return Path(found).resolve()
+        if found and (usable := _usable_blender_path(found)) is not None:
+            return usable
         raise FileNotFoundError(f"Specified Blender executable was not found or is not executable: {explicit_path}")
 
     env_exec = os.getenv("SPHINXSIM_BLENDER_EXECUTABLE", "").strip()
     if env_exec:
         env_path = Path(env_exec).expanduser()
-        if env_path.is_file() and os.access(env_path, os.X_OK):
-            return env_path.resolve()
+        usable = _usable_blender_path(env_path)
+        if usable is not None:
+            return usable
         found_env = shutil.which(env_exec)
-        if found_env:
-            return Path(found_env).resolve()
+        if found_env and (usable := _usable_blender_path(found_env)) is not None:
+            return usable
         raise FileNotFoundError(
             f"SPHINXSIM_BLENDER_EXECUTABLE={env_exec!r} does not point to an executable Blender binary"
         )
 
     on_path = shutil.which("blender")
-    if on_path:
-        return Path(on_path).resolve()
+    if on_path and (usable := _usable_blender_path(on_path)) is not None:
+        return usable
 
     platform_candidates = [
         "/Applications/Blender.app/Contents/MacOS/Blender",
@@ -76,9 +100,9 @@ def find_blender_executable(explicit_path: str | Path | None = None) -> Path | N
         *sorted(glob.glob(r"C:\Program Files\Blender Foundation\Blender*\blender.exe"), reverse=True),
     ]
     for item in platform_candidates:
-        p = Path(item)
-        if p.is_file() and os.access(p, os.X_OK):
-            return p.resolve()
+        usable = _usable_blender_path(item)
+        if usable is not None:
+            return usable
     return None
 
 
@@ -112,6 +136,28 @@ def blender_render_command(
     return cmd
 
 
+encode_cycles_video = encode_video
+
+
+def _read_process_stream(stream: Any, lines: "queue.Queue[str | None]") -> None:
+    try:
+        for line in iter(stream.readline, ""):
+            lines.put(line)
+    finally:
+        lines.put(None)
+        stream.close()
+
+
+def _cycles_progress_message(event: dict[str, Any]) -> str | None:
+    frame = int(event.get("frame", 0))
+    total = int(event.get("total_frames", 0))
+    if event.get("event") == "frame_started":
+        return f"🎨 Cycles rendering frame {frame}/{total}: {event.get('output', '')}"
+    if event.get("event") == "frame_finished":
+        return f"✅ Cycles rendered frame {frame}/{total}"
+    return None
+
+
 def run_blender_cycles(
     scene_file: str | Path,
     *,
@@ -120,9 +166,13 @@ def run_blender_cycles(
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
     apply_overlay: bool = True,
-    timeout_seconds: float = 900.0,
+    timeout_seconds: float | None = 900.0,
 ) -> dict[str, Any]:
-    """Invoke Blender headless subprocess on ``scene_file`` and apply optional 2D scientific overlays."""
+    """Invoke Blender headless and bound only single-frame renders by default.
+
+    Multi-frame sequence renders have no timeout because total duration is
+    inherently user- and scene-dependent.
+    """
     resolved_scene = Path(scene_file).resolve()
     blender_bin = find_blender_executable(blender_executable)
     if blender_bin is None:
@@ -140,6 +190,8 @@ def run_blender_cycles(
         )
 
     no_render = output_image is None and sequence_dir is None
+    if sequence_dir is not None and timeout_seconds == 900.0:
+        timeout_seconds = None
     cmd = blender_render_command(
         resolved_scene,
         blender_executable=blender_bin,
@@ -148,20 +200,69 @@ def run_blender_cycles(
         save_blend=save_blend,
         no_render=no_render,
     )
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         cmd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout_seconds,
-        check=False,
+        bufsize=1,
     )
-    if proc.returncode != 0:
-        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-        tail = "\n".join(combined.splitlines()[-25:])
-        raise RuntimeError(f"Blender Cycles worker exited with code {proc.returncode}:\n{tail}")
+    captured: list[str] = []
+    output_lines: queue.Queue[str | None] = queue.Queue()
+    readers = [
+        threading.Thread(
+            target=_read_process_stream,
+            args=(stream, output_lines),
+            daemon=True,
+        )
+        for stream in (proc.stdout, proc.stderr)
+        if stream is not None
+    ]
+    for reader in readers:
+        reader.start()
+    finished_streams = 0
+    started_at = time.monotonic()
+    while finished_streams < len(readers):
+        if timeout_seconds is not None and time.monotonic() - started_at > timeout_seconds:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise RuntimeError(f"Blender Cycles worker timed out after {timeout_seconds:g} seconds")
+        try:
+            line = output_lines.get(timeout=0.5)
+        except queue.Empty:
+            if proc.poll() is not None and all(not reader.is_alive() for reader in readers):
+                break
+            continue
+        if line is None:
+            finished_streams += 1
+            continue
+        captured.append(line)
+        if line.startswith("SPHINXSIM_CYCLES_PROGRESS:"):
+            try:
+                event = json.loads(line.split("SPHINXSIM_CYCLES_PROGRESS:", 1)[1])
+                message = _cycles_progress_message(event)
+                if message:
+                    print(message, flush=True)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
+    remaining_timeout = (
+        max(0.1, timeout_seconds - (time.monotonic() - started_at))
+        if timeout_seconds is not None
+        else None
+    )
+    return_code = proc.wait(timeout=remaining_timeout)
+    for reader in readers:
+        reader.join(timeout=0.1)
+    combined_output = "".join(captured)
+    if return_code != 0:
+        tail = "\n".join(combined_output.strip().splitlines()[-25:])
+        raise RuntimeError(f"Blender Cycles worker exited with code {return_code}:\n{tail}")
 
     worker_result: dict[str, Any] = {}
-    for line in reversed((proc.stdout or "").splitlines()):
+    for line in reversed(combined_output.splitlines()):
         if line.startswith("SPHINXSIM_CYCLES_RESULT:"):
             try:
                 worker_result = json.loads(line.split("SPHINXSIM_CYCLES_RESULT:", 1)[1])
@@ -201,6 +302,9 @@ def render_results_with_cycles(
     screenshot_path: str | Path | None = None,
     *,
     sequence_dir: str | Path | None = None,
+    video_path: str | Path | None = None,
+    fps: float = 30.0,
+    ffmpeg_executable: str | Path | None = None,
     save_bundle: str | Path | None = None,
     save_blend: str | Path | None = None,
     color_by: str | None = None,
@@ -220,6 +324,8 @@ def render_results_with_cycles(
     from sphinxsim.runtime.physics import check_config
     from sphinxsim.visualization.preview import ConfigVisualizer
 
+    if (video_path is not None or sequence_dir is not None) and frame.strip().lower() != "all":
+        frame = "all"
     resolved_config = Path(config_path).resolve()
     resolved_output = Path(output_dir).resolve()
     data_dir, _ = _resolve_run_data_dir(resolved_output)
@@ -251,15 +357,12 @@ def render_results_with_cycles(
         if frame.strip().lower() != "all" and not export_info["bodies_rendered"]:
             raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
 
-        needs_blender = screenshot_path is not None or sequence_dir is not None or save_blend is not None
-        out_img = screenshot_path
-        seq_out = sequence_dir
-        if frame.strip().lower() == "all" and seq_out is None and out_img is not None:
-            # When --frame all is combined with --screenshot dir_or_file, write sequence frames into a directory.
-            cand = Path(out_img)
-            seq_out = cand.parent / cand.stem if cand.suffix.lower() == ".png" else cand
-            out_img = None
-
+        needs_blender = (
+            screenshot_path is not None
+            or sequence_dir is not None
+            or video_path is not None
+            or save_blend is not None
+        )
         render_info: dict[str, Any] = {}
         if needs_blender:
             render_info = run_blender_cycles(
@@ -270,6 +373,16 @@ def render_results_with_cycles(
                 blender_executable=blender_executable,
                 apply_overlay=apply_overlay,
             )
+            if seq_out is not None:
+                rendered_files = render_info.get("rendered_files", [])
+                if len(rendered_files) != export_info["frames_exported"]:
+                    raise RuntimeError(
+                        f"Blender rendered {len(rendered_files)} of "
+                        f"{export_info['frames_exported']} expected animation frames"
+                    )
+                missing = [path for path in rendered_files if not Path(path).is_file()]
+                if missing:
+                    raise RuntimeError(f"Blender did not write expected animation frame: {missing[0]}")
 
         result: dict[str, Any] = {
             "renderer": "cycles",
@@ -300,12 +413,37 @@ def render_results_with_cycles(
             result["backend"] = render_info.get("backend", "CPU")
         if render_info.get("saved_blend"):
             result["saved_blend"] = render_info["saved_blend"]
+        if video_path is not None:
+            video_info = encode_video(
+                render_info.get("rendered_files", []),
+                video_path,
+                fps=fps,
+                ffmpeg_executable=ffmpeg_executable,
+            )
+            result["video"] = video_info
+            result["file"] = video_info["file"]
+            result["bytes"] = video_info["bytes"]
+            result["sha256"] = video_info["sha256"]
+            if sequence_dir is None:
+                result.pop("rendered_files", None)
         return result
 
-    if save_bundle is not None:
-        return _run_with_bundle(Path(save_bundle).resolve())
-    with tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_") as tmp:
-        return _run_with_bundle(Path(tmp))
+    out_img = screenshot_path
+    requested_sequence = sequence_dir
+    if frame.strip().lower() == "all" and requested_sequence is None and video_path is None and out_img is not None:
+        candidate = Path(out_img)
+        requested_sequence = candidate.parent / candidate.stem if candidate.suffix.lower() == ".png" else candidate
+        out_img = None
+    with ExitStack() as stack:
+        seq_out = (
+            stack.enter_context(animation_frame_directory(requested_sequence, video_path, ffmpeg_executable))
+            if requested_sequence is not None or video_path is not None else None
+        )
+        bundle_dir = (
+            Path(save_bundle).resolve() if save_bundle is not None
+            else Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_")))
+        )
+        return _run_with_bundle(bundle_dir)
 
 
 def render_preview_with_cycles(

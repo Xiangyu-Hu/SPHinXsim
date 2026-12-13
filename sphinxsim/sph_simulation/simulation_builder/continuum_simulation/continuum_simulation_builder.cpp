@@ -1,8 +1,10 @@
 #include "continuum_simulation_builder.h"
 
+#include "body_builder.h"
 #include "constraint_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
+#include "solid_dynamics_builder.h"
 #include "sph_simulation.h"
 #include "sph_solver.h"
 
@@ -24,8 +26,8 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     //----------------------------------------------------------------------
     //	Creating bodies with inital shape, materials and particles.
     //----------------------------------------------------------------------
-    buildContinuumBodies(sph_system, config_manager, config.at("continuum_bodies"));
-    buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
+    BodyBuilder::buildContinuumBodies(sph_system, config_manager, config.at("continuum_bodies"));
+    BodyBuilder::buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
     //----------------------------------------------------------------------
     // Define the main numerical methods used in the simulation.
     // Note that there may be data dependence on the sequence of constructions.
@@ -58,7 +60,9 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     //----------------------------------------------------------------------
     // Constraints carried at last due to possible third-party dependencies.
     //----------------------------------------------------------------------
-    ConstraintBuilder::buildConstraintsIfPresent(sim, main_methods, config);
+    ContinuumDynamicsBuilder::buildConstraintsIfPresent(sim, main_methods);
+    SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
+    ConstraintBuilder::buildExtraConstraintsIfPresent(sim, main_methods, config);
     buildExternalForceIfPresent(sim, main_methods, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
     //----------------------------------------------------------------------
@@ -124,7 +128,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
                 body_state_recorder.writeToFile();
                 std::exit(EXIT_FAILURE);
             }
-                        
+
             simulation_pipeline.run_hooks(SimulationHookPoint::BeforeMainPhysicalTimeStep);
             continuum_acoustic_step_1st_half.exec(dt);
             simulation_pipeline.run_hooks(SimulationHookPoint::BoundaryCondition);

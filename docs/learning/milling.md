@@ -91,24 +91,36 @@ example. The tool is moving, as indicated by its `is_moving` entry.
 
 ## Body constraints
 
-The prescribed movement of the milling tool and constraints on the working piece are defined in the `body_constraints` section of the JSON file. The parameters of the body constraints are defined as shown below:
+Constraints belong to the body they affect. The milling tool's Simbody constraint is nested in its `solid_bodies` entry, while the workpiece clamp is nested in its `continuum_bodies` entry:
 
 ```json
-  "body_constraints": [
-    {
-      "body_name": "MillingTool",
-      "type": "simbody",
-      "mobilized_body": "planar",
-      "velocity": [0.0, -0.03],
-      "angular_velocity": 2.0
-    },
-
-    {
-      "body_name": "ProcessingPiece",
-      "type": "fixed",
-      "region": "ClampingRegion"
-    }
-  ]
+"continuum_bodies": [
+  {
+    "name": "ProcessingPiece",
+    "material": {},
+    "constraints": [
+      {
+        "type": "fixed",
+        "region": "ClampingRegion"
+      }
+    ]
+  }
+],
+"solid_bodies": [
+  {
+    "name": "MillingTool",
+    "is_moving": true,
+    "material": {},
+    "constraints": [
+      {
+        "type": "simbody",
+        "mobilized_body": "planar",
+        "velocity": [0.0, -0.03],
+        "angular_velocity": 2.0
+      }
+    ]
+  }
+]
 ```
 
 Note that the milling tool is defined as a `simbody` type, which indicates that the rigid body dynamics of the milling tool will be simulated using the Simbody library. The `mobilized_body` entry is set to `planar`, which indicates that the milling tool will be constrained to move in a plane. The `velocity` and `angular_velocity` entries define the linear and angular velocities of the milling tool, respectively.

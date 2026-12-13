@@ -45,6 +45,7 @@ class SolidDynamicsBuilder
     // Builds stress relaxation, active strain, corrected configuration and the
     // surface-motion coupling for each composite_solid body.
     static void buildSolidsDynamicsIfPresentInFluid(SPHSimulation &sim, MainMethods &main_methods);
+    static void buildSimbodyConstraitsIfPresent(SPHSimulation &sim, MainMethods &main_methods);
 
   private:
     // pre_substep_hook, if given, runs once before every solid sub-step

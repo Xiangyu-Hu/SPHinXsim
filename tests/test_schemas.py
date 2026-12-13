@@ -1095,23 +1095,60 @@ class TestSimulationConfig:
 
     def test_body_constraint_region_requires_existing_oriented_box(self):
         cfg = _make_minimal_fluid_config(
-            body_constraints=[
+            solid_bodies=[
                 {
-                    "body_name": "WallBoundary",
-                    "type": "fixed",
-                    "region": "Inlet",
+                    "name": "WallBoundary",
+                    "is_moving": True,
+                    "material": {"type": "rigid_body"},
+                    "constraints": [{"type": "fixed", "region": "Inlet"}],
                 }
             ]
         )
-        assert cfg.body_constraints[0].region == "Inlet"
+        assert cfg.solid_bodies[0].constraints[0].region == "Inlet"
 
         with pytest.raises(ValidationError, match="existing oriented box"):
             _make_minimal_fluid_config(
-                body_constraints=[
+                solid_bodies=[
                     {
-                        "body_name": "WallBoundary",
-                        "type": "fixed",
-                        "region": "WallBoundary",
+                        "name": "WallBoundary",
+                        "is_moving": True,
+                        "material": {"type": "rigid_body"},
+                        "constraints": [{"type": "fixed", "region": "WallBoundary"}],
+                    }
+                ]
+            )
+
+    def test_project_constraint_uses_extra_constraints(self):
+        cfg = _make_minimal_fluid_config(
+            solid_bodies=[
+                {
+                    "name": "WallBoundary",
+                    "is_moving": True,
+                    "material": {"type": "rigid_body"},
+                }
+            ],
+            extra_constraints=[
+                {
+                    "body_name": "WallBoundary",
+                    "type": "kinematic_controlled",
+                    "velocity": [0.0, 0.0],
+                }
+            ],
+        )
+
+        assert cfg.extra_constraints[0].body_name == "WallBoundary"
+        assert cfg.extra_constraints[0].type.value == "kinematic_controlled"
+
+    def test_body_constraint_does_not_accept_redundant_body_name(self):
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+            _make_minimal_fluid_config(
+                solid_bodies=[
+                    {
+                        "name": "WallBoundary",
+                        "material": {"type": "rigid_body"},
+                        "constraints": [
+                            {"body_name": "WallBoundary", "type": "fixed"}
+                        ],
                     }
                 ]
             )
@@ -1924,5 +1961,5 @@ class TestSimulationConfig:
         cfg = SimulationConfig.model_validate(json.loads(fixture_path.read_text()))
 
         assert cfg.solid_bodies[0].is_moving is True
-        assert cfg.body_constraints[0].mobilized_body == "pin"
-        assert cfg.body_constraints[0].velocity is None
+        assert cfg.solid_bodies[0].constraints[0].mobilized_body == "pin"
+        assert cfg.solid_bodies[0].constraints[0].velocity is None

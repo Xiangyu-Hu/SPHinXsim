@@ -34,6 +34,7 @@
 
 #include "elastic_solid.hpp"
 #include "force_prior_ck.hpp"
+#include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "particle_method_container.h"
 #include "sph_simulation.h"
@@ -58,11 +59,20 @@ void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
             solid_body.Name() + "SaintVenantKirchhoffSolid"))
     {
         solid_relaxation_1st_half.add(
-            &main_methods.template addInteractionDynamicsWithUpdate<
-                StructureNumericalDamping, SaintVenantKirchhoffSolid>(inner_relation));
+            &main_methods.template addInteractionDynamicsOneLevel<
+                             StructureIntegration1stHalfPK2, SaintVenantKirchhoffSolid>(inner_relation)
+                 .template addGeneralPostInteraction<
+                     StructureNumericalDamping, WithUpdate, SaintVenantKirchhoffSolid>(inner_relation));
+        return;
+    }
+
+    if (config_manager.hasEntity<NeoHookeanSolid>(solid_body.Name() + "NeoHookeanSolid"))
+    {
         solid_relaxation_1st_half.add(
             &main_methods.template addInteractionDynamicsOneLevel<
-                StructureIntegration1stHalfPK2, SaintVenantKirchhoffSolid>(inner_relation));
+                             StructureIntegration1stHalf, NeoHookeanSolid, NoKernelCorrectionCK>(inner_relation)
+                 .template addGeneralPostInteraction<
+                     StructureNumericalDamping, WithUpdate, NeoHookeanSolid>(inner_relation));
         return;
     }
 

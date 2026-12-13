@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from sphinxsim.config.schemas import (
         BodyConstraintConfig,
+        ExtraConstraintConfig,
         FluidBoundaryConditionConfig,
         ObserverConfig,
         OrientedBoxConfig,
@@ -292,17 +293,17 @@ def observer_label(observer: "ObserverConfig") -> str:
     )
 
 
-def body_constraint_label(constraint: "BodyConstraintConfig") -> str:
-    """Return an annotation label for a body constraint definition.
+def body_constraint_label(
+    constraint: "BodyConstraintConfig | ExtraConstraintConfig", body_name: str | None = None
+) -> str:
+    """Return an annotation label for a body constraint definition."""
+    if body_name is None:
+        body_name = getattr(constraint, "body_name", "body")
+    parts = [f"Constraint → {body_name}", f"type={constraint.type.value}"]
 
-    Covers both ``fixed`` and ``simbody`` constraint types.  When a
-    ``region`` (oriented box name) is specified the label notes it; otherwise
-    the constraint applies to the entire body.
-    """
-    parts = [f"Constraint → {constraint.body_name}", f"type={constraint.type.value}"]
-
-    if constraint.region is not None:
-        parts.append(f"region={constraint.region}")
+    region = getattr(constraint, "region", None)
+    if region is not None:
+        parts.append(f"region={region}")
 
     if constraint.type.value == "simbody":
         if constraint.mobilized_body is not None:
@@ -440,9 +441,10 @@ def annotation_settings_rows(
         for constraint in getattr(particle_gen, "relaxation_constraints", ()) if particle_gen is not None else ():
             if constraint.oriented_box == ob.name:
                 rows.append(("Relaxation", f"{constraint.body_name}: {constraint.type}"))
-        for constraint in getattr(config, "body_constraints", ()):
-            if constraint.region == ob.name:
-                rows.append(("Constraint", f"{constraint.body_name}: {constraint.type.value}"))
+        for body in (*getattr(config, "continuum_bodies", ()), *getattr(config, "solid_bodies", ())):
+            for constraint in getattr(body, "constraints", ()):
+                if constraint.region == ob.name:
+                    rows.append(("Constraint", f"{body.name}: {constraint.type.value}"))
         for recording in getattr(config, "reduced_quantity_recording", ()):
             if recording.oriented_box == ob.name:
                 rows.append(("Recording", f"{recording.name}: {recording.quantity} ({recording.body})"))

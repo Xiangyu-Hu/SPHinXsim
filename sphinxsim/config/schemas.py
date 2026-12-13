@@ -125,6 +125,8 @@ class MaterialType(str, Enum):
     WEAKLY_COMPRESSIBLE_MULTI_SPECIES = "weakly_compressible_multi_species"
     WEAKLY_COMPRESSIBLE_MULTI_PHASE = "weakly_compressible_multi_phase"
     RIGID_BODY = "rigid_body"
+    SAINT_VENANT_KIRCHHOFF_SOLID = "saint_venant_kirchhoff_solid"
+    NEOHOOKEAN_SOLID = "neohookean_solid"
     J2_PLASTICITY = "j2_plasticity"
     PLASTIC_CONTINUUM = "plastic_continuum"
     GENERAL_CONTINUUM = "general_continuum"
@@ -142,6 +144,9 @@ class FluidBoundaryConditionType(str, Enum):
 class BodyConstraintType(str, Enum):
     FIXED = "fixed"
     SIMBODY = "simbody"
+
+
+class ExtraConstraintType(str, Enum):
     KINEMATIC_CONTROLLED = "kinematic_controlled"
 
 
@@ -906,6 +911,15 @@ class MaterialConfig(BaseModel):
                 raise ValueError(
                     "general_continuum requires density, sound_speed, youngs_modulus and poisson_ratio"
                 )
+        elif self.type in (
+            MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID,
+            MaterialType.NEOHOOKEAN_SOLID,
+        ):
+            required = (self.density, self.youngs_modulus, self.poisson_ratio)
+            if any(v is None for v in required):
+                raise ValueError(
+                    f"{self.type.value} requires density, youngs_modulus and poisson_ratio"
+                )
         elif self.type == MaterialType.COMPOSITE_SOLID:
             required = (
                 self.density,
@@ -952,11 +966,20 @@ class SolidBodyConfig(BaseModel):
     has_gravity: bool = Field(default=False, strict=True)
     is_moving: bool = False
     adaptation_ratios: Optional[List[float]] = Field(default=None, min_length=2, max_length=2)
+    constraints: List[BodyConstraintConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _material_type(self) -> "SolidBodyConfig":
-        if self.material.type not in (MaterialType.RIGID_BODY, MaterialType.COMPOSITE_SOLID):
-            raise ValueError("solid body material type must be rigid_body or composite_solid")
+        if self.material.type not in (
+            MaterialType.RIGID_BODY,
+            MaterialType.SAINT_VENANT_KIRCHHOFF_SOLID,
+            MaterialType.NEOHOOKEAN_SOLID,
+            MaterialType.COMPOSITE_SOLID,
+        ):
+            raise ValueError(
+                "solid body material type must be rigid_body, saint_venant_kirchhoff_solid, "
+                "neohookean_solid or composite_solid"
+            )
         return self
 
 
@@ -964,6 +987,7 @@ class ContinuumBodyConfig(BaseModel):
     name: str = Field(..., min_length=1)
     material: MaterialConfig
     has_gravity: bool = Field(default=True, strict=True)
+    constraints: List[BodyConstraintConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _material_type(self) -> "ContinuumBodyConfig":
@@ -1135,43 +1159,55 @@ class SolverParametersConfig(BaseModel):
 
 
 class BodyConstraintConfig(BaseModel):
-    body_name: str = Field(..., min_length=1)
+    model_config = ConfigDict(extra="forbid")
+
     type: BodyConstraintType
-
     region: Optional[str] = None
-
+    shape: Optional[str] = Field(default=None, min_length=1)
     mobilized_body: Optional[str] = None
     velocity: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
     angular_velocity: Optional[float] = None
-    lower_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
-    upper_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
 
     @model_validator(mode="after")
     def _validate_constraint_type(self) -> "BodyConstraintConfig":
         if self.type == BodyConstraintType.FIXED:
+            if self.shape is not None or self.mobilized_body is not None or self.velocity is not None or self.angular_velocity is not None:
+                raise ValueError("fixed constraint only supports region")
             return self
-        if self.type == BodyConstraintType.KINEMATIC_CONTROLLED:
-            if (self.lower_offset_bound is None) != (self.upper_offset_bound is None):
-                raise ValueError(
-                    "kinematic_controlled constraint requires both lower_offset_bound and upper_offset_bound when bounded"
-                )
-            if self.lower_offset_bound is not None and self.upper_offset_bound is not None:
-                if len(self.lower_offset_bound) != len(self.upper_offset_bound):
-                    raise ValueError(
-                        "kinematic_controlled offset bounds dimensionality must match"
-                    )
-                for lo, hi in zip(self.lower_offset_bound, self.upper_offset_bound):
-                    if hi < lo:
-                        raise ValueError(
-                            "kinematic_controlled upper_offset_bound must be >= lower_offset_bound"
-                        )
-            return self
+        if self.region is not None:
+            raise ValueError("simbody constraint does not support region")
         if self.mobilized_body is None or self.angular_velocity is None:
             raise ValueError("simbody constraint requires mobilized_body and angular_velocity")
         if self.mobilized_body == "planar" and self.velocity is None:
             raise ValueError("planar simbody constraint requires velocity")
+        if self.mobilized_body == "pin" and self.velocity is not None:
+            raise ValueError("pin simbody constraint does not support velocity")
         if self.mobilized_body not in ("pin", "planar"):
             raise ValueError("simbody constraint mobilized_body must be pin or planar")
+        return self
+
+
+class ExtraConstraintConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body_name: str = Field(..., min_length=1)
+    type: ExtraConstraintType
+    velocity: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
+    lower_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
+    upper_offset_bound: Optional[List[float]] = Field(default=None, min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def _validate_constraint_type(self) -> "ExtraConstraintConfig":
+        if (self.lower_offset_bound is None) != (self.upper_offset_bound is None):
+            raise ValueError(
+                "kinematic_controlled constraint requires both lower_offset_bound and upper_offset_bound when bounded"
+            )
+        if self.lower_offset_bound is not None and self.upper_offset_bound is not None:
+            if len(self.lower_offset_bound) != len(self.upper_offset_bound):
+                raise ValueError("kinematic_controlled offset bounds dimensionality must match")
+            for lo, hi in zip(self.lower_offset_bound, self.upper_offset_bound):
+                if hi < lo:
+                    raise ValueError("kinematic_controlled upper_offset_bound must be >= lower_offset_bound")
         return self
 
 
@@ -1193,7 +1229,7 @@ class SimulationConfig(BaseModel):
     startup_acceleration: Optional[StartupAccelerationConfig] = None
     observers: List[ObserverConfig] = Field(default_factory=list)
     fluid_boundary_conditions: List[FluidBoundaryConditionConfig] = Field(default_factory=list)
-    body_constraints: List[BodyConstraintConfig] = Field(default_factory=list)
+    extra_constraints: List[ExtraConstraintConfig] = Field(default_factory=list)
     initial_conditions: List[InitialConditionConfig] = Field(default_factory=list)
     extra_state_recording: List[ExtraStateRecordingConfig] = Field(default_factory=list)
     energy_recording: List[EnergyRecordingConfig] = Field(default_factory=list)
@@ -1242,7 +1278,12 @@ class SimulationConfig(BaseModel):
             for position in observer.positions:
                 dims.add(len(position))
 
-        for constraint in self.body_constraints:
+        for body in (*self.continuum_bodies, *self.solid_bodies):
+            for constraint in body.constraints:
+                if constraint.velocity is not None:
+                    dims.add(len(constraint.velocity))
+
+        for constraint in self.extra_constraints:
             for vec in (
                 constraint.velocity,
                 constraint.lower_offset_bound,
@@ -1494,14 +1535,35 @@ class SimulationConfig(BaseModel):
                     "must reference an existing oriented box"
                 )
 
-        for constraint in self.body_constraints:
+        shape_names = {shape.name for shape in self.geometries.shapes}
+        for body in (*self.continuum_bodies, *self.solid_bodies):
+            for constraint in body.constraints:
+                if constraint.region is not None and constraint.region not in oriented_box_names:
+                    raise ValueError(
+                        f"body '{body.name}' constraint region must reference an existing oriented box name"
+                    )
+                if constraint.shape is not None and constraint.shape not in shape_names:
+                    raise ValueError(
+                        f"body '{body.name}' constraint shape must reference an existing shape name"
+                    )
+                if constraint.type == BodyConstraintType.SIMBODY and body.name not in solid_body_by_name:
+                    raise ValueError("simbody constraints are only supported on solid bodies")
+                if (
+                    body.name in solid_body_by_name
+                    and solid_body_by_name[body.name].material.type == MaterialType.RIGID_BODY
+                    and not solid_body_by_name[body.name].is_moving
+                ):
+                    raise ValueError(
+                        f"constrained rigid solid body '{body.name}' requires is_moving=true"
+                    )
+
+        for constraint in self.extra_constraints:
             if constraint.body_name not in real_body_names:
-                raise ValueError("body_constraints body_name must reference an existing continuum/solid body")
-            if constraint.region is not None and constraint.region not in oriented_box_names:
-                raise ValueError("body_constraints region must reference an existing oriented box name")
+                raise ValueError(
+                    "extra_constraints body_name must reference an existing continuum/solid body"
+                )
             if (
-                constraint.type == BodyConstraintType.KINEMATIC_CONTROLLED
-                and constraint.body_name in solid_body_by_name
+                constraint.body_name in solid_body_by_name
                 and not solid_body_by_name[constraint.body_name].is_moving
             ):
                 raise ValueError(

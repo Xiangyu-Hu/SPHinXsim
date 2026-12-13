@@ -8,8 +8,8 @@ reinforcement-learning actuation and fast in-memory sensor readout live in
 ## Components
 
 1. **`KinematicControlledConstraintCK` (`project/extra_src/rl_runtime_bridge.cpp`)**
-   - Activated by `"type": "kinematic_controlled"` in `body_constraints[]` on a moving
-     `rigid_body` solid body.
+   - Activated by `"type": "kinematic_controlled"` in top-level `extra_constraints[]`
+     on a moving `rigid_body` solid body. The body's name is supplied with `body_name`.
    - Integrates runtime target velocity commands at `SimulationHookPoint::PositionConstraint`
      while enforcing optional `lower_offset_bound` and `upper_offset_bound` corridors so
      exploratory RL policies cannot drive internal baffles into container walls.

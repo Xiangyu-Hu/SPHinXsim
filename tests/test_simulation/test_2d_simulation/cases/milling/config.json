@@ -112,7 +112,13 @@
           "critical_equivalent_plastic_strain": 0.5,
           "critical_damage": 1.0
         }
-      }
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "ClampingRegion"
+        }
+      ]
     }
   ],
 
@@ -122,7 +128,15 @@
       "is_moving": true,
       "material": {
         "type": "rigid_body"
-      }
+      },
+      "constraints": [
+        {
+          "type": "simbody",
+          "mobilized_body": "planar",
+          "velocity": [0.0, -0.03],
+          "angular_velocity": 2.0
+        }
+      ]
     },
     {
       "name": "WallBoundary",
@@ -133,22 +147,6 @@
   ],
 
   "gravity": [0.0, -9.8e-4],
-
-  "body_constraints": [
-    {
-      "body_name": "MillingTool",
-      "type": "simbody",
-      "mobilized_body": "planar",
-      "velocity": [0.0, -0.03],
-      "angular_velocity": 2.0
-    },
-
-    {
-      "body_name": "ProcessingPiece",
-      "type": "fixed",
-      "region": "ClampingRegion"
-    }
-  ],
 
   "extra_state_recording": [
     {

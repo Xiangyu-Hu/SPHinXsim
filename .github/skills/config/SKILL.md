@@ -61,10 +61,12 @@ SimulationConfig
 │   └── relaxation_parameters: RelaxationParametersConfig
 ├── fluid_bodies: List[FluidBodyConfig]
 ├── continuum_bodies: List[ContinuumBodyConfig]
+│   └── constraints: List[BodyConstraintConfig]
 ├── solid_bodies: List[SolidBodyConfig]
+│   └── constraints: List[BodyConstraintConfig]
 ├── observers: List[ObserverConfig]
 ├── fluid_boundary_conditions: List[FluidBoundaryConditionConfig]
-├── body_constraints: List[BodyConstraintConfig]
+├── extra_constraints: List[ExtraConstraintConfig]
 ├── initial_conditions: List[InitialConditionConfig]
 ├── extra_state_recording: List[ExtraStateRecordingConfig]
 ├── energy_recording: List[EnergyRecordingConfig]
@@ -79,7 +81,7 @@ SimulationConfig
 
 Each body type restricts its `material.type` to specific `MaterialType` enum values:
 - `FluidBodyConfig` → `WEAKLY_COMPRESSIBLE_FLUID`, `WEAKLY_COMPRESSIBLE_MULTI_SPECIES`, or `WEAKLY_COMPRESSIBLE_MULTI_PHASE`
-- `SolidBodyConfig` → `RIGID_BODY` or `COMPOSITE_SOLID`
+- `SolidBodyConfig` → `RIGID_BODY`, `SAINT_VENANT_KIRCHHOFF_SOLID`, `NEOHOOKEAN_SOLID`, or `COMPOSITE_SOLID`
 - `ContinuumBodyConfig` → `J2_PLASTICITY`, `PLASTIC_CONTINUUM`, or `GENERAL_CONTINUUM`
 
 Current parser-aligned constraint:
@@ -100,7 +102,8 @@ Current parser-aligned constraint:
 `BodyConstraintConfig`:
 - `FIXED` type: no additional fields required
 - `SIMBODY` type: requires `mobilized_body`, `velocity`, and `angular_velocity`
-- Simbody constraints also require `config.restart` to exist (cross-validated at top level)
+- Simbody constraints are nested in a `solid_bodies` entry; fixed constraints can be nested in solid or continuum bodies
+- Project-specific constraints, currently `kinematic_controlled`, use top-level `extra_constraints` and carry `body_name`
 
 ### Cross-Field Validation
 
@@ -114,7 +117,7 @@ Current parser-aligned constraint:
 7. `fluid_boundary_conditions.body_name` must reference an existing fluid body; any provided `oriented_box` must exist (required except for `WALL_BOUNDING`)
 8. `mass_fractions` require the boundary body's material to be `WEAKLY_COMPRESSIBLE_MULTI_SPECIES` with matching species count
 9. `observers.observed_body` must reference an existing fluid/continuum body
-10. `body_constraints.body_name` must reference an existing continuum/solid body; `region` must reference an oriented box
+10. Body constraint `region` and `shape` references must exist; nested constraints belong to their body, while `extra_constraints.body_name` must reference an existing continuum/solid body
 11. `initial_conditions.body_name` must reference an existing body; assignment `region` must reference an oriented box
 12. Simbody constraints require `config.restart`
 13. `solid_bodies[*].material.material_id_regions.regions[*].shape` must reference existing shapes

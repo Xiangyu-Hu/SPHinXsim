@@ -64,11 +64,28 @@ CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" python3 -m pip install -e ".[dev,visu
 
 ## 4. Optional Tools & Shell Completion
 
+### Animation Video Encoding
+
+Install `ffmpeg` to encode VTK or Blender-rendered frame sequences into MP4 video:
+
+```bash
+# Ubuntu / Debian
+sudo apt-get install -y ffmpeg
+
+# macOS (Homebrew)
+brew install ffmpeg
+
+# Windows (winget)
+winget install --id Gyan.FFmpeg -e
+```
+
+Ensure `ffmpeg` is on `PATH`, or use `--ffmpeg /path/to/ffmpeg`. For PNG-only output, use `--sequence-dir DIR`; that mode does not require `ffmpeg`.
+
 ### Blender Cycles (Ray-Traced Rendering)
 
 To enable `--renderer cycles` and the interactive **Render ▾** menu:
 
-* Install [Blender](https://www.blender.org/) 3.6 LTS or 4.x+ and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`).
+* Install [Blender](https://www.blender.org/) 3.6 LTS or later and ensure `blender` is on `PATH` (or set `SPHINXSIM_BLENDER_EXECUTABLE=/path/to/blender`). Blender 5+ automatically uses a detected GPU in `AUTO` mode; set `SPHINXSIM_CYCLES_DEVICE=CPU` to force CPU rendering or `GPU` to force GPU probing.
 * Exporting portable Cycles scene bundles (`--save-bundle DIR`) works out of the box with base `sphinxsim` and does not require Blender or PyVista on the compute host.
 
 See [Visualization & Cycles](visualization.md) for details.

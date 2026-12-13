@@ -45,7 +45,16 @@ Right-click a body's **Particles** legend entry (without dragging) to access:
 * **Representation**: **Points** or **Sphere splats**.
 * **Transparency**: **Opaque (0%)** or **5% transparent**.
 * **Clip particles**: Per-body interactive clip planes.
+* **Threshold view...**: Filter that body to an inclusive range of a numeric scalar field; this composes with clipping and can be removed with **Clear threshold**.
 * **Color by** (when solver VTP frames are present): Color by scalar fields or vector magnitudes, and right-click the color bar for **Color preset** and **Rescale** options.
+
+Right-click a particle in the viewport to show its point-data values, including
+`OriginalID` when available and its position. This picks the stored particle
+directly without interpolation. The **Visibility** context menu is
+context-sensitive: shape entries are hidden while particle snapshots are
+displayed, and return when the geometry preview is restored. In the persistent
+Qt preview, right-click an empty area of the view to open the menu for bodies,
+auxiliary shapes, and regions.
 
 See [Visualization & Blender Cycles](visualization.md#particle-legend-context-menu) for complete menu details.
 
@@ -56,7 +65,7 @@ See [Visualization & Blender Cycles](visualization.md#particle-legend-context-me
 ### Manual Tree Editing
 
 * **Filter, expand/collapse, and edit** typed fields directly in the **Setting / Value** tree.
-* Right-click rows for **Copy value**, **Paste value**, **Add/Remove property**, **Add / Add as**, **Duplicate**, **Remove**, and **Move up / Move down** (see [JSON editor menus](visualization.md#json-editor-menus)). *(Annotation-to-tree links are not currently connected in Workbench.)*
+* Right-click rows for **Copy value**, **Paste value**, **Add/Remove property**, **Add / Add as**, **Duplicate**, **Remove**, and **Move up / Move down** (see [JSON editor menus](visualization.md#json-editor-menus)). In the viewport, left-click annotations or 3D items to reveal them in **JSON Editor → Properties**, and right-click gravity, oriented-box, or observer annotations or their 3D glyphs to view their settings and jump to **Edit in JSON editor**.
 * **Validate** checks the draft without saving; **Preview draft** visualizes valid unsaved edits; **Save + Preview** (`Ctrl+S`) saves cleanly (preserving JSON layout, numeric spelling, and line endings) and rebuilds the scene.
 * **Initial particles** enables particle generation on the next preview.
 * **Run saved case** / **Stop case run** runs an isolated C++ process on a snapshot of the saved JSON under `<workspace>/manual_runs/`.

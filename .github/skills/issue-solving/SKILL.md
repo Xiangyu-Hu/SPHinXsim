@@ -19,14 +19,29 @@ not replace their domain-specific instructions.
    relevant skill's instructions and use its testing guidance.
 3. Implement a focused fix that addresses the root cause without unrelated
    changes. Update directly related documentation and tests as appropriate.
+   For multi-step revisions or bug fixes, break the work into coherent steps;
+   add or update targeted regression coverage and run the narrowest meaningful
+   test after each step before starting the next. Fix failures in that step
+   first, then run broader relevant checks after the individual steps pass.
 4. Verify the behavior with the narrowest meaningful test or check, and report
    what was and was not verified.
+   Before treating a test result as evidence about the code, check that the
+   execution environment satisfies that test's requirements. For GUI and
+   rendering tests, confirm the runner has the required display and graphics
+   backend (for example, the CI job's Xvfb/software-rendering setup); do not
+   assume a headless runner can execute a real desktop test.
    For subprocess-driven desktop tests, check child-process exit status promptly
    and include its diagnostic logs in assertion output. When a worker's workspace
    is outside the project checkout, use its explicit writable workspace as the
    execution root; a common path can unexpectedly resolve to `/`. When launching
    a Python worker by file path, explicitly include the project root in
    `PYTHONPATH` so source-tree imports do not depend on an editable install.
+   Diagnose the earliest concrete failure from assertions and subprocess logs;
+   nearby display or graphics warnings may be incidental, and a dependency or
+   service startup error is not proof of a headless-runner problem. If the
+   failure plausibly reflects intermittent infrastructure, rerun the narrow
+   failing test under the same intended setup when feasible. Preserve and report
+   both outcomes; a passing retry does not erase the initial failure.
 5. After reaching and verifying a conclusion, perform a bounded consistency
    check against the skill guidance relevant to the work:
    - Re-read the directly relevant skill and compare its instructions with the

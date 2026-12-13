@@ -38,7 +38,7 @@ sphinxsim results case.json --output-dir runs/run_01 --screenshot final.png --co
 
 ```bash
 sphinxsim shell
-# Or load a configuration immediately on startup:
+# Or load a configuration and open its preview immediately in an interactive terminal:
 sphinxsim shell path/to/config.json --root /workspace
 ```
 
@@ -50,6 +50,7 @@ sphinxsim> preview --watch
 sphinxsim> ask "set end_time to 2.0 s and validate"
 sphinxsim> run --output-dir runs/dam_01
 sphinxsim> results --output-dir runs/dam_01 --color-by Pressure
+sphinxsim> plot
 sphinxsim> undo
 sphinxsim> exit
 ```
@@ -108,7 +109,7 @@ Provider selection (`mock`, `ollama`, `openai`, `nvidia_nim`) is controlled via 
 | Command | Summary & Key Options |
 | --- | --- |
 | `sphinxsim preview [FILE] [options]` | Render an interactive 3D geometry/BC preview, watch disk edits, generate particles, or export screenshots / Cycles bundles. |
-| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally render VTK or Blender Cycles images/sequences or export Cycles bundles. |
+| `sphinxsim results [FILE] [--output-dir DIR] [options]` | Summarize VTP frames, `.dat` observer/energy time series, and quality checks; optionally plot recorded series, render VTK or Blender Cycles images/sequences, or export Cycles bundles. |
 
 Common rendering options shared by `preview` and `results`:
 
@@ -126,6 +127,7 @@ Common rendering options shared by `preview` and `results`:
 Additional `preview` flags: `--with-particles`, `--off-screen`, `--watch`, `--watch-output-dir DIR`.
 
 Additional `results` flags: `--color-by FIELD`, `--frame {latest,first,all,N}`, `--json`.
+* `--plot-time-series [FILE]`: Plot every recognized recorded `.dat` file, with one subplot per file and separate lines for its columns. Without `FILE`, saves `time_series.png` in the output directory. Requires the `visualization` extra (`matplotlib`).
 
 See [Visualization & Cycles](visualization.md) for full GUI and rendering details.
 
@@ -148,13 +150,14 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 
 | Shell Command | Behavior |
 | --- | --- |
-| `load FILE` | Load and validate a configuration file into the shell session. |
+| `load FILE` | Load and validate a configuration file; in an interactive terminal, immediately open or update its persistent preview and JSON editor. |
 | `undo` | Alias for `restore` on the currently loaded file. |
 | `run --detach` | Submit a detached job and save its reference to `.sphinxsim/last-job.json` (used as default by `job ...` in shell mode). |
 | `run --with-animation` | Run particle generation (`preview --with-particles`), `initialize-simulation`, and `continue-to-run` with live 75 ms VTP polling. |
 | `initialize-simulation` | Build and initialize the retained particle-preview simulation and display initial body snapshots. |
 | `continue-to-run` | Run the initialized simulation while refreshing each body's latest complete VTP every 75 ms. |
-| `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. |
+| `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. The replay toolbar also lets you switch between available sequences. |
+| `plot [--output-dir DIR]` | Show recorded observer and reduced-quantity `.dat` series in a full-size tab alongside the spatial preview. Defaults to the most recent shell run's output directory, or `.build-temp/test_simulation`. |
 | `agent preview` / `agent attach ID` | Open or attach the persistent Qt preview window to a durable AgentCAE workflow. |
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |
 | `help` / `exit` | List commands or exit the shell. |
@@ -202,8 +205,8 @@ sphinxsim results case.json --output-dir runs/collapse_01 \
 ### Example 3: Continuum Dynamics (Soil Column Collapse)
 
 ```bash
-sphinxsim validate tests/test_simulation/test_2d_simulation/data/column_collapse.json
-sphinxsim run tests/test_simulation/test_2d_simulation/data/column_collapse.json --output-dir runs/soil
+sphinxsim validate tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json
+sphinxsim run tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json --output-dir runs/soil
 ```
 
 ---

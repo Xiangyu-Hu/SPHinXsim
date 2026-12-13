@@ -140,6 +140,23 @@ jobs:
           CMAKE_ARGS="-D SPHINXSIM_BUILD_NATIVE=OFF" \
             pip install -e ".[dev,cad,chatbot,mcp,results,rl,visualization]"
 
+      - name: Smoke test Chainlit dependency imports
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          from importlib.metadata import version
+
+          packages = ("chainlit", "literalai", "traceloop-sdk", "opentelemetry-sdk")
+          print("Chat dependency versions:", {name: version(name) for name in packages})
+
+          with tempfile.TemporaryDirectory(prefix="sphinxsim-chainlit-smoke-") as directory:
+              os.chdir(directory)
+              import chainlit
+
+          print("Chainlit import OK")
+          PY
+
       - name: Run unit tests (tests/, including native operations)
         env:
           SPHINXSIM_REQUIRE_NATIVE_TESTS: "1"
@@ -154,7 +171,7 @@ jobs:
           QT_QPA_PLATFORM: xcb
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" pytest tests/runtime/test_desktop.py tests/test_agent_preview.py tests/test_workbench.py tests/test_particle_visibility.py tests/test_visualization.py tests/test_cli_templates_results.py tests/test_shell_agent_hardening.py -v -s
+          xvfb-run -a -s "-screen 0 1600x1000x24" pytest tests/runtime/test_desktop.py tests/test_agent_preview.py tests/test_workbench.py tests/test_particle_visibility.py tests/test_visualization.py tests/test_cycles_visualization.py tests/test_cli_templates_results.py tests/test_shell_agent_hardening.py -v -s
 
       - name: Run example tests (examples/)
         run: |

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -39,6 +39,17 @@ _VECTOR_SOLID_COLOUR_PRESETS: tuple[tuple[str, tuple[float, float, float]], ...]
     ("Cyan", (0.25, 0.85, 0.95)),
     ("Orange", (0.95, 0.55, 0.15)),
     ("Black", (0.05, 0.05, 0.05)),
+)
+_BODY_COLOUR_PRESETS: tuple[tuple[str, tuple[float, float, float]], ...] = (
+    ("Blue", (0.20, 0.53, 0.85)),
+    ("Orange", (0.90, 0.42, 0.20)),
+    ("Green", (0.20, 0.68, 0.45)),
+    ("Purple", (0.62, 0.38, 0.78)),
+    ("Gold", (0.88, 0.72, 0.18)),
+    ("Teal", (0.18, 0.67, 0.73)),
+    ("Grey", (0.48, 0.48, 0.48)),
+    ("Amber", (0.78, 0.42, 0.05)),
+    ("Red", (0.85, 0.20, 0.20)),
 )
 _DEFAULT_SCALAR_BAR_FONT_SIZE = 12
 _MIN_SCALAR_BAR_FONT_SIZE = 6
@@ -229,6 +240,25 @@ class ParticleVisibility:
         self.config: Any = None
         self.hidden: set[str] = set()
         self.shape_visibility: dict[str, bool] = {}
+        self.body_geometry_visibility: dict[str, bool] = {}
+        self.body_geometry_clipping: dict[str, bool] = {}
+        self.body_geometry_available: set[str] = set()
+        self.body_geometry_visibility_callback: (
+            Callable[[str, bool], None] | None
+        ) = None
+        self.body_geometry_clipping_callback: (
+            Callable[
+                [
+                    str,
+                    bool,
+                    tuple[float, float, float],
+                    tuple[float, float, float],
+                    bool,
+                ],
+                None,
+            ]
+            | None
+        ) = None
         self.bodies: set[str] = set()
         self.actors: dict[str, Any] = {}
         self.legend: Any = None
@@ -245,6 +275,8 @@ class ParticleVisibility:
         self.inverted_clip_bodies: set[str] = set()
         self._point_mappers: dict[str, tuple[Any, Any]] = {}
         self._particle_meshes: dict[str, Any] = {}
+        self.thresholds: dict[str, tuple[str, float, float]] = {}
+        self._threshold_warnings: set[tuple[str, str]] = set()
         self.scalar_bars: dict[str, Any] = {}
         self.scalar_bar_keys: dict[str, VariableKey] = {}
         self.scalar_bar_titles: dict[VariableKey, Any] = {}
@@ -261,10 +293,12 @@ class ParticleVisibility:
         self.vector_strides: dict[str, int] = {}
         self.vector_colour_modes: dict[str, str] = {}
         self.vector_solid_colours: dict[str, tuple[float, float, float]] = {}
+        self.body_colours: dict[str, tuple[float, float, float]] = {}
         self._vector_warnings: set[tuple[str, str]] = set()
 
     def set_scene(self, key: Any, config: Any, legend: Any = None) -> None:
         self.shape_visibility = {}
+        self.body_geometry_available = set()
         self._clear_scalar_bars()
         self._clear_vector_actors()
         if key != self.scene_key:
@@ -290,6 +324,8 @@ class ParticleVisibility:
             self.clip_origins.clear()
             self.clip_normals.clear()
             self.inverted_clip_bodies.clear()
+            self.thresholds.clear()
+            self._threshold_warnings.clear()
             self._point_mappers.clear()
             self._particle_meshes.clear()
             self._colour_warnings.clear()
@@ -298,6 +334,7 @@ class ParticleVisibility:
             self.vector_strides.clear()
             self.vector_colour_modes.clear()
             self.vector_solid_colours.clear()
+            self.body_colours.clear()
             self._vector_warnings.clear()
             self.scene_key = key
         self.config = config
@@ -339,6 +376,9 @@ class ParticleVisibility:
                 logger.warning("Cannot render sphere splats for %s: %s; showing points", body, exc)
         if body in self.colouring:
             self._apply_colouring(body)
+        elif body in self.body_colours:
+            actor.GetMapper().ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
         if is_new_body:
@@ -453,6 +493,10 @@ class ParticleVisibility:
             self.inverted_clip_bodies.add(body)
         else:
             self.inverted_clip_bodies.discard(body)
+        if self.body_geometry_clipping.get(body, False):
+            callback = self.body_geometry_clipping_callback
+            if callback is not None:
+                callback(body, True, self.clip_origins[body], self.clip_normals[body], inverted)
         self._refresh_particle_mesh(body)
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
@@ -474,14 +518,49 @@ class ParticleVisibility:
             self._apply_vector_arrows(body)
         self.plotter.render()
 
+    def set_body_geometry_clipping(self, body: str, enabled: bool) -> None:
+        if body not in self.body_geometry_available:
+            return
+        if enabled and body not in self.clip_origins:
+            origin, normal, _ = self.clip_plane_settings(body)
+            self.clip_origins[body] = origin
+            self.clip_normals[body] = normal
+        self.body_geometry_clipping[body] = bool(enabled)
+        callback = self.body_geometry_clipping_callback
+        if callback is not None:
+            origin, normal, inverted = self.clip_plane_settings(body)
+            callback(body, bool(enabled), origin, normal, inverted)
+        self.plotter.render()
+
     def _filtered_particle_mesh(self, body: str) -> Any:
         mesh = self._particle_meshes.get(body)
-        if mesh is None or body not in self.clipped_bodies:
+        threshold = self.thresholds.get(body)
+        if mesh is None or (body not in self.clipped_bodies and threshold is None):
             return mesh
         points = np.asarray(mesh.points, dtype=float)
-        origin, normal, inverted = self.clip_plane_settings(body)
-        signed_distance = (points - np.asarray(origin)) @ np.asarray(normal)
-        keep = signed_distance >= 0 if inverted else signed_distance <= 0
+        keep = np.ones(len(points), dtype=bool)
+        if body in self.clipped_bodies:
+            origin, normal, inverted = self.clip_plane_settings(body)
+            signed_distance = (points - np.asarray(origin)) @ np.asarray(normal)
+            keep &= signed_distance >= 0 if inverted else signed_distance <= 0
+        if threshold is not None:
+            field, low, high = threshold
+            source_values = mesh.point_data.get(field)
+            if source_values is None:
+                self._warn_missing_threshold_field(body, field)
+            else:
+                values = np.asarray(source_values)
+                if (
+                    values.ndim == 1
+                    and len(values) == len(points)
+                    and np.issubdtype(values.dtype, np.number)
+                    and not np.issubdtype(values.dtype, np.complexfloating)
+                ):
+                    values = values.astype(float)
+                    keep &= np.isfinite(values) & (values >= low) & (values <= high)
+                    self._threshold_warnings.discard((body, field))
+                else:
+                    self._warn_missing_threshold_field(body, field)
         import pyvista as pv
 
         filtered = pv.PolyData(points[keep])
@@ -490,6 +569,64 @@ class ParticleVisibility:
         for name, values in mesh.field_data.items():
             filtered.field_data[name] = np.asarray(values)
         return filtered
+
+    def thresholdable_fields(self, body: str) -> dict[str, tuple[float, float]]:
+        """Return finite min/max values for numeric scalar particle arrays."""
+        mesh = self._particle_meshes.get(body)
+        if mesh is None:
+            return {}
+        fields: dict[str, tuple[float, float]] = {}
+        for name, values in mesh.point_data.items():
+            if name.startswith(("_sphinxsim_colour_", "_sphinxsim_vector_")):
+                continue
+            array = np.asarray(values)
+            if (
+                array.ndim != 1
+                or not np.issubdtype(array.dtype, np.number)
+                or np.issubdtype(array.dtype, np.complexfloating)
+            ):
+                continue
+            finite = array[np.isfinite(array)]
+            if finite.size:
+                fields[name] = (float(np.min(finite)), float(np.max(finite)))
+        return dict(sorted(fields.items()))
+
+    def _warn_missing_threshold_field(self, body: str, field: str) -> None:
+        warning = (body, field)
+        if warning not in self._threshold_warnings:
+            logger.warning(
+                "Particle threshold field %r is unavailable for %s; showing available particles",
+                field,
+                body,
+            )
+            self._threshold_warnings.add(warning)
+
+    def set_threshold(
+        self, body: str, field: str, minimum: float, maximum: float
+    ) -> None:
+        fields = self.thresholdable_fields(body)
+        if body not in self.bodies or field not in fields:
+            raise ValueError(f"Scalar particle field {field!r} is unavailable for {body!r}")
+        try:
+            low, high = float(minimum), float(maximum)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Particle threshold bounds must be numeric") from exc
+        if not np.isfinite(low) or not np.isfinite(high):
+            raise ValueError("Particle threshold bounds must be finite")
+        if low > high:
+            raise ValueError("Particle threshold minimum must not exceed its maximum")
+        self.thresholds[body] = (field, low, high)
+        self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
+
+    def clear_threshold(self, body: str) -> None:
+        self.thresholds.pop(body, None)
+        self._refresh_particle_mesh(body)
+        if body in self.vector_fields:
+            self._apply_vector_arrows(body)
+        self.plotter.render()
 
     def _refresh_particle_mesh(self, body: str) -> None:
         entry = self._point_mappers.get(body)
@@ -551,6 +688,36 @@ class ParticleVisibility:
         if body in self.vector_fields:
             self._apply_vector_arrows(body)
         self.plotter.render()
+
+    def effective_body_colour(self, body: str) -> tuple[float, float, float]:
+        if body in self.body_colours:
+            return self.body_colours[body]
+        from sphinxsim.visualization.preview import _body_colour
+
+        if self.config is not None:
+            return _body_colour(body, self.config)
+        return (0.48, 0.48, 0.48)
+
+    def set_body_colour(
+        self, body: str, colour: tuple[float, float, float] | None
+    ) -> None:
+        if body not in self.actors:
+            raise ValueError(f"Particle body {body!r} is unavailable")
+        if colour is None:
+            self.body_colours.pop(body, None)
+        else:
+            if len(colour) != 3 or not all(0.0 <= component <= 1.0 for component in colour):
+                raise ValueError("Body color must contain three RGB components from 0 to 1")
+            self.body_colours[body] = tuple(float(component) for component in colour)
+        self.colouring.pop(body, None)
+        actor = self.actors[body]
+        actor.GetMapper().ScalarVisibilityOff()
+        actor.GetProperty().SetColor(*self.effective_body_colour(body))
+        self._update_legend_colours()
+        self.plotter.render()
+
+    def reset_body_colour(self, body: str) -> None:
+        self.set_body_colour(body, None)
 
     def set_palette(self, body: str, palette: str) -> None:
         if palette not in _PARTICLE_PALETTES:
@@ -1271,11 +1438,13 @@ class ParticleVisibility:
         if field is None:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             return
         fields = self.colourable_fields(body)
         if field not in fields:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             warning = (body, field)
             if warning not in self._colour_warnings:
                 logger.warning("Particle field %r is unavailable for %s; showing body colour until it returns", field, body)
@@ -1290,6 +1459,7 @@ class ParticleVisibility:
         if not finite.size:
             self._remove_scalar_bar(body)
             mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*self.effective_body_colour(body))
             logger.warning("Particle field %r for %s has no finite values; showing body colour", field, body)
             return
         default_range = self._default_colour_range(field, vector)
@@ -1514,6 +1684,16 @@ class ParticleVisibility:
         self._update_legend_colours()
         self.plotter.render()
 
+    def set_body_geometry_visible(self, body: str, visible: bool) -> None:
+        key = f"surface:{body}"
+        if key not in self.body_geometry_visibility:
+            return
+        self.body_geometry_visibility[key] = bool(visible)
+        callback = self.body_geometry_visibility_callback
+        if callback is not None:
+            callback(body, bool(visible))
+        self.plotter.render()
+
     def _update_legend(self) -> None:
         from sphinxsim.visualization.preview import _draw_legend, _legend_entries_for_config
 
@@ -1523,11 +1703,13 @@ class ParticleVisibility:
         self._update_legend_colours()
 
     def _update_legend_colours(self) -> None:
-        from sphinxsim.visualization.preview import _body_colour
+        from sphinxsim.visualization.preview import _ordered_body_names
 
         if self.legend is not None:
-            for index, body in enumerate(sorted(self.bodies)):
-                colour = _body_colour(body, self.config)
+            for index, body in enumerate(
+                _ordered_body_names(self.config, self.bodies)
+            ):
+                colour = self.effective_body_colour(body)
                 scale = 1.0 if self._particles_visible(body) else 0.75
                 self.legend.SetEntryColor(index, *(component * scale for component in colour))
 
@@ -1545,7 +1727,9 @@ class ParticleVisibility:
         top -= padding
         if not (left <= x <= right and bottom <= y <= top) or top <= bottom:
             return None
-        names = sorted(self.bodies)
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        names = _ordered_body_names(self.config, self.bodies)
         index = min(int((top - y) * len(names) / (top - bottom)), len(names) - 1)
         return names[index]
 
@@ -1591,6 +1775,92 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
             self.dragging_bar: dict[str, Any] | None = None
             self._resize_pending = False
             self.menu = None
+
+        @staticmethod
+        def _format_probe_value(value: Any, *, integer: bool = False) -> str:
+            array = np.asarray(value)
+            if array.ndim == 0:
+                if integer and np.issubdtype(array.dtype, np.integer):
+                    return str(int(array))
+                scalar = float(array)
+                if integer and np.isfinite(scalar) and scalar.is_integer():
+                    return str(int(scalar))
+                return f"{scalar:.8g}"
+            return "(" + ", ".join(
+                f"{float(component):.8g}" for component in array
+            ) + ")"
+
+        @staticmethod
+        def _actor_identity(actor: Any) -> str:
+            return actor.GetAddressAsString("")
+
+        def _pick_particle_values_at(
+            self, x: float, y: float, global_position: Any
+        ) -> bool:
+            visible_actors = {
+                self._actor_identity(actor): body
+                for body, actor in controller.actors.items()
+                if actor.GetVisibility()
+            }
+            if not visible_actors:
+                return False
+            from vtkmodules.vtkRenderingCore import vtkPointPicker
+
+            picker = vtkPointPicker()
+            picker.SetTolerance(0.01)
+            picker.PickFromListOn()
+            for body, actor in controller.actors.items():
+                if body in controller.bodies and actor.GetVisibility():
+                    picker.AddPickList(actor)
+            if not picker.Pick(x, y, 0, controller.plotter.renderers[0]):
+                return False
+            body = visible_actors.get(self._actor_identity(picker.GetActor()))
+            point_id = int(picker.GetPointId())
+            mapper_entry = controller._point_mappers.get(body) if body is not None else None
+            if point_id < 0 or mapper_entry is None:
+                return False
+            mesh = controller._wrap_particle_mesh(mapper_entry[1].GetInput())
+            if mesh is None or point_id >= len(mesh.points):
+                return False
+
+            point_data = mesh.point_data
+            if self.menu is not None:
+                self.menu.close()
+                self.menu.deleteLater()
+            self.menu = QtWidgets.QMenu(widget.window())
+            self.menu.setObjectName("sphinxsim-particle-probe-menu")
+            body_action = self.menu.addAction(f"Particle: {body}")
+            body_action.setEnabled(False)
+            self.menu.addSeparator()
+            original_ids = point_data.get("OriginalID")
+            if original_ids is not None and len(original_ids) == len(mesh.points):
+                original_action = self.menu.addAction(
+                    "OriginalID: "
+                    + self._format_probe_value(original_ids[point_id], integer=True)
+                )
+                original_action.setEnabled(False)
+            position_action = self.menu.addAction(
+                "Position: " + self._format_probe_value(mesh.points[point_id])
+            )
+            position_action.setEnabled(False)
+            for field, raw_values in sorted(point_data.items()):
+                if field.startswith(("_sphinxsim_colour_", "_sphinxsim_vector_")):
+                    continue
+                values = np.asarray(raw_values)
+                if (
+                    len(values) != len(mesh.points)
+                    or not np.issubdtype(values.dtype, np.number)
+                    or np.issubdtype(values.dtype, np.complexfloating)
+                    or values.ndim not in (1, 2)
+                    or (values.ndim == 2 and values.shape[1] not in (2, 3))
+                ):
+                    continue
+                value_action = self.menu.addAction(
+                    f"{field}: {self._format_probe_value(values[point_id], integer=field == 'OriginalID')}"
+                )
+                value_action.setEnabled(False)
+            self.menu.popup(global_position)
+            return True
 
         def _display_coords(self, pos: Any) -> tuple[float, float] | None:
             return widget_display_coords(widget, controller.plotter.render_window, pos)
@@ -1687,9 +1957,30 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 if event.button() == QtCore.Qt.MouseButton.RightButton and self.pressed:
                     position, target = self.pressed
                     self.pressed = None
-                    if (target is not None and target == self._target_at(event.pos())
-                            and (event.pos() - position).manhattanLength()
-                            <= QtWidgets.QApplication.startDragDistance()):
+                    clicked = (
+                        target == self._target_at(event.pos())
+                        and (event.pos() - position).manhattanLength()
+                        <= QtWidgets.QApplication.startDragDistance()
+                    )
+                    if clicked and target is None:
+                        annotation_target_at = getattr(
+                            widget, "_sphinxsim_annotation_context_target_at", None
+                        )
+                        if (
+                            callable(annotation_target_at)
+                            and annotation_target_at(event.pos()) is not None
+                        ):
+                            return False
+                        coords = self._display_coords(event.pos())
+                        global_pos = widget.mapToGlobal(event.pos())
+                        if coords is not None:
+                            QtCore.QTimer.singleShot(
+                                0,
+                                lambda: self._pick_particle_values_at(
+                                    *coords, global_pos
+                                ),
+                            )
+                    elif clicked and target is not None:
                         global_pos = widget.mapToGlobal(event.pos())
                         scene_key = controller.scene_key
                         kind, body = target
@@ -1896,6 +2187,51 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 self.menu.deleteLater()
             self.menu = QtWidgets.QMenu(widget.window())
             self.menu.setObjectName("sphinxsim-particle-context-menu")
+
+            body_colours = self.menu.addMenu("Body color")
+            body_colours.setObjectName("sphinxsim-particle-body-colour")
+            reset_colour = body_colours.addAction("Reset to default")
+            reset_colour.setObjectName("sphinxsim-particle-body-colour-reset")
+
+            def reset_body_colour(_checked: bool = False) -> None:
+                if scene_key == controller.scene_key and body in controller.bodies:
+                    controller.reset_body_colour(body)
+
+            reset_colour.triggered.connect(reset_body_colour)
+            body_colours.addSeparator()
+
+            preset_group = QtGui.QActionGroup(body_colours)
+            preset_group.setExclusive(True)
+            current_colour = controller.effective_body_colour(body)
+            for label, rgb in _BODY_COLOUR_PRESETS:
+                preset = body_colours.addAction(label)
+                preset.setObjectName(f"sphinxsim-particle-body-colour-{label.lower()}")
+                preset.setCheckable(True)
+                preset.setChecked(current_colour == rgb)
+                preset_group.addAction(preset)
+
+                def choose_body_colour(_checked: bool, selected: tuple[float, float, float] = rgb) -> None:
+                    if scene_key == controller.scene_key and body in controller.bodies:
+                        controller.set_body_colour(body, selected)
+
+                preset.triggered.connect(choose_body_colour)
+
+            custom_colour = body_colours.addAction("Custom color...")
+            custom_colour.setObjectName("sphinxsim-particle-body-colour-custom")
+
+            def choose_custom_colour(_checked: bool = False) -> None:
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                initial = QtGui.QColor.fromRgbF(*controller.effective_body_colour(body))
+                selected = QtWidgets.QColorDialog.getColor(initial, widget, f"Body color: {body}")
+                if selected.isValid():
+                    controller.set_body_colour(
+                        body,
+                        (selected.redF(), selected.greenF(), selected.blueF()),
+                    )
+
+            custom_colour.triggered.connect(choose_custom_colour)
+
             action = self.menu.addAction("Show particles")
             action.setObjectName("sphinxsim-particle-visibility")
             action.setCheckable(True)
@@ -1906,9 +2242,25 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     controller.set_visible(body, visible)
 
             action.toggled.connect(toggle)
-            clipping = self.menu.addMenu("Clip particles")
-            clipping.setObjectName("sphinxsim-particle-clipping")
-            clip_action = clipping.addAction("Enable clipping")
+            geometry_key = f"surface:{body}"
+            if (
+                geometry_key in controller.body_geometry_visibility
+                and controller.body_geometry_visibility_callback is not None
+            ):
+                geometry_action = self.menu.addAction("Show body geometry")
+                geometry_action.setObjectName("sphinxsim-particle-body-geometry")
+                geometry_action.setCheckable(True)
+                geometry_action.setChecked(
+                    controller.body_geometry_visibility[geometry_key]
+                )
+                geometry_action.toggled.connect(
+                    lambda visible: controller.set_body_geometry_visible(body, visible)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
+            clipping = self.menu.addMenu("Clipping")
+            clipping.setObjectName("sphinxsim-body-clipping")
+            clip_action = clipping.addAction("Enable particle clipping")
             clip_action.setObjectName("sphinxsim-particle-clip-enabled")
             clip_action.setCheckable(True)
             clip_action.setChecked(body in controller.clipped_bodies)
@@ -1918,6 +2270,25 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     controller.set_clipping(body, enabled)
 
             clip_action.toggled.connect(toggle_clipping)
+            if (
+                body in controller.body_geometry_available
+                and controller.body_geometry_clipping_callback is not None
+            ):
+                geometry_clip_action = clipping.addAction(
+                    "Enable body geometry clipping"
+                )
+                geometry_clip_action.setObjectName(
+                    "sphinxsim-particle-geometry-clip-enabled"
+                )
+                geometry_clip_action.setCheckable(True)
+                geometry_clip_action.setChecked(
+                    controller.body_geometry_clipping.get(body, False)
+                )
+                geometry_clip_action.toggled.connect(
+                    lambda enabled: controller.set_body_geometry_clipping(body, enabled)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
             configure_action = clipping.addAction("Configure clip plane...")
             configure_action.setObjectName("sphinxsim-particle-clip-configure")
 
@@ -1927,7 +2298,7 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                 origin, normal, inverted = controller.clip_plane_settings(body)
                 dialog = QtWidgets.QDialog(widget)
                 dialog.setObjectName("sphinxsim-particle-clip-plane-dialog")
-                dialog.setWindowTitle(f"Clip particles: {body}")
+                dialog.setWindowTitle(f"Clip body: {body}")
                 dialog.setStyleSheet("""
                     QDialog#sphinxsim-particle-clip-plane-dialog {
                         background: #202329;
@@ -2040,6 +2411,84 @@ def install_particle_menu(widget: Any, controller: ParticleVisibility) -> Any:
                     QtWidgets.QMessageBox.warning(widget, "Particle clipping", str(exc))
 
             configure_action.triggered.connect(configure_clip_plane)
+            threshold_fields = controller.thresholdable_fields(body)
+            threshold_action = self.menu.addAction("Threshold view...")
+            threshold_action.setObjectName("sphinxsim-particle-threshold")
+            threshold_action.setEnabled(bool(threshold_fields))
+
+            def configure_threshold() -> None:
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                fields = controller.thresholdable_fields(body)
+                if not fields:
+                    return
+                current = controller.thresholds.get(body)
+                dialog = QtWidgets.QDialog(widget)
+                dialog.setObjectName("sphinxsim-particle-threshold-dialog")
+                dialog.setWindowTitle(f"Threshold particles: {body}")
+                layout = QtWidgets.QFormLayout(dialog)
+                field_choice = QtWidgets.QComboBox(dialog)
+                field_choice.setObjectName("sphinxsim-particle-threshold-field")
+                for name in fields:
+                    field_choice.addItem(name)
+                if current is not None and current[0] in fields:
+                    field_choice.setCurrentText(current[0])
+
+                minimum = QtWidgets.QDoubleSpinBox(dialog)
+                minimum.setObjectName("sphinxsim-particle-threshold-minimum")
+                minimum.setDecimals(12)
+                minimum.setRange(-1e100, 1e100)
+                maximum = QtWidgets.QDoubleSpinBox(dialog)
+                maximum.setObjectName("sphinxsim-particle-threshold-maximum")
+                maximum.setDecimals(12)
+                maximum.setRange(-1e100, 1e100)
+
+                def set_bounds(field: str) -> None:
+                    low, high = fields[field]
+                    if current is not None and current[0] == field:
+                        low, high = current[1], current[2]
+                    minimum.setValue(low)
+                    maximum.setValue(high)
+
+                field_choice.currentTextChanged.connect(set_bounds)
+                set_bounds(field_choice.currentText())
+                layout.addRow("Scalar field", field_choice)
+                layout.addRow("Minimum (inclusive)", minimum)
+                layout.addRow("Maximum (inclusive)", maximum)
+                buttons = QtWidgets.QDialogButtonBox(
+                    QtWidgets.QDialogButtonBox.StandardButton.Ok
+                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+                    parent=dialog,
+                )
+                buttons.accepted.connect(dialog.accept)
+                buttons.rejected.connect(dialog.reject)
+                layout.addRow(buttons)
+                from sphinxsim.json_editor.editor import _set_windows_dark_title_bar
+
+                _set_windows_dark_title_bar(dialog)
+                if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                    return
+                if scene_key != controller.scene_key or body not in controller.bodies:
+                    return
+                try:
+                    controller.set_threshold(
+                        body,
+                        field_choice.currentText(),
+                        minimum.value(),
+                        maximum.value(),
+                    )
+                except ValueError as exc:
+                    QtWidgets.QMessageBox.warning(widget, "Particle threshold", str(exc))
+
+            threshold_action.triggered.connect(configure_threshold)
+            if body in controller.thresholds:
+                clear_threshold = self.menu.addAction("Clear threshold")
+                clear_threshold.setObjectName("sphinxsim-particle-threshold-clear")
+                clear_threshold.triggered.connect(
+                    lambda: controller.clear_threshold(body)
+                    if scene_key == controller.scene_key and body in controller.bodies
+                    else None
+                )
             representation = self.menu.addMenu("Representation")
             representation.setObjectName("sphinxsim-particle-representation")
             representation_group = QtGui.QActionGroup(representation)

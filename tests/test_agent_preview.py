@@ -14,7 +14,7 @@ from sphinxsim.visualization.agent_preview import (
 )
 
 
-CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 requires_desktop = pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",
@@ -179,7 +179,7 @@ def test_observer_preserves_hidden_particles_and_resets_on_run_switch(tmp_path):
         observer.tick()
         actor = plotter.renderer.actors["particle-preview-GranularBody"]
         assert not actor.GetVisibility()
-        assert visibility.legend.GetEntryString(0) == "GranularBody Particles"
+        assert visibility.legend.GetEntryString(0) == "GranularBody"
 
         prepare_run(tmp_path, 2, time=0.2)
         save_workflow(tmp_path, [first])

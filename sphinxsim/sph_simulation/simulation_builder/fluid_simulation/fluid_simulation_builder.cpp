@@ -1,5 +1,6 @@
 #include "fluid_simulation_builder.h"
 
+#include "body_builder.h"
 #include "constraint_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
@@ -26,8 +27,8 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Creating bodies with inital geometry, materials and particles.
     //----------------------------------------------------------------------
-    buildFluidBodies(sph_system, config_manager, config.at("fluid_bodies"));
-    buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
+    BodyBuilder::buildFluidBodies(sph_system, config_manager, config.at("fluid_bodies"));
+    BodyBuilder::buildSolidBodies(sph_system, config_manager, config.at("solid_bodies"));
     //----------------------------------------------------------------------
     // Define the main numerical methods used in the simulation.
     //----------------------------------------------------------------------
@@ -68,7 +69,8 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Define initial and boundary conditions, particle deletion and sorting.
     //----------------------------------------------------------------------
-    ConstraintBuilder::buildConstraintsIfPresent(sim, main_methods, config);
+    SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
+    ConstraintBuilder::buildExtraConstraintsIfPresent(sim, main_methods, config);
     buildInitialConditionIfPresent(sim, main_methods, config);
     buildRestartFromFileIfPresent(sim, main_methods, config);
     FluidDynamicsBuilder::buildBoundaryConditionsIfPresent(sim, main_methods, config);
@@ -79,7 +81,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     RecordingBuilder::finalizeBodyStatesRecording(sph_system, config_manager, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
-    RecordingBuilder::buildEnergyRecordingIfPresent(sim, main_methods, config);
+    RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
     auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system);
     //----------------------------------------------------------------------
     //	Define time integration method, screen output and observation sample rate.

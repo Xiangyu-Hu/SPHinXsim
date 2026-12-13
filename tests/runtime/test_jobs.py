@@ -29,7 +29,7 @@ def test_circle_primitive_builds_referenced_native_geometry(tmp_path):
     from sphinxsim.runtime.physics import check_config
 
     core = require_native()
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/submerged_cylinder.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/submerged_cylinder/config.json"
     config, _ = check_config(json.loads(source.read_text()))
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
@@ -49,7 +49,7 @@ def test_circle_primitive_builds_referenced_native_geometry(tmp_path):
 
 
 def configuration():
-    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/data/dambreak.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_2d_simulation/cases/dambreak/config.json"
     config = json.loads(source.read_text())
     config.pop("characteristic_dimensions", None)
     config["geometries"]["global_resolution"]["particle_spacing"] = .1
@@ -288,7 +288,7 @@ def test_native_3d_initial_frame_has_scaling_references(tmp_path):
     from sphinxsim.results import ResultCatalog
 
     pv = pytest.importorskip("pyvista")
-    source = Path(__file__).parents[1] / "test_simulation/test_3d_simulation/data/repose_angle.json"
+    source = Path(__file__).parents[1] / "test_simulation/test_3d_simulation/cases/repose_angle/config.json"
     config = json.loads(source.read_text())
     config["geometries"]["global_resolution"]["particle_spacing"] = 0.04
     path = tmp_path / "config.json"

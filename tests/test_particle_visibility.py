@@ -11,7 +11,7 @@ from sphinxsim.config.schemas import SimulationConfig
 from sphinxsim.visualization.particle_visibility import ParticleVisibility, install_particle_menu
 
 
-CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+CASE = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
@@ -37,9 +37,70 @@ def test_hidden_particle_does_not_change_other_legend_text_pixels():
         left, bottom = controller.legend.GetPositionCoordinate().GetComputedDisplayValue(renderer)
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDisplayValue(renderer)
         height = before.shape[0]
-        second_row = np.s_[height - (top + bottom) // 2:height - bottom, left:right]
-        assert np.array_equal(before[second_row], after[second_row])
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        names = _ordered_body_names(config, controller.bodies)
+        unchanged_index = names.index("WallBoundary")
+        row_height = (top - bottom) / len(names)
+        row_top = top - unchanged_index * row_height
+        row_bottom = row_top - row_height
+        row = np.s_[
+            max(0, int(height - row_top)):min(height, int(height - row_bottom)),
+            int(left):int(right),
+        ]
+        assert np.array_equal(before[row], after[row])
     finally:
+        plotter.close()
+
+
+def test_particle_legend_menu_suppresses_visibility_menu():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview import ConfigVisualizer
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(900, 650), auto_update=False)
+    controller = ParticleVisibility(plotter)
+    particle_filter = install_particle_menu(plotter, controller)
+    config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
+    controller.set_scene("legend-menu-overlap", config)
+    visualizer = ConfigVisualizer(config, CASE.parent)
+    visualizer._visibility_items = {"shape:GranularBody": "Body: GranularBody"}
+    visualizer.visibility["shape:GranularBody"] = True
+    visualizer.particle_visibility = controller
+    visualizer.install_visibility_controls(plotter)
+    try:
+        mesh = pv.Sphere()
+        mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
+        controller.add_actor("GranularBody", actor, mesh, initialized=True)
+        plotter.render()
+        app.processEvents()
+
+        renderer = plotter.renderers[0]
+        left, bottom = controller.legend.GetPositionCoordinate().GetComputedDoubleDisplayValue(renderer)
+        right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
+        width, height = plotter.render_window.GetSize()
+        position = QtCore.QPoint(
+            round(((left + right) / 2) * plotter.width() / width),
+            round((height - (bottom + top) / 2) * plotter.height() / height),
+        )
+        QtTest.QTest.mouseClick(
+            plotter, QtCore.Qt.MouseButton.RightButton, pos=position
+        )
+        QtTest.QTest.qWait(50)
+
+        assert particle_filter.menu is not None
+        assert particle_filter.menu.objectName() == "sphinxsim-particle-context-menu"
+        assert particle_filter.menu.isVisible()
+        assert visualizer._visibility_filter.menu is None
+    finally:
+        if particle_filter.menu is not None:
+            particle_filter.menu.close()
         plotter.close()
 
 
@@ -49,7 +110,7 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
     pv = pytest.importorskip("pyvista")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("PySide6")
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     from pyvistaqt import BackgroundPlotter
     from sphinxsim.ui.workbench.viewport import PreviewViewport
 
@@ -74,9 +135,11 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
     try:
         mesh = pv.Sphere()
         mesh.point_data["Temperature"] = np.arange(mesh.n_points)
+        mesh.point_data["Velocity"] = np.tile([1.0, 2.0, 3.0], (mesh.n_points, 1))
         actor = plotter.add_mesh(mesh, name="particle-preview-GranularBody")
         controller.add_actor("GranularBody", actor, mesh, initialized=True)
         controller.set_colour("GranularBody", "Temperature")
+        mesh.point_data["OriginalID"] = np.arange(mesh.n_points) + 1000
         app.processEvents()
         position = plotter.mapToGlobal(QtCore.QPoint(100, 100))
         for show_menu in (event_filter._show_menu, event_filter._show_palette_menu):
@@ -84,8 +147,102 @@ def test_particle_menus_use_top_level_window_as_parent(surface):
             app.processEvents()
             assert event_filter.menu.isVisible()
             assert event_filter.menu.parentWidget() is window
+            if show_menu == event_filter._show_menu:
+                threshold = next(
+                    (
+                        action
+                        for action in event_filter.menu.actions()
+                        if action.objectName() == "sphinxsim-particle-threshold"
+                    ),
+                    None,
+                )
+                assert threshold is not None and threshold.isEnabled()
+                dialog_state = {}
+
+                def inspect_threshold_dialog():
+                    dialog = app.activeModalWidget()
+                    assert dialog is not None
+                    field = dialog.findChild(
+                        QtWidgets.QComboBox, "sphinxsim-particle-threshold-field"
+                    )
+                    minimum = dialog.findChild(
+                        QtWidgets.QDoubleSpinBox, "sphinxsim-particle-threshold-minimum"
+                    )
+                    maximum = dialog.findChild(
+                        QtWidgets.QDoubleSpinBox, "sphinxsim-particle-threshold-maximum"
+                    )
+                    assert field is not None
+                    field.setCurrentText("Temperature")
+                    assert field.currentText() == "Temperature"
+                    assert minimum is not None and maximum is not None
+                    minimum.setValue(5.0)
+                    maximum.setValue(10.0)
+                    dialog_state["bounds"] = (minimum.value(), maximum.value())
+                    dialog.accept()
+
+                QtCore.QTimer.singleShot(0, inspect_threshold_dialog)
+                threshold.trigger()
+                assert dialog_state["bounds"] == (5.0, 10.0)
+                assert controller.thresholds["GranularBody"] == (
+                    "Temperature",
+                    5.0,
+                    10.0,
+                )
+                assert actor.GetMapper().GetInput().GetNumberOfPoints() == 6
+                event_filter.menu.close()
+                plotter.render()
+                displayed_mesh = actor.GetMapper().GetInput()
+                point = displayed_mesh.GetPoint(0)
+                renderer = plotter.renderers[0]
+                renderer.SetWorldPoint(*point, 1.0)
+                renderer.WorldToDisplay()
+                display_x, display_y, _ = renderer.GetDisplayPoint()
+                rw_width, rw_height = plotter.render_window.GetSize()
+                click_position = QtCore.QPoint(
+                    round(display_x * plotter.width() / rw_width),
+                    round((rw_height - display_y) * plotter.height() / rw_height),
+                )
+                QtTest.QTest.mouseClick(
+                    plotter,
+                    QtCore.Qt.MouseButton.RightButton,
+                    pos=click_position,
+                )
+                QtTest.QTest.qWait(50)
+                interactor = plotter.iren.interactor
+                assert interactor.GetInteractorStyle().GetState() == 0
+                probe_menu = event_filter.menu
+                assert probe_menu is not None
+                assert probe_menu.objectName() == "sphinxsim-particle-probe-menu"
+                assert probe_menu.parentWidget() is window
+                picked_values = [
+                    item.text()
+                    for item in probe_menu.actions()
+                    if item.text() and item.isEnabled() is False
+                ]
+                assert "OriginalID: 1005" in picked_values
+                assert "Temperature: 5" in picked_values
+                assert "Velocity: (1, 2, 3)" in picked_values
+                probe_menu.close()
+                QtTest.QTest.mouseMove(plotter, click_position + QtCore.QPoint(20, 0))
+                assert interactor.GetInteractorStyle().GetState() == 0
+                event_filter._show_menu(
+                    "GranularBody", position, controller.scene_key
+                )
+                clear_threshold = next(
+                    (
+                        action
+                        for action in event_filter.menu.actions()
+                        if action.objectName() == "sphinxsim-particle-threshold-clear"
+                    ),
+                    None,
+                )
+                assert clear_threshold is not None
+                clear_threshold.trigger()
+                assert "GranularBody" not in controller.thresholds
+                assert actor.GetMapper().GetInput().GetNumberOfPoints() == mesh.n_points
             event_filter.menu.close()
             app.processEvents()
+
         assert not any("must be a top level window" in message for message in messages)
     finally:
         QtCore.qInstallMessageHandler(previous_handler)
@@ -101,7 +258,7 @@ def test_particle_legend_menu_and_actor_replacement(surface):
     np = pytest.importorskip("numpy")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("PySide6")
-    from PySide6 import QtCore, QtTest, QtWidgets
+    from PySide6 import QtCore, QtGui, QtTest, QtWidgets
     from pyvistaqt import BackgroundPlotter
     from sphinxsim.ui.workbench.viewport import PreviewViewport
 
@@ -116,6 +273,19 @@ def test_particle_legend_menu_and_actor_replacement(surface):
     event_filter = install_particle_menu(plotter, controller)
     config = SimulationConfig.model_validate_json(CASE.read_text(encoding="utf-8"))
     controller.set_scene("first-run", config)
+    controller.body_geometry_visibility = {"surface:GranularBody": False}
+    controller.body_geometry_clipping = {"GranularBody": False}
+    controller.body_geometry_available = {"GranularBody"}
+    geometry_changes = []
+    geometry_clip_changes = []
+    controller.body_geometry_visibility_callback = (
+        lambda body, visible: geometry_changes.append((body, visible))
+    )
+    controller.body_geometry_clipping_callback = (
+        lambda body, enabled, origin, normal, inverted: geometry_clip_changes.append(
+            (body, enabled, origin, normal, inverted)
+        )
+    )
     try:
         first = plotter.add_mesh(pv.Sphere(), name="particle-preview-GranularBody")
         second = plotter.add_mesh(pv.Sphere(center=(2, 0, 0)), name="particle-preview-WallBoundary")
@@ -129,9 +299,19 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         right, top = controller.legend.GetPosition2Coordinate().GetComputedDoubleDisplayValue(renderer)
         x = (left + right) / 2
         y = top - (top - bottom) / 4
-        assert controller.body_at(x, y) == "GranularBody"
-        assert controller.body_at(x, bottom + (top - bottom) / 4) == "WallBoundary"
+        from sphinxsim.visualization.preview import _ordered_body_names
+
+        ordered_bodies = _ordered_body_names(config, controller.bodies)
+        granular_legend_index = ordered_bodies.index("GranularBody")
+        assert controller.body_at(x, y) == ordered_bodies[0]
+        assert controller.body_at(
+            x, bottom + (top - bottom) / 4
+        ) == ordered_bodies[-1]
         assert controller.body_at(left - 1, y) is None
+        y = top - (top - bottom) * (
+            granular_legend_index + 0.5
+        ) / len(ordered_bodies)
+        assert controller.body_at(x, y) == "GranularBody"
         width, height = plotter.render_window.GetSize()
         pos = QtCore.QPoint(round(x * plotter.width() / width),
                             round((height - y) * plotter.height() / height))
@@ -145,22 +325,41 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         QtTest.QTest.qWait(50)
         menu = event_filter.menu
         assert menu is not None and menu.isVisible()
-        action = menu.actions()[0]
+        action = menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         assert action.text() == "Show particles" and action.isChecked()
-        clipping = menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-clipping")
+        geometry_action = next(
+            action for action in menu.actions()
+            if action.objectName() == "sphinxsim-particle-body-geometry"
+        )
+        assert geometry_action is not None
+        assert geometry_action.text() == "Show body geometry"
+        assert not geometry_action.isChecked()
+        geometry_action.trigger()
+        assert geometry_changes == [("GranularBody", True)]
+        assert controller.body_geometry_visibility["surface:GranularBody"]
+        clipping = menu.findChild(QtWidgets.QMenu, "sphinxsim-body-clipping")
         assert clipping is not None
         clip_action = next(
             item for item in clipping.actions()
             if item.objectName() == "sphinxsim-particle-clip-enabled"
         )
         assert not clip_action.isChecked()
+        geometry_clip_action = next(
+            item for item in clipping.actions()
+            if item.objectName() == "sphinxsim-particle-geometry-clip-enabled"
+        )
+        assert not geometry_clip_action.isChecked()
+        geometry_clip_action.trigger()
+        assert geometry_clip_changes == [
+            ("GranularBody", True, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), False)
+        ]
         clip_action.trigger()
         assert "GranularBody" in controller.clipped_bodies
         assert first.GetMapper().GetInput().GetNumberOfPoints() < pv.Sphere().n_points
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
-        clipping = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-particle-clipping")
+        clipping = event_filter.menu.findChild(QtWidgets.QMenu, "sphinxsim-body-clipping")
         configure_action = next(
             item for item in clipping.actions()
             if item.objectName() == "sphinxsim-particle-clip-configure"
@@ -200,26 +399,30 @@ def test_particle_legend_menu_and_actor_replacement(surface):
         assert "background: #202329" in dialog_styles[0]
         assert controller.clip_normals["GranularBody"] == (0.0, 0.0, 1.0)
         legend = controller.legend
-        initial_colour = legend.GetEntryColor(0)
+        initial_colour = legend.GetEntryColor(granular_legend_index)
         text = [legend.GetEntryString(i) for i in range(2)]
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
         menu = event_filter.menu
-        action = menu.actions()[0]
+        action = menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         action.trigger()
         assert not first.GetVisibility()
         assert second.GetVisibility()
         assert controller.legend is legend
         assert [legend.GetEntryString(i) for i in range(2)] == text
-        assert legend.GetEntryColor(0) == pytest.approx(tuple(c * 0.75 for c in initial_colour))
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            tuple(c * 0.75 for c in initial_colour)
+        )
         menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
-        action = event_filter.menu.actions()[0]
+        action = event_filter.menu.findChild(QtGui.QAction, "sphinxsim-particle-visibility")
         assert not action.isChecked()
         action.trigger()
         assert first.GetVisibility()
-        assert legend.GetEntryColor(0) == pytest.approx(initial_colour)
+        assert legend.GetEntryColor(granular_legend_index) == pytest.approx(
+            initial_colour
+        )
         event_filter.menu.close()
         QtTest.QTest.mouseClick(plotter, QtCore.Qt.MouseButton.RightButton, pos=pos)
         QtTest.QTest.qWait(50)
@@ -579,7 +782,7 @@ def test_native_initialized_particle_colouring_persists_into_replay(tmp_path, mo
         core = load_sphinxsys_core_nd(2)
     except ImportError as exc:
         pytest.skip(f"Native 2D binding unavailable: {exc}")
-    source = CASE.parent / "dambreak.json"
+    source = CASE.parent.parent / "dambreak" / "config.json"
     data = json.loads(source.read_text())
     data["geometries"]["global_resolution"]["particle_spacing"] = 0.1
     data["particle_generation"]["relaxation_parameters"]["total_iterations"] = 1
@@ -917,6 +1120,85 @@ def test_long_variable_name_is_never_clipped_on_unmaximized_window():
             assert ys.min() >= 3
     finally:
         off_plotter.close()
+
+
+def test_replay_mode_selector_switches_paused_sequences(tmp_path):
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets
+    from pyvistaqt import BackgroundPlotter
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    plotter = BackgroundPlotter(show=True, window_size=(960, 620), auto_update=False)
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._using_background_plotter = True
+    runtime._animation_output_dir = tmp_path
+    runtime._animation_particle_body_names = {"GranularBody"}
+    pending = MagicMock()
+    runtime._pending_simulation = pending
+    mesh = pv.PolyData(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
+    for filename in ("GranularBody_ite_1.vtp", "GranularBody_0.vtp"):
+        mesh.save(str(tmp_path / filename))
+
+    try:
+        assert runtime.replay_animation(relaxation=True, _automatic=True) == 0
+        app.processEvents()
+        toolbar = runtime._replay_toolbar
+        assert toolbar is not None and toolbar.isVisible()
+        mode = toolbar.findChild(QtWidgets.QComboBox, "sphinxsim-replay-mode")
+        assert mode.currentText() == "Particle relaxation"
+        assert not mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+        assert runtime._live_replay_mode
+        assert runtime._pending_simulation is pending
+
+        runtime._animation_run_completed = True
+        simulation_snapshot = tmp_path / "GranularBody_0.vtp"
+        simulation_snapshot.unlink()
+        assert runtime.replay_animation(relaxation=True, _autoplay=False) == 0
+        assert not mode.model().item(0).isEnabled()
+        mesh.save(str(simulation_snapshot))
+        assert runtime.replay_animation() == 0
+        assert mode.currentText() == "Simulation"
+        assert mode.model().item(0).isEnabled()
+        assert mode.model().item(1).isEnabled()
+
+        mode.setCurrentIndex(1)
+        assert runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_ite_1.vtp"
+        assert runtime._pending_simulation is pending
+
+        mode.setCurrentIndex(0)
+        assert not runtime._replay_relaxation
+        assert runtime._replay_index == 0
+        assert not runtime._live_replay_mode
+        assert runtime._active_particle_vtp_map()["GranularBody"].name == "GranularBody_0.vtp"
+
+        runtime._live_run_thread = MagicMock()
+        runtime._live_run_thread.is_alive.return_value = True
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not mode.isEnabled()
+        assert not runtime._replay_relaxation
+        runtime._live_run_thread = None
+        runtime._sync_replay_toolbar_ui()
+
+        (tmp_path / "GranularBody_ite_1.vtp").unlink()
+        mode.setCurrentIndex(1)
+        assert mode.currentText() == "Simulation"
+        assert not runtime._live_replay_mode
+        assert not mode.model().item(1).isEnabled()
+        assert "Replay unavailable" in plotter.app_window.statusBar().currentMessage()
+    finally:
+        runtime._stop_live_refresh()
+        plotter.close()
+        app.processEvents()
 
 
 def test_paraview_style_replay_control_bar_buttons_slider_and_step_picker(tmp_path):

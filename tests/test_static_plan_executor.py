@@ -161,7 +161,7 @@ def test_parameterized_preset_copies_updates_validates_and_runs(
     store: AgentTaskStore,
 ) -> None:
     source = Path(
-        "tests/test_simulation/test_2d_simulation/data/column_collapse.json"
+        "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     )
     original_text = source.read_text(encoding="utf-8")
     task, plan = create_friction_angle_column_collapse_task(

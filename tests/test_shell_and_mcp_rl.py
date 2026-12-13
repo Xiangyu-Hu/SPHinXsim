@@ -18,7 +18,13 @@ from sphinxsim.agent.runtime import _resolve_mcp_root
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SLOSHING_CONFIG = PROJECT_ROOT / "project" / "simulation" / "2d_sloshing_suppression" / "config.json"
 COLUMN_COLLAPSE_CONFIG = (
-    PROJECT_ROOT / "tests" / "test_simulation" / "test_2d_simulation" / "data" / "column_collapse.json"
+    PROJECT_ROOT
+    / "tests"
+    / "test_simulation"
+    / "test_2d_simulation"
+    / "cases"
+    / "column_collapse"
+    / "config.json"
 )
 
 

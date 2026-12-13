@@ -344,7 +344,9 @@ void initializeRLRuntimeSensors(SPHSimulation &sim, const json &config)
                 continue;
             }
             RealBody &body = sph_system.getBodyByName<RealBody>(body_name);
-            Gravity &gravity = config_manager.getEntity<Gravity>(name + "_Gravity");
+            Gravity &gravity = config_manager.hasEntity<GravityConfig>("GravityConfig")
+                                   ? config_manager.getEntity<GravityConfig>("GravityConfig").gravity_
+                                   : config_manager.getEntity<Gravity>(name + "_Gravity");
             auto &reduce_dyn = main_methods.template addReduceDynamics<TotalMechanicalEnergyCK>(
                 body, gravity);
 

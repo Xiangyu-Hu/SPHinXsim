@@ -34,6 +34,8 @@ visualization = [
 ]
 chatbot = [
     "chainlit>=2.11,<3.0",
+    # Traceloop still imports LogExporter, removed in SDK 1.46.
+    "opentelemetry-sdk<1.46",
 ]
 
 cad = ["cadquery>=2.6,<2.7", "vtk>=9.3,<9.5", "manifold3d>=3.2,<4"]
@@ -61,4 +63,3 @@ tmp_path_retention_policy = "none"
 markers = [
     "integration: integration tests requiring live services (skipped in CI and when services unavailable)",
 ]
-

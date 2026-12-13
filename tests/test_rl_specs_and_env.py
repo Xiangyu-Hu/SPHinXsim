@@ -159,4 +159,8 @@ def test_cli_and_capabilities_work_when_gymnasium_is_absent() -> None:
     payload = json.loads(proc.stdout)
     assert payload["ok"] is True
     constraint_names = {c["name"] for c in payload["data"]["capabilities"]["constraints"]}
-    assert "kinematic_controlled" in constraint_names
+    extra_constraint_names = {
+        c["name"] for c in payload["data"]["capabilities"]["extra_constraints"]
+    }
+    assert {"fixed", "simbody"}.issubset(constraint_names)
+    assert "kinematic_controlled" in extra_constraint_names

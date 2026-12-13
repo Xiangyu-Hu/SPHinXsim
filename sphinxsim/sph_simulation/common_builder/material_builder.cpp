@@ -108,6 +108,28 @@ void MaterialBuilder::addMatterMaterial(
         return;
     }
 
+    if (type == "saint_venant_kirchhoff_solid")
+    {
+        Real density = scaling_config.jsonToReal(config.at("density"), "Density");
+        Real youngs_modulus = scaling_config.jsonToReal(config.at("youngs_modulus"), "Stress");
+        Real poisson_ratio = scaling_config.jsonToReal(config.at("poisson_ratio"), "Dimensionless");
+        auto &material = sph_body.defineMatterMaterial<SaintVenantKirchhoffSolid>(
+            density, youngs_modulus, poisson_ratio);
+        config_manager.addEntity(sph_body.Name() + "SaintVenantKirchhoffSolid", &material);
+        return;
+    }
+
+    if (type == "neohookean_solid")
+    {
+        Real density = scaling_config.jsonToReal(config.at("density"), "Density");
+        Real youngs_modulus = scaling_config.jsonToReal(config.at("youngs_modulus"), "Stress");
+        Real poisson_ratio = scaling_config.jsonToReal(config.at("poisson_ratio"), "Dimensionless");
+        auto &material = sph_body.defineMatterMaterial<NeoHookeanSolid>(
+            density, youngs_modulus, poisson_ratio);
+        config_manager.addEntity(sph_body.Name() + "NeoHookeanSolid", &material);
+        return;
+    }    
+
     if (type == "j2_plasticity")
     {
         Real density = scaling_config.jsonToReal(config.at("density"), "Density");
@@ -159,12 +181,12 @@ void MaterialBuilder::addMatterMaterial(
                                ? scaling_config.jsonToReal(config.at("sound_speed"), "Speed")
                                : sqrt(youngs_modulus /
                                       (density * Real(3) * (Real(1) - Real(2) * poisson_ratio)));
-        Real friction_angle = scaling_config.jsonToReal(config.at("friction_angle"), "Dimensionless");
+        Real friction_angle = scaling_config.jsonToAngel(config.at("friction_angle"));
         Real cohesion = config.contains("cohesion")
                             ? scaling_config.jsonToReal(config.at("cohesion"), "Stress")
                             : Real(0);
         Real dilatancy_angle = config.contains("dilatancy_angle")
-                                   ? scaling_config.jsonToReal(config.at("dilatancy_angle"), "Dimensionless")
+                                   ? scaling_config.jsonToAngel(config.at("dilatancy_angle"))
                                    : Real(0);
         auto &material = sph_body.defineMatterMaterial<PlasticContinuum>(
             density, sound_speed, youngs_modulus, poisson_ratio,

@@ -63,6 +63,21 @@ def test_shell_isomorphic_commands_and_results(tmp_path, monkeypatch, capsys):
     assert '"solver_frames": 1' in stdout
 
 
+def test_shell_plot_uses_requested_output_directory(tmp_path, monkeypatch, capsys):
+    shown_directories = []
+    monkeypatch.setattr(
+        "sphinxsim.cli._ShellPreviewRuntime.show_time_series",
+        lambda _runtime, output_dir: shown_directories.append(Path(output_dir)),
+    )
+    output_dir = tmp_path / "run"
+    inputs = [f"plot --output-dir {output_dir}", "exit"]
+    with patch("builtins.input", side_effect=inputs):
+        assert main(["shell"]) == 0
+
+    assert shown_directories == [output_dir.resolve()]
+    assert f"Showing recorded time series from: {output_dir}" in capsys.readouterr().out
+
+
 @pytest.mark.skipif(
     __import__("os").name != "posix",
     reason="Detached local supervisor test requires POSIX",

@@ -16,7 +16,7 @@ from sphinxsim.ui.workbench.document import WorkbenchDocument
 app = QtWidgets.QApplication([])
 workspace = Path(sys.argv[1]).resolve()
 workspace.mkdir(parents=True, exist_ok=True)
-source = (ROOT / "tests/test_simulation/test_2d_simulation/data/column_collapse.json").read_text(encoding="utf-8")
+source = (ROOT / "tests/test_simulation/test_2d_simulation/cases/column_collapse/config.json").read_text(encoding="utf-8")
 payload = json.loads(source)
 payload["gravity"] = [0.0, -9.8]
 payload["fluid_boundary_conditions"] = []
@@ -32,6 +32,23 @@ assert editor.text() == source
 assert not editor.dirty
 assert editor.tree.headerItem().text(0) == "Setting"
 assert editor.tree.headerItem().text(1) == "Value"
+
+position = ("observers", 0, "positions", 0)
+positions = position[:-1]
+assert isinstance(editor._fields[position], QtWidgets.QLineEdit)
+assert editor._items[position].childCount() == 0
+editor._fields[position].setText("[0.1, 0.2]")
+assert json.loads(document.text)["observers"][0]["positions"] == [[0.1, 0.2]]
+assert editor.validate_config().observers[0].positions == [[0.1, 0.2]]
+editor.revert()
+assert json.loads(document.text)["observers"][0]["positions"] == [[0.0, 0.05]]
+editor.tree.setCurrentItem(editor._items[position])
+editor.buttons["Remove"].click()
+editor.tree.setCurrentItem(editor._items[positions])
+editor.buttons["Add"].click()
+assert json.loads(editor.text())["observers"][0]["positions"] == [[0.0, 0.0]]
+editor.revert()
+editor.revert()
 
 path = ("solver_parameters", "end_time")
 original_end = editor._fields[path].text()

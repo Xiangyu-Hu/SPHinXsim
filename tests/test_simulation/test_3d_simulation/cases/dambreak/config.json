@@ -1,0 +1,207 @@
+{
+  "simulation_type": "fluid_dynamics",
+
+  "geometries": {
+    "system_domain": {
+      "upper_bound": [5.366, 2.0, 0.5],
+      "lower_bound": [0.0, 0.0, 0.0]
+    },
+    "global_resolution": { "particle_spacing": 0.05 },
+    "shapes": [
+      {
+        "name": "WaterBody",
+        "type": "bounding_box",
+        "lower_bound": [0.0, 0.0, 0.0],
+        "upper_bound": [2.0, 1.0, 0.5]
+      },
+      {
+        "name": "EmitterCylinder",
+        "type": "cylinder",
+        "radius": 0.1,
+        "half_height": 0.1,
+        "transform": {
+          "translation": [0.5, 1.5, 0.25],
+          "rotation_angle": 0.7854,
+          "rotation_axis": [0.0, 0.0, 1.0]
+        }
+      },
+      {
+        "name": "WallInnerBox",
+        "type": "bounding_box",
+        "lower_bound": [0.0, 0.0, 0.0],
+        "upper_bound": [5.366, 2.0, 0.5]
+      },
+      {
+        "name": "WallOuterBox",
+        "type": "expanded_box",
+        "original": "WallInnerBox",
+        "expansion": 0.1
+      },
+      {
+        "name": "WallBoundary",
+        "type": "complex_shape",
+        "sub_shapes": ["WallOuterBox", "WallInnerBox"],
+        "operations": ["union", "subtraction"]
+      },
+      {
+        "name": "XmasTree",
+        "type": "triangle_mesh",
+        "file_name": "xmas_tree.stl",
+        "transform": {
+          "translation": [4.0, 0.0, 0.25],
+          "rotation_angle": "- pi / 2.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        },
+        "scale": 0.01
+      }
+    ],
+    "oriented_boxes": [
+      {
+        "name": "Emitter",
+        "type": "region",
+        "half_size": [0.1, 0.125, 0.125],
+        "transform": {
+          "translation": [0.5, 1.5, 0.25],
+          "rotation_angle": 0.7854,
+          "rotation_axis": [0.0, 0.0, 1.0]
+        }
+      },
+      {
+        "name": "MiddleWaterHeightColumn",
+        "type": "region",
+        "half_size": [0.05, 1.0, 0.05],
+        "transform": {
+          "translation": [2.683, 1.0, 0.25],
+          "rotation_angle": 0.0,
+          "rotation_axis": [0.0, 0.0, 1.0]
+        }
+      },
+      {
+        "name": "Clamp",
+        "type": "region",
+        "half_size": [0.3, 0.025, 0.3],
+        "transform": {
+          "translation": [4.0, 0.025, 0.25],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
+      }
+    ]
+  },
+
+  "particle_generation": {
+    "bodies": [
+      {
+        "name": "WaterBody",
+        "cylinder_shape_inserts": ["EmitterCylinder"]
+      },
+      {
+        "name": "WallBoundary",
+        "solid_body": {}
+      },
+      {
+        "name": "XmasTree",
+        "solid_body": {
+          "refinement_to_global": 2.0
+        },
+        "relaxation": {
+          "level_set": {}
+        }
+      }
+    ],
+    "relaxation_parameters": {
+      "total_iterations": 1000
+    }
+  },
+
+  "fluid_bodies": [
+    {
+      "name": "WaterBody",
+      "material": {
+        "type": "weakly_compressible_fluid",
+        "density": 1.0
+      },
+      "particle_reserve_factor": 1.0
+    }
+  ],
+
+  "solid_bodies": [
+    {
+      "name": "WallBoundary",
+      "material": {
+        "type": "rigid_body"
+      }
+    },
+    {
+      "name": "XmasTree",
+      "material": {
+        "type": "neohookean_solid",
+        "density": 1.10,
+        "youngs_modulus": 2.0e1,
+        "poisson_ratio": 0.49
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "Clamp"
+        }
+      ]
+    }
+  ],
+
+  "fluid_boundary_conditions": [
+    {
+      "body_name": "WaterBody",
+      "oriented_box": "Emitter",
+      "type": "emitter",
+      "inflow_speed": 2.0,
+      "on_schedule": {
+        "switch_on_time": 1.0,
+        "duration": 5.0
+      }
+    }
+  ],
+
+  "gravity": [0.0, -1.0, 0.0],
+
+  "observers": [
+    {
+      "name": "FluidObserver",
+      "observed_body": "WaterBody",
+      "variable": { "real_type": "Pressure" },
+      "positions": [
+        [5.366, 0.01, 0.25],
+        [5.366, 0.1, 0.25],
+        [5.366, 0.2, 0.25],
+        [5.366, 0.24, 0.25],
+        [5.366, 0.252, 0.25],
+        [5.366, 0.266, 0.25]
+      ]
+    }
+  ],
+  "reduced_quantity_recording": [
+    {
+      "name": "WaterMechanicalEnergy",
+      "body": "WaterBody",
+      "quantity": "TotalMechanicalEnergy"
+    },
+    {
+      "name": "WaterHeightAtDomainMiddle",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "MiddleWaterHeightColumn",
+      "quantity": "UpperFrontInAxisDirection",
+      "axis": 1
+    }
+  ],
+  "solver_parameters": {
+    "end_time": 20.0,
+    "output_interval": 0.1,
+    "screen_interval": 100,
+    "fluid_dynamics": {
+      "acoustic_cfl": 0.6,
+      "advection_cfl": 0.25,
+      "particle_sort_frequency": 100
+    }
+  }
+}

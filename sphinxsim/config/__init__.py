@@ -2,6 +2,7 @@
 
 from sphinxsim.config.schemas import (
     BodyConstraintConfig,
+    ExtraConstraintConfig,
     DomainConfig,
     FluidBodyConfig,
     FluidBoundaryConditionConfig,
@@ -11,6 +12,7 @@ from sphinxsim.config.schemas import (
     ObserverConfig,
     ParticleGenerationConfig,
     ParabolicVelocityConfig,
+    ReducedQuantityRecordingConfig,
     ShapeConfig,
     SimulationConfig,
     SimulationType,
@@ -21,6 +23,7 @@ from sphinxsim.config.schemas import (
 
 __all__ = [
     "BodyConstraintConfig",
+    "ExtraConstraintConfig",
     "DomainConfig",
     "FluidBodyConfig",
     "FluidBoundaryConditionConfig",
@@ -30,6 +33,7 @@ __all__ = [
     "ObserverConfig",
     "ParticleGenerationConfig",
     "ParabolicVelocityConfig",
+    "ReducedQuantityRecordingConfig",
     "ShapeConfig",
     "SimulationConfig",
     "SimulationType",

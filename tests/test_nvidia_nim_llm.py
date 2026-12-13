@@ -363,6 +363,9 @@ class TestNvidiaNIMLLMUpdate:
         assert all(body.name != "WaterBody" for body in updated.fluid_bodies)
         assert any(body.name == "SoilBody" for body in updated.fluid_bodies)
         assert all(observer.observed_body != "WaterBody" for observer in updated.observers)
+        recordings = [*updated.energy_recording, *updated.reduced_quantity_recording]
+        assert all(recording.body != "WaterBody" for recording in recordings)
+        assert any(recording.body == "SoilBody" for recording in recordings)
 
     def test_update_shape_rename_propagates_for_other_shape_names(self):
         llm = NvidiaNIMLLM(api_key="test-key")

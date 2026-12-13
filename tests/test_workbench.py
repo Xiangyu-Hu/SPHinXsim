@@ -17,7 +17,7 @@ from sphinxsim.ui.workbench.document import WorkbenchDocument
 
 @pytest.fixture(params=["\n", "\r\n"], ids=["lf", "crlf"])
 def document(tmp_path, request):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     case = tmp_path / "case.json"
     case.write_bytes(source.read_text(encoding="utf-8").replace("\n", request.param).encode("utf-8"))
     return WorkbenchDocument(case)
@@ -34,7 +34,7 @@ def connection(document):
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_legacy_container_bounds_load_as_a_migrated_draft_until_save(tmp_path, newline):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     polygon = payload["geometries"]["shapes"][1]["polygons"][0]
     inner_box = polygon.pop("inner_box")
@@ -68,7 +68,7 @@ def test_legacy_container_bounds_load_as_a_migrated_draft_until_save(tmp_path, n
 
 @pytest.mark.parametrize("problem", ["mixed", "incomplete"])
 def test_ambiguous_legacy_container_bounds_report_an_error_without_writing(tmp_path, problem):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     polygon = payload["geometries"]["shapes"][1]["polygons"][0]
     polygon["inner_lower_bound"] = [0.0, 0.0]
@@ -86,7 +86,7 @@ def test_ambiguous_legacy_container_bounds_report_an_error_without_writing(tmp_p
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_legacy_particle_generation_opens_as_a_reviewable_draft(tmp_path, newline):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     generation = payload["particle_generation"]
     payload["particle_generation"] = {"build_and_run": True, "settings": generation}
@@ -106,7 +106,7 @@ def test_legacy_particle_generation_opens_as_a_reviewable_draft(tmp_path, newlin
 
 @pytest.mark.parametrize("problem", ["mixed", "disabled"])
 def test_ambiguous_legacy_generation_preserves_the_saved_file(tmp_path, problem):
-    source = Path(__file__).parent / "test_simulation/test_2d_simulation/data/column_collapse.json"
+    source = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/column_collapse/config.json"
     payload = json.loads(source.read_text(encoding="utf-8"))
     generation = payload["particle_generation"]
     payload["particle_generation"] = {"build_and_run": problem != "disabled", "settings": generation}

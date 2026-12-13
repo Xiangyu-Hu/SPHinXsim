@@ -226,7 +226,10 @@ class GymEnvSpec(BaseModel):
             raise ValueError("RL environment requires a 2D or 3D SimulationConfig")
 
         constraints_by_body: dict[str, set[str]] = {}
-        for constraint in parsed.body_constraints:
+        for body in (*parsed.continuum_bodies, *parsed.solid_bodies):
+            for constraint in body.constraints:
+                constraints_by_body.setdefault(body.name, set()).add(constraint.type.value)
+        for constraint in parsed.extra_constraints:
             constraints_by_body.setdefault(constraint.body_name, set()).add(
                 constraint.type.value
             )
@@ -356,7 +359,7 @@ def default_sloshing_suppression_config() -> dict[str, Any]:
             {"name": "WallBoundary", "material": {"type": "rigid_body"}},
         ],
         "gravity": [0.0, -9.81],
-        "body_constraints": [
+        "extra_constraints": [
             {"body_name": "ActiveBaffle", "type": "kinematic_controlled", "velocity": [0.0, 0.0], "lower_offset_bound": [-0.12, 0.0], "upper_offset_bound": [0.22, 0.0]}
         ],
         "observers": [

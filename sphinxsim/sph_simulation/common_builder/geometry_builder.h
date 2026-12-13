@@ -93,6 +93,8 @@ class GeometryBuilder
     static MultiPolygon parseMultiPolygon(
         const ScalingConfig &scaling_config, EntityManager &config_manager, const json &config);
     static CircleConfig parseCircleConfig(const ScalingConfig &scaling_config, const json &config);
+#else
+    static TransformGeometryCylinder parseCylinder(const ScalingConfig &scaling_config, const json &config);
 #endif
 
   private:

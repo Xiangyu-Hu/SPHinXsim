@@ -173,7 +173,12 @@ void GeometryBuilder::addPrimitive(
         return;
     }
 #else
-    // 3d-only primitives
+    if (type == "cylinder")
+    {
+        TransformGeometryCylinder cylinder = parseCylinder(scaling_config, config);
+        config_manager.emplaceEntity<TransformGeometryCylinder>(name, cylinder);
+        return;
+    }
 #endif
 
     throw std::runtime_error(
@@ -213,13 +218,23 @@ TransformGeometryBox GeometryBuilder::fetch_or_parseBox(
 {
     if (config.contains("primitive"))
     {
-        return TransformGeometryBox(config_manager.getEntity<TransformGeometryBox>(
-            config.at("primitive").get<std::string>()));
+        std::string prmtv_name = config.at("primitive").get<std::string>();
+
+        if (config_manager.hasEntity<TransformGeometryBox>(prmtv_name))
+        {
+            return TransformGeometryBox(config_manager.getEntity<TransformGeometryBox>(prmtv_name));
+        }
+#ifdef SPHINXSYS_3D
+        if (config_manager.hasEntity<TransformGeometryCylinder>(prmtv_name))
+        {
+            auto &cylinder =
+                config_manager.getEntity<TransformGeometryCylinder>(prmtv_name);
+            return TransformGeometryBox(
+                cylinder.getTransform(), cylinder.getCircumscribedGeometricBox());
+        }
+#endif
     }
-    else
-    {
-        return parseBox(scaling_config, config);
-    }
+    return parseBox(scaling_config, config);
 }
 //=================================================================================================//
 #ifdef SPHINXSYS_2D
@@ -238,6 +253,15 @@ CircleConfig GeometryBuilder::fectch_or_parseCircleConfig(
 }
 //=================================================================================================//
 #else
+TransformGeometryCylinder GeometryBuilder::parseCylinder(
+    const ScalingConfig &scaling_config, const json &config)
+{
+    Real radius = scaling_config.jsonToReal(config.at("radius"), "Length");
+    Real half_height = scaling_config.jsonToReal(config.at("half_height"), "Length");
+    Transform transform = scaling_config.jsonToTransform(config.at("transform"));
+    return TransformGeometryCylinder(transform, radius, half_height);
+}
+//=================================================================================================//
 TransformGeometryCylinder GeometryBuilder::fetch_or_parseCylinder(
     const ScalingConfig &scaling_config, EntityManager &config_manager, const json &config)
 {
@@ -248,10 +272,7 @@ TransformGeometryCylinder GeometryBuilder::fetch_or_parseCylinder(
     }
     else
     {
-        Real radius = scaling_config.jsonToReal(config.at("radius"), "Length");
-        Real half_height = scaling_config.jsonToReal(config.at("half_height"), "Length");
-        Transform transform = scaling_config.jsonToTransform(config.at("transform"));
-        return TransformGeometryCylinder(transform, radius, half_height);
+        return parseCylinder(scaling_config, config);
     }
 }
 #endif
@@ -268,7 +289,7 @@ SystemDomainConfig GeometryBuilder::parseSystemDomainConfig(
         first_shape_bound, scaling_config, config.at("global_resolution"));
 
 #if SPHINXSYS_USE_FLOAT
-    if (std::pow(system_config.particle_spacing_, Dimensions) < 1.0e-6)
+    if (math::pow(system_config.particle_spacing_, Dimensions) < 1.0e-6)
     {
         std::cout << "\n------------------------------------------------------------" << std::endl;
         std::cout << "Error: particle spacing is too small for float precision!" << std::endl;

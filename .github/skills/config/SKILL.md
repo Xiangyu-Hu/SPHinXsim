@@ -122,7 +122,7 @@ Current parser-aligned constraint:
 12. Simbody constraints require `config.restart`
 13. `solid_bodies[*].material.material_id_regions.regions[*].shape` must reference existing shapes
 14. Dimensional consistency across vectors (including gravity/observers, primitives, transforms, and active_strain center)
-15. 2D/3D compatibility checks: `multipolygon` is 2D-only; `triangle_mesh` is 3D-only
+15. 2D/3D compatibility checks: `multipolygon` is 2D-only; `triangle_mesh` and cylinder primitives/shapes are 3D-only
 
 ## Update Patch System
 
@@ -197,6 +197,7 @@ Each operation can specify `preconditions` (list of `PatchPrecondition`) checked
 `ShapeConfig` uses `@model_validator(mode="after")` to enforce type-specific required fields:
 - `bounding_box` → requires `lower_bound`, `upper_bound`
 - `box` / `region` / multipolygon `box` entries → support either inline geometry (`half_size` + `transform`) or primitive references (`primitive`)
+- `cylinder` → supports either a `cylinder` primitive reference or inline `radius`, `half_height`, and `transform`; cylinder primitives are 3D-only
 - `expanded_box` → requires `original` and `expansion`
 - `complex_shape` → requires `sub_shapes` and `operations` (union/subtraction only)
 - `multipolygon` → requires non-empty `polygons` with per-entry type validation

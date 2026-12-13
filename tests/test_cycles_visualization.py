@@ -40,6 +40,11 @@ from sphinxsim.visualization.cycles_runner import (
     render_results_with_cycles,
 )
 
+requires_desktop = pytest.mark.skipif(
+    os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Real rendering requires a display; Linux CI runs this under Xvfb",
+)
+
 
 def _sample_2d_config_dict() -> dict[str, Any]:
     from sphinxsim.llm import get_llm
@@ -1028,10 +1033,7 @@ def test_interactive_animation_uses_scene_state_and_reports_output(
         assert captured["scene_state"].hidden_scene_keys == {"shape:WallBoundary"}
 
 
-@pytest.mark.skipif(
-    sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
-    reason="VTK rendering requires a display",
-)
+@requires_desktop
 def test_vtk_frame_all_screenshot_reuses_plotter(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
@@ -1079,10 +1081,10 @@ def test_vtk_frame_all_screenshot_reuses_plotter(
     assert hash_file(Path(result["rendered_files"][0])) != hash_file(Path(result["rendered_files"][1]))
 
 
+@requires_desktop
 @pytest.mark.skipif(
-    (sys.platform.startswith("linux") and not os.environ.get("DISPLAY"))
-    or shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="VTK video test requires a display, ffmpeg, and ffprobe",
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="VTK video test requires ffmpeg and ffprobe",
 )
 @pytest.mark.parametrize("keep_sequence", [False, True])
 def test_vtk_video_encodes_real_frames(
@@ -1403,16 +1405,16 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
 def test_find_blender_resolves_snap_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
     from sphinxsim.visualization import cycles_runner
 
+    launcher = Path("/snap/bin/blender")
+    executable = Path("/snap/blender/current/blender")
+    monkeypatch.delenv("SPHINXSIM_BLENDER_EXECUTABLE", raising=False)
     monkeypatch.setattr(cycles_runner.shutil, "which", lambda _name: "/snap/bin/blender")
     monkeypatch.setattr(cycles_runner.os, "access", lambda _path, _mode: True)
-    monkeypatch.setattr(cycles_runner.Path, "is_file", lambda path: str(path) in {
-        "/snap/bin/blender",
-        "/snap/blender/current/blender",
-    })
+    monkeypatch.setattr(cycles_runner.Path, "is_file", lambda path: path in {launcher, executable})
     monkeypatch.setattr(cycles_runner.Path, "resolve", lambda path: (
-        Path("/usr/bin/snap") if str(path) == "/snap/bin/blender" else path
+        Path("/usr/bin/snap") if path == launcher else path
     ))
-    assert cycles_runner.find_blender_executable() == Path("/snap/blender/current/blender")
+    assert cycles_runner.find_blender_executable() == executable
 
 
 def test_parse_resolution_validation() -> None:

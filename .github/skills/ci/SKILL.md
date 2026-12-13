@@ -77,6 +77,10 @@ equivalent to the Linux native desktop and screenshot coverage.
   that running `pytest tests/` provides a display.
 - If a test is intentionally Linux-only, make that limitation explicit in the
   workflow or test configuration rather than implying it runs on every OS.
+- Cross-platform tests that mock filesystem paths should compare `Path`
+  objects, not `str(Path(...))` against POSIX literals: Windows normalizes
+  separators differently. Clear relevant environment overrides in discovery
+  tests so the intended lookup branch is exercised.
 - Preserve unrelated platform coverage when editing the workflow, and report
   clearly which jobs and platforms execute the changed tests.
 

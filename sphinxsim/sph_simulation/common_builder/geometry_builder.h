@@ -109,7 +109,7 @@ class GeometryBuilder
         const ScalingConfig &scaling_config, EntityManager &config_manager, const json &config);
 
 #ifdef SPHINXSYS_2D
-    static CircleConfig fectch_or_parseCircleConfig(
+    static CircleConfig fetch_or_parseCircleConfig(
         const ScalingConfig &scaling_config, EntityManager &config_manager, const json &config);
 #else
     static TransformGeometryCylinder fetch_or_parseCylinder(

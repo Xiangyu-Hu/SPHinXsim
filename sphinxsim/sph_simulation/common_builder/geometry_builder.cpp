@@ -218,17 +218,18 @@ TransformGeometryBox GeometryBuilder::fetch_or_parseBox(
 {
     if (config.contains("primitive"))
     {
-        std::string prmtv_name = config.at("primitive").get<std::string>();
+        std::string primitive_name = config.at("primitive").get<std::string>();
 
-        if (config_manager.hasEntity<TransformGeometryBox>(prmtv_name))
+        if (config_manager.hasEntity<TransformGeometryBox>(primitive_name))
         {
-            return TransformGeometryBox(config_manager.getEntity<TransformGeometryBox>(prmtv_name));
+            return TransformGeometryBox(
+                config_manager.getEntity<TransformGeometryBox>(primitive_name));
         }
 #ifdef SPHINXSYS_3D
-        if (config_manager.hasEntity<TransformGeometryCylinder>(prmtv_name))
+        if (config_manager.hasEntity<TransformGeometryCylinder>(primitive_name))
         {
             auto &cylinder =
-                config_manager.getEntity<TransformGeometryCylinder>(prmtv_name);
+                config_manager.getEntity<TransformGeometryCylinder>(primitive_name);
             return TransformGeometryBox(
                 cylinder.getTransform(), cylinder.getCircumscribedGeometricBox());
         }
@@ -238,7 +239,7 @@ TransformGeometryBox GeometryBuilder::fetch_or_parseBox(
 }
 //=================================================================================================//
 #ifdef SPHINXSYS_2D
-CircleConfig GeometryBuilder::fectch_or_parseCircleConfig(
+CircleConfig GeometryBuilder::fetch_or_parseCircleConfig(
     const ScalingConfig &scaling_config, EntityManager &config_manager, const json &config)
 {
     if (config.contains("primitive"))
@@ -371,7 +372,7 @@ MultiPolygon GeometryBuilder::parseMultiPolygon(
     if (polygon_type == "circle")
     {
         CircleConfig circle_config =
-            fectch_or_parseCircleConfig(scaling_config, config_manager, config);
+            fetch_or_parseCircleConfig(scaling_config, config_manager, config);
         multi_polygon.addCircle(
             circle_config.center_, circle_config.radius_, circle_config.resolution_, GeometricOps::add);
         return multi_polygon;

@@ -80,8 +80,8 @@ ParticleDynamicsGroup &ParticleGeneration::addConfigurationDynamics(
 void ParticleGeneration::addRelaxationResidue(
     RelaxationSystem &relaxation_system, EntityManager &config_manager, MainMethods &main_methods)
 {
-    ParticleDynamicsGroup &residue_indepenent = main_methods.addParticleDynamicsGroup();
-    ParticleDynamicsGroup &residue_depenent = main_methods.addParticleDynamicsGroup();
+    ParticleDynamicsGroup &residue_independent = main_methods.addParticleDynamicsGroup();
+    ParticleDynamicsGroup &residue_dependent = main_methods.addParticleDynamicsGroup();
     ParticleDynamicsGroup &level_set_integral = main_methods.addParticleDynamicsGroup();
 
     for (const auto &relax_body_config : config_manager.entitiesWith<RelaxationBodyConfig>())
@@ -91,14 +91,14 @@ void ParticleGeneration::addRelaxationResidue(
 
         if (relax_body_config->dependent_bodies_.empty())
         {
-            residue_indepenent.add(&main_methods.template addInteractionDynamics<
+            residue_independent.add(&main_methods.template addInteractionDynamics<
                                     KernelGradientIntegral, NoKernelCorrectionCK>(inner_relation));
         }
         else
         {
             auto &residual_dynamics = main_methods.template addInteractionDynamics<
                 KernelGradientIntegral, NoKernelCorrectionCK>(inner_relation);
-            residue_depenent.add(&residual_dynamics);
+            residue_dependent.add(&residual_dynamics);
 
             for (const auto &db_config : relax_body_config->dependent_bodies_)
             {
@@ -121,10 +121,10 @@ void ParticleGeneration::addRelaxationResidue(
     relaxation_pipeline_.insert_hook(
         RelaxationHookPoint::RelaxationResidue, [&]()
         { 
-            residue_indepenent.exec(); 
+            residue_independent.exec(); 
             if(iterative_stepper.getIterationStep() > 100) //delay 100 steps
             {
-                residue_depenent.exec();
+                residue_dependent.exec();
             }
             level_set_integral.exec(); });
 }

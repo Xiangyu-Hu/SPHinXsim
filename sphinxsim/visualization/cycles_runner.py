@@ -46,32 +46,47 @@ def parse_resolution(spec: str | tuple[int, int] | None, default: tuple[int, int
     return w, h
 
 
+def _usable_blender_path(candidate: str | Path) -> Path | None:
+    """Resolve snap launchers to the executable inside the mounted snap."""
+    path = Path(candidate).expanduser()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        return None
+    resolved = path.resolve()
+    if resolved == Path("/usr/bin/snap") or Path("/snap/bin") in path.parents:
+        direct = Path("/snap/blender/current/blender")
+        if direct.is_file() and os.access(direct, os.X_OK):
+            return direct.resolve()
+    return resolved
+
+
 def find_blender_executable(explicit_path: str | Path | None = None) -> Path | None:
     """Locate a local ``blender`` binary via explicit path, env var, PATH, or standard install roots."""
     if explicit_path:
         candidate = Path(explicit_path).expanduser()
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate.resolve()
+        usable = _usable_blender_path(candidate)
+        if usable is not None:
+            return usable
         found = shutil.which(str(explicit_path))
-        if found:
-            return Path(found).resolve()
+        if found and (usable := _usable_blender_path(found)) is not None:
+            return usable
         raise FileNotFoundError(f"Specified Blender executable was not found or is not executable: {explicit_path}")
 
     env_exec = os.getenv("SPHINXSIM_BLENDER_EXECUTABLE", "").strip()
     if env_exec:
         env_path = Path(env_exec).expanduser()
-        if env_path.is_file() and os.access(env_path, os.X_OK):
-            return env_path.resolve()
+        usable = _usable_blender_path(env_path)
+        if usable is not None:
+            return usable
         found_env = shutil.which(env_exec)
-        if found_env:
-            return Path(found_env).resolve()
+        if found_env and (usable := _usable_blender_path(found_env)) is not None:
+            return usable
         raise FileNotFoundError(
             f"SPHINXSIM_BLENDER_EXECUTABLE={env_exec!r} does not point to an executable Blender binary"
         )
 
     on_path = shutil.which("blender")
-    if on_path:
-        return Path(on_path).resolve()
+    if on_path and (usable := _usable_blender_path(on_path)) is not None:
+        return usable
 
     platform_candidates = [
         "/Applications/Blender.app/Contents/MacOS/Blender",
@@ -79,9 +94,9 @@ def find_blender_executable(explicit_path: str | Path | None = None) -> Path | N
         *sorted(glob.glob(r"C:\Program Files\Blender Foundation\Blender*\blender.exe"), reverse=True),
     ]
     for item in platform_candidates:
-        p = Path(item)
-        if p.is_file() and os.access(p, os.X_OK):
-            return p.resolve()
+        usable = _usable_blender_path(item)
+        if usable is not None:
+            return usable
     return None
 
 

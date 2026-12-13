@@ -84,14 +84,18 @@ def _configure_cycles_engine(bpy_mod: Any, scene: Any, render_cfg: dict[str, Any
             except Exception:
                 continue
 
-    # GPU selection is opt-in. Blender distributions can report a modern GPU
-    # whose compute capability is unsupported by their bundled CUDA toolkit
-    # (for example an sm_120 device), causing a fatal shader compilation error
-    # before Cycles can fall back. CPU is reliable across Blender builds.
+    # Blender 5+ is expected to include current GPU architectures (including
+    # recent NVIDIA compute capabilities), so AUTO enables a detected GPU. Older
+    # Blender releases remain CPU-first to avoid unsupported shader targets.
     cycles.device = "CPU"
     selected_backend = "CPU"
-    requested_device = str(os.getenv("SPHINXSIM_CYCLES_DEVICE", "CPU")).strip().upper()
-    if requested_device != "GPU":
+    requested_device = str(os.getenv("SPHINXSIM_CYCLES_DEVICE", "AUTO")).strip().upper()
+    app_version = getattr(getattr(bpy_mod, "app", None), "version", (0, 0, 0))
+    major_version = int(app_version[0]) if app_version else 0
+    use_gpu = requested_device in {"GPU", "AUTO"} and (
+        requested_device == "GPU" or major_version >= 5
+    )
+    if not use_gpu:
         return selected_backend
 
     try:

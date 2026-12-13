@@ -275,7 +275,9 @@ class _FakePoints:
             self.radius = vals
 
 
-def _make_fake_blender(*, allow_pointcloud_add: bool = True):
+def _make_fake_blender(
+    *, allow_pointcloud_add: bool = True, version: tuple[int, int, int] = (4, 0, 2)
+):
     def _new_mesh(name: str):
         verts = _FakePoints(allow_add=True)
         return SimpleNamespace(
@@ -358,6 +360,7 @@ def _make_fake_blender(*, allow_pointcloud_add: bool = True):
         p.write_bytes(b"BLENDER-v402-MOCK")
 
     bpy_mod = SimpleNamespace(
+        app=SimpleNamespace(version=version),
         context=SimpleNamespace(
             scene=scene,
             preferences=SimpleNamespace(addons={}),
@@ -603,6 +606,24 @@ def test_blender_cycles_worker_mock_bpy_pointcloud_fluid_surface_and_sequence(tm
     assert "GeometryNodePointsToVolume" in gn_types
     assert "GeometryNodeVolumeToMesh" in gn_types
     assert res_fs["rendered_files"] == [str(still_png)]
+
+
+def test_blender_5_auto_selects_detected_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sphinxsim.visualization.blender_cycles_worker import _configure_cycles_engine
+
+    monkeypatch.delenv("SPHINXSIM_CYCLES_DEVICE", raising=False)
+    fake_bpy, _ = _make_fake_blender(version=(5, 2, 5))
+    device = SimpleNamespace(type="OPTIX", use=False)
+    prefs = SimpleNamespace(
+        compute_device_type="NONE",
+        devices=[device],
+        get_devices=lambda: None,
+    )
+    fake_bpy.context.preferences.addons["cycles"] = SimpleNamespace(preferences=prefs)
+
+    assert _configure_cycles_engine(fake_bpy, fake_bpy.context.scene, {}) == "OPTIX"
+    assert fake_bpy.context.scene.cycles.device == "GPU"
+    assert device.use is True
 
 
 def test_blender_cycles_render_falls_back_to_cpu_without_denoising() -> None:
@@ -1013,6 +1034,21 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
     scene_spec = json.loads(Path(exported["scene_file"]).read_text(encoding="utf-8"))
     assert scene_spec["camera"]["ortho_scale"] == pytest.approx(1.5)
     main_win.close()
+
+
+def test_find_blender_resolves_snap_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sphinxsim.visualization import cycles_runner
+
+    monkeypatch.setattr(cycles_runner.shutil, "which", lambda _name: "/snap/bin/blender")
+    monkeypatch.setattr(cycles_runner.os, "access", lambda _path, _mode: True)
+    monkeypatch.setattr(cycles_runner.Path, "is_file", lambda path: str(path) in {
+        "/snap/bin/blender",
+        "/snap/blender/current/blender",
+    })
+    monkeypatch.setattr(cycles_runner.Path, "resolve", lambda path: (
+        Path("/usr/bin/snap") if str(path) == "/snap/bin/blender" else path
+    ))
+    assert cycles_runner.find_blender_executable() == Path("/snap/blender/current/blender")
 
 
 def test_parse_resolution_validation() -> None:

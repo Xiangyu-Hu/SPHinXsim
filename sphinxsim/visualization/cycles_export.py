@@ -64,6 +64,7 @@ class CyclesSceneState:
     hidden_bodies: set[str] = field(default_factory=set)
     hidden_scene_keys: set[str] = field(default_factory=set)
     sphere_splats: set[str] = field(default_factory=set)
+    body_colours: dict[str, tuple[float, float, float]] = field(default_factory=dict)
     colouring: dict[str, str] = field(default_factory=dict)
     palettes: dict[tuple[str, bool], str] = field(default_factory=dict)
     rescale_ranges: dict[tuple[str, bool], tuple[float, float]] = field(default_factory=dict)
@@ -105,6 +106,10 @@ class CyclesSceneState:
                 if visible is False
             },
             sphere_splats=set(getattr(visibility, "sphere_splats", set())),
+            body_colours={
+                body: tuple(float(value) for value in colour)
+                for body, colour in getattr(visibility, "body_colours", {}).items()
+            },
             colouring=dict(getattr(visibility, "colouring", {})),
             palettes=dict(getattr(visibility, "palettes", {})),
             rescale_ranges=dict(getattr(visibility, "rescale_ranges", {})),
@@ -712,10 +717,14 @@ def _export_static_meshes(
     *,
     shape_bounds: dict[str, Any] | None = None,
     has_particle_bodies: set[str] | None = None,
+    hidden_scene_keys: set[str] | None = None,
+    body_colours: dict[str, tuple[float, float, float]] | None = None,
     show_domain: bool = False,
 ) -> tuple[list[dict[str, Any]], np.ndarray, np.ndarray]:
     """Export solid/fluid/continuum shape meshes into ``bundle_dir``."""
     particle_set = has_particle_bodies or set()
+    hidden_keys = hidden_scene_keys or set()
+    custom_body_colours = body_colours or {}
     fluids = {b.name for b in config.fluid_bodies}
     continua = {b.name for b in config.continuum_bodies}
     solids = {b.name for b in config.solid_bodies}
@@ -744,6 +753,8 @@ def _export_static_meshes(
     ]
 
     for name in candidate_names:
+        if f"shape:{name}" in hidden_keys or f"surface:{name}" in hidden_keys:
+            continue
         role = "fluid" if name in fluids else "continuum" if name in continua else "solid"
         # When particle snapshots exist for a fluid/continuum/deformable body, hide its static setup shape.
         if name in particle_set:
@@ -798,7 +809,12 @@ def _export_static_meshes(
         pos_buf = write_buffer(bundle_dir, "geometry", positions, dtype="<f4")
         idx_buf = write_buffer(bundle_dir, "indices", triangles.reshape(-1), dtype="<u4")
 
-        body_rgb = [float(c) for c in (_SOLID_COLOUR if role == "solid" else _body_colour(name, config))]
+        body_rgb = [
+            float(c)
+            for c in custom_body_colours.get(
+                name, _SOLID_COLOUR if role == "solid" else _body_colour(name, config)
+            )
+        ]
         if role == "solid":
             mat_spec = {
                 "kind": "acrylic_wall" if has_active_media else "matte_solid",
@@ -980,6 +996,8 @@ def export_cycles_scene_bundle(
         resolved_shape_dirs,
         shape_bounds=shape_bounds,
         has_particle_bodies=particle_bodies_present,
+        hidden_scene_keys=state.hidden_scene_keys,
+        body_colours=state.body_colours,
         show_domain=show_domain,
     )
 
@@ -1109,7 +1127,10 @@ def export_cycles_scene_bundle(
                         "particle_spacing": float(radius * 2.0),
                         "fluid_surface": use_fluid_mesh,
                         "positions": pos_buf,
-                        "base_color": [float(c) for c in _body_colour(body_name, config)],
+                        "base_color": [
+                            float(c)
+                            for c in state.body_colours.get(body_name, _body_colour(body_name, config))
+                        ],
                         "opacity": 1.0 if body_name in state.opaque_bodies else float(_PARTICLE_DEFAULT_OPACITY),
                         "scalar": scalar_spec,
                     }

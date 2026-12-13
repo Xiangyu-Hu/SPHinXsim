@@ -848,6 +848,14 @@ def test_scene_state_captures_particle_representation() -> None:
     assert state.sphere_splats == {"WaterBody"}
 
 
+def test_scene_state_captures_custom_body_colours() -> None:
+    from sphinxsim.visualization.cycles_export import CyclesSceneState
+
+    visibility = SimpleNamespace(body_colours={"WaterBody": (0.1, 0.2, 0.3)})
+    state = CyclesSceneState.from_particle_visibility(visibility)
+    assert state.body_colours == {"WaterBody": (0.1, 0.2, 0.3)}
+
+
 def test_scene_state_captures_hidden_geometry_visibility() -> None:
     from sphinxsim.visualization.cycles_export import CyclesSceneState
 

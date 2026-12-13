@@ -310,9 +310,9 @@ sphinxsim results case.json --output-dir runs/run_01 \
   --renderer cycles --fluid-surface --transparent-bg \
   --screenshot dam_break_water.png --save-blend dam_break.blend
 
-# Render all solver snapshots as an animation frame sequence
+# Render all solver snapshots as an animation frame sequence (VTK or Cycles)
 sphinxsim results case.json --output-dir runs/run_01 \
-  --renderer cycles --frame all --screenshot renders/sequence
+  --renderer vtk --frame all --screenshot renders/sequence
 
 # Fast interactive-quality animation using VTK/PyVista (requires ffmpeg)
 sphinxsim results config.json --output-dir run_01 --renderer vtk \
@@ -322,8 +322,6 @@ sphinxsim results config.json --output-dir run_01 --renderer vtk \
 sphinxsim results config.json --output-dir run_01 --renderer cycles \
   --video animation-cycles.mp4 --fps 30
 
-Multi-frame Cycles animation renders have no process timeout. The 900-second timeout remains for single-frame Cycles renders so a stalled individual image does not wait indefinitely.
-
 # Keep the PNG sequence as well as the encoded video
 sphinxsim results config.json --output-dir run_01 --renderer cycles \
   --frame all --sequence-dir rendered_frames --video animation.mp4
@@ -332,6 +330,17 @@ sphinxsim results config.json --output-dir run_01 --renderer cycles \
 sphinxsim results case.json --output-dir runs/run_01 \
   --save-bundle ./cycles_bundle --color-by Pressure
 ```
+
+For both renderers, solver snapshots are ordered by each body's VTP
+`TimeValue` and aligned by frame index. A body with fewer frames holds its last
+frame for the remainder of the sequence; relaxation snapshots are excluded.
+`--frame all --screenshot` writes a directory of PNGs (a `.png` suffix is
+removed from the directory name). Video-only rendering uses temporary PNGs,
+which are deleted after encoding; add `--sequence-dir` to retain them.
+
+Multi-frame Cycles animation renders have no process timeout. The 900-second
+timeout remains for single-frame Cycles renders so a stalled individual image
+does not wait indefinitely.
 
 ### Cycles Visual Parity
 

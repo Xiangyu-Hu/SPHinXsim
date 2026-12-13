@@ -19,6 +19,10 @@ not replace their domain-specific instructions.
    relevant skill's instructions and use its testing guidance.
 3. Implement a focused fix that addresses the root cause without unrelated
    changes. Update directly related documentation and tests as appropriate.
+   For multi-step revisions or bug fixes, break the work into coherent steps;
+   add or update targeted regression coverage and run the narrowest meaningful
+   test after each step before starting the next. Fix failures in that step
+   first, then run broader relevant checks after the individual steps pass.
 4. Verify the behavior with the narrowest meaningful test or check, and report
    what was and was not verified.
    Before treating a test result as evidence about the code, check that the

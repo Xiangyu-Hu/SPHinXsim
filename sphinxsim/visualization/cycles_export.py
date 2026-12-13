@@ -100,10 +100,6 @@ class CyclesSceneState:
                 key.removeprefix("shape:")
                 for key, visible in getattr(visibility, "shape_visibility", {}).items()
                 if key.startswith("shape:") and visible is False
-            } | {
-                key.removeprefix("surface:")
-                for key, visible in getattr(visibility, "body_geometry_visibility", {}).items()
-                if key.startswith("surface:") and visible is False
             },
             hidden_scene_keys={
                 key
@@ -878,61 +874,6 @@ def _export_static_meshes(
     return meshes_out, low, high
 
 
-def _collect_sequence_frames(
-    data_dir: Path,
-    body_names: Sequence[str],
-    frame_selector: str,
-) -> list[tuple[str, dict[str, Any]]]:
-    """Return ordered list of ``(frame_label, {body: ResultFrame})`` for single or ``all`` mode."""
-    from sphinxsim.results import AnalysisError, ResultFrame, VTPPositionReader, _select_body_frames
-
-    selector = frame_selector.strip().lower()
-    if selector != "all":
-        selected = _select_body_frames(data_dir, body_names, frame_selector)
-        return [(frame_selector, selected)] if selected else []
-
-    reader = VTPPositionReader()
-    vtp_files = sorted(data_dir.glob("*.vtp"))
-    per_body: dict[str, list[ResultFrame]] = {b: [] for b in body_names}
-    for path in vtp_files:
-        matched = None
-        for cand in sorted(body_names, key=len, reverse=True):
-            if path.stem.startswith(f"{cand}_"):
-                matched = cand
-                break
-        if matched is None:
-            continue
-        suffix = path.stem[len(matched) + 1 :]
-        if suffix.startswith("ite_"):
-            continue
-        try:
-            t_val = reader._read_time_value(path)
-            if math.isfinite(t_val):
-                stat = path.stat()
-                per_body[matched].append(
-                    ResultFrame(matched, path.resolve(), t_val, False, (stat.st_size, stat.st_mtime_ns))
-                )
-        except AnalysisError:
-            continue
-
-    for body in per_body:
-        per_body[body].sort(key=lambda item: (item.time, item.path.name))
-
-    active_lists = {b: frames for b, frames in per_body.items() if frames}
-    if not active_lists:
-        return []
-
-    max_count = max(len(frames) for frames in active_lists.values())
-    sequence: list[tuple[str, dict[str, Any]]] = []
-    for idx in range(max_count):
-        step_map: dict[str, Any] = {}
-        for body, frames in active_lists.items():
-            chosen = frames[min(idx, len(frames) - 1)]
-            step_map[body] = chosen
-        sequence.append((f"frame_{idx:04d}", step_map))
-    return sequence
-
-
 def export_cycles_scene_bundle(
     config: Any,
     bundle_dir: str | Path,
@@ -982,6 +923,8 @@ def export_cycles_scene_bundle(
         if step_dict:
             frame_entries_raw.append(("preview", step_dict))
     elif resolved_data_dir is not None and resolved_data_dir.is_dir():
+        from sphinxsim.results import _collect_sequence_frames
+
         seq = _collect_sequence_frames(resolved_data_dir, all_bodies, frame)
         for label, body_frames in seq:
             frame_entries_raw.append(
@@ -1121,10 +1064,7 @@ def export_cycles_scene_bundle(
                         )
 
                 pos_buf = write_buffer(dest, "points", pts_filtered, dtype="<f4")
-                use_fluid_mesh = bool(fluid_surface and role == "fluid" and spatial_dim == 3)
-                # Note: in 2D, fluid_surface can also extrude thin volume, or spheres; keep 3D/2D smooth!
-                if fluid_surface and role == "fluid":
-                    use_fluid_mesh = True
+                use_fluid_mesh = bool(fluid_surface and role == "fluid")
 
                 particles_out.append(
                     {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import glob
 import json
 import os
@@ -15,6 +16,11 @@ import time
 from typing import Any
 
 from sphinxsim.runtime.export_vtp import hash_file
+from sphinxsim.visualization.animation import (
+    animation_frame_directory,
+    encode_video,
+    find_ffmpeg_executable,
+)
 from sphinxsim.visualization.cycles_export import (
     CyclesSceneState,
     export_cycles_scene_bundle,
@@ -130,87 +136,7 @@ def blender_render_command(
     return cmd
 
 
-def find_ffmpeg_executable(explicit_path: str | Path | None = None) -> str | None:
-    """Locate ffmpeg via an explicit path, PATH, or a relative executable."""
-    if explicit_path:
-        found = shutil.which(str(explicit_path))
-        if found:
-            return found
-        candidate = Path(explicit_path).expanduser()
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate.resolve())
-        raise FileNotFoundError(f"ffmpeg executable was not found or is not executable: {explicit_path}")
-    return shutil.which("ffmpeg")
-
-
-def encode_cycles_video(
-    rendered_files: list[str | Path],
-    video_path: str | Path,
-    *,
-    fps: float = 30.0,
-    ffmpeg_executable: str | Path | None = None,
-) -> dict[str, Any]:
-    """Encode rendered PNG frames into a broadly compatible video."""
-    if fps <= 0:
-        raise ValueError("Animation frame rate must be greater than zero")
-    frames = [Path(path).resolve() for path in rendered_files if Path(path).is_file()]
-    if not frames:
-        raise RuntimeError("No rendered PNG frames are available to encode")
-
-    ffmpeg = find_ffmpeg_executable(ffmpeg_executable)
-    if not ffmpeg:
-        raise RuntimeError(
-            "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or render "
-            "only a PNG sequence with --sequence-dir DIR."
-        )
-
-    destination = Path(video_path).resolve()
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="sphinxsim_ffmpeg_") as tmp:
-        concat_file = Path(tmp) / "frames.txt"
-        duration = 1.0 / float(fps)
-        concat_lines = []
-        for frame in frames:
-            quoted_path = "'" + str(frame).replace("'", "'\\''") + "'"
-            concat_lines.append(f"file {quoted_path}\n")
-            concat_lines.append(f"duration {duration:.10f}\n")
-        concat_file.write_text("".join(concat_lines), encoding="utf-8")
-        command = [
-            ffmpeg,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(concat_file),
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
-            "-r",
-            str(float(fps)),
-            "-c:v",
-            "libx264",
-            "-movflags",
-            "+faststart",
-            str(destination),
-        ]
-        print(f"🎬 Encoding {len(frames)} frames to {destination} at {float(fps):g} fps…", flush=True)
-        proc = subprocess.run(command, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not destination.is_file():
-            detail = "\n".join((proc.stderr or proc.stdout or "").splitlines()[-20:])
-            raise RuntimeError(f"ffmpeg failed to encode animation: {detail}")
-
-    print(f"✅ Encoded Cycles animation: {destination}", flush=True)
-    return {
-        "file": str(destination),
-        "frames": len(frames),
-        "fps": float(fps),
-        "bytes": destination.stat().st_size,
-        "sha256": hash_file(destination),
-    }
+encode_cycles_video = encode_video
 
 
 def _read_process_stream(stream: Any, lines: "queue.Queue[str | None]") -> None:
@@ -398,11 +324,6 @@ def render_results_with_cycles(
     from sphinxsim.runtime.physics import check_config
     from sphinxsim.visualization.preview import ConfigVisualizer
 
-    if video_path is not None and find_ffmpeg_executable(ffmpeg_executable) is None:
-        raise RuntimeError(
-            "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or use "
-            "a sequence output directory without video encoding."
-        )
     if (video_path is not None or sequence_dir is not None) and frame.strip().lower() != "all":
         frame = "all"
     resolved_config = Path(config_path).resolve()
@@ -442,18 +363,6 @@ def render_results_with_cycles(
             or video_path is not None
             or save_blend is not None
         )
-        out_img = screenshot_path
-        seq_out = sequence_dir
-        temporary_sequence_dir: tempfile.TemporaryDirectory[str] | None = None
-        if video_path is not None and seq_out is None:
-            temporary_sequence_dir = tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_frames_")
-            seq_out = temporary_sequence_dir.name
-        if frame.strip().lower() == "all" and seq_out is None and out_img is not None:
-            # When --frame all is combined with --screenshot dir_or_file, write sequence frames into a directory.
-            cand = Path(out_img)
-            seq_out = cand.parent / cand.stem if cand.suffix.lower() == ".png" else cand
-            out_img = None
-
         render_info: dict[str, Any] = {}
         if needs_blender:
             render_info = run_blender_cycles(
@@ -464,6 +373,16 @@ def render_results_with_cycles(
                 blender_executable=blender_executable,
                 apply_overlay=apply_overlay,
             )
+            if seq_out is not None:
+                rendered_files = render_info.get("rendered_files", [])
+                if len(rendered_files) != export_info["frames_exported"]:
+                    raise RuntimeError(
+                        f"Blender rendered {len(rendered_files)} of "
+                        f"{export_info['frames_exported']} expected animation frames"
+                    )
+                missing = [path for path in rendered_files if not Path(path).is_file()]
+                if missing:
+                    raise RuntimeError(f"Blender did not write expected animation frame: {missing[0]}")
 
         result: dict[str, Any] = {
             "renderer": "cycles",
@@ -494,27 +413,37 @@ def render_results_with_cycles(
             result["backend"] = render_info.get("backend", "CPU")
         if render_info.get("saved_blend"):
             result["saved_blend"] = render_info["saved_blend"]
-        try:
-            if video_path is not None:
-                video_info = encode_cycles_video(
-                    render_info.get("rendered_files", []),
-                    video_path,
-                    fps=fps,
-                    ffmpeg_executable=ffmpeg_executable,
-                )
-                result["video"] = video_info
-                result["file"] = video_info["file"]
-                result["bytes"] = video_info["bytes"]
-                result["sha256"] = video_info["sha256"]
-        finally:
-            if temporary_sequence_dir is not None:
-                temporary_sequence_dir.cleanup()
+        if video_path is not None:
+            video_info = encode_video(
+                render_info.get("rendered_files", []),
+                video_path,
+                fps=fps,
+                ffmpeg_executable=ffmpeg_executable,
+            )
+            result["video"] = video_info
+            result["file"] = video_info["file"]
+            result["bytes"] = video_info["bytes"]
+            result["sha256"] = video_info["sha256"]
+            if sequence_dir is None:
+                result.pop("rendered_files", None)
         return result
 
-    if save_bundle is not None:
-        return _run_with_bundle(Path(save_bundle).resolve())
-    with tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_") as tmp:
-        return _run_with_bundle(Path(tmp))
+    out_img = screenshot_path
+    requested_sequence = sequence_dir
+    if frame.strip().lower() == "all" and requested_sequence is None and video_path is None and out_img is not None:
+        candidate = Path(out_img)
+        requested_sequence = candidate.parent / candidate.stem if candidate.suffix.lower() == ".png" else candidate
+        out_img = None
+    with ExitStack() as stack:
+        seq_out = (
+            stack.enter_context(animation_frame_directory(requested_sequence, video_path, ffmpeg_executable))
+            if requested_sequence is not None or video_path is not None else None
+        )
+        bundle_dir = (
+            Path(save_bundle).resolve() if save_bundle is not None
+            else Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sphinxsim_cycles_")))
+        )
+        return _run_with_bundle(bundle_dir)
 
 
 def render_preview_with_cycles(

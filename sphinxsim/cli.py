@@ -893,10 +893,11 @@ def cmd_results(args: argparse.Namespace) -> int:
             print(f"🧱 Blender project saved to: {rendered['saved_blend']}")
         if rendered.get("video"):
             video = rendered["video"]
-            print(f"🎬 Cycles animation saved to: {video['file']} ({video['frames']} frames, {video['fps']:g} fps)")
+            renderer = rendered.get("renderer", "vtk").upper()
+            print(f"🎬 {renderer} animation saved to: {video['file']} ({video['frames']} frames, {video['fps']:g} fps)")
         if rendered.get("rendered_files"):
             print(f"🖼  {rendered.get('renderer', 'Animation').upper()} sequence saved ({len(rendered['rendered_files'])} frames)")
-        elif rendered.get("file"):
+        elif rendered.get("file") and not rendered.get("video"):
             label = "Cycles render" if rendered.get("renderer") == "cycles" else "Result screenshot"
             print(f"📸 {label} saved to: {rendered['file']}")
     if summary.get("time_series_plot"):
@@ -2646,7 +2647,7 @@ def _build_parser() -> argparse.ArgumentParser:
     res_p.add_argument(
         "--frame",
         default="latest",
-        help="Select 'latest' (default), 'first', 'all' (Cycles sequence), or a 0-based/negative frame index.",
+        help="Select 'latest' (default), 'first', 'all' (animation sequence), or a 0-based/negative frame index.",
     )
     _add_cycles_render_options(res_p)
     res_p.set_defaults(func=cmd_results)

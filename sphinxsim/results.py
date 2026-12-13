@@ -6,7 +6,6 @@ import json
 import math
 from pathlib import Path
 import shlex
-import tempfile
 from typing import Any, Sequence
 import xml.etree.ElementTree as ET
 import xml.sax
@@ -822,48 +821,43 @@ def summarize_run_results(
     return result
 
 
-def _select_all_body_frame_sets(
-    data_dir: Path, body_names: Sequence[str]
-) -> list[dict[str, ResultFrame]]:
-    """Return aligned solver frame sets ordered by physical time."""
-    root = data_dir / "output" if (data_dir / "output").is_dir() else data_dir
-    frames: dict[float, dict[str, ResultFrame]] = {}
-    for path in root.glob("*.vtp"):
-        for body_name in sorted(body_names, key=len, reverse=True):
-            prefix = body_name + "_"
-            if not path.stem.startswith(prefix) or path.stem[len(prefix):].startswith("ite_"):
-                continue
-            try:
-                time_value = None
-                for _, element in ET.iterparse(path, events=("end",)):
-                    if (
-                        element.tag.rsplit("}", 1)[-1] == "DataArray"
-                        and element.get("Name") == "TimeValue"
-                    ):
-                        time_value = float(element.text or "")
-                    element.clear()
-                if time_value is None or not math.isfinite(time_value):
-                    break
-                stat = path.stat()
-                frames.setdefault(time_value, {})[body_name] = ResultFrame(
-                    body_name,
-                    path.resolve(),
-                    time_value,
-                    False,
-                    (stat.st_size, stat.st_mtime_ns),
-                )
-            except (OSError, ValueError, ET.ParseError):
-                pass
-            break
-    return [frames[time_value] for time_value in sorted(frames)]
+def _collect_sequence_frames(
+    data_dir: Path, body_names: Sequence[str], frame_selector: str = "all"
+) -> list[tuple[str, dict[str, ResultFrame]]]:
+    """Align solver frames by per-body time order, holding shorter sequences at their last frame."""
+    if frame_selector.strip().lower() != "all":
+        selected = _select_body_frames(data_dir, body_names, frame_selector)
+        return [(frame_selector, selected)] if selected else []
+
+    per_body: dict[str, list[ResultFrame]] = {body: [] for body in body_names}
+    names = sorted(body_names, key=len, reverse=True)
+    for path in sorted(data_dir.glob("*.vtp")):
+        body = next((name for name in names if path.stem.startswith(f"{name}_")), None)
+        if body is None or path.stem[len(body) + 1:].startswith("ite_"):
+            continue
+        try:
+            time_value = VTPPositionReader._read_time_value(path)
+            stat = path.stat()
+        except (AnalysisError, OSError):
+            continue
+        per_body[body].append(
+            ResultFrame(body, path.resolve(), time_value, False, (stat.st_size, stat.st_mtime_ns))
+        )
+    active = {body: sorted(frames, key=lambda item: (item.time, item.path.name))
+              for body, frames in per_body.items() if frames}
+    count = max((len(frames) for frames in active.values()), default=0)
+    return [
+        (f"frame_{index:04d}", {
+            body: frames[min(index, len(frames) - 1)] for body, frames in active.items()
+        })
+        for index in range(count)
+    ]
 
 
 def _select_body_frames(
     data_dir: Path,
     body_names: Sequence[str],
     frame_selector: str,
-    *,
-    clamp_index: bool = False,
 ) -> dict[str, ResultFrame]:
     """Select ``latest``, ``first``, or 0-based/negative frame index per body."""
     selector = frame_selector.strip().lower()
@@ -910,8 +904,6 @@ def _select_body_frames(
                 raise AnalysisError(
                     f"Invalid --frame selector {frame_selector!r}; use 'latest', 'first', or an integer index"
                 ) from exc
-            if clamp_index and idx >= len(pool):
-                idx = len(pool) - 1
             if idx < -len(pool) or idx >= len(pool):
                 raise AnalysisError(
                     f"Frame index {idx} out of range for {body_name!r} ({len(pool)} frames available)"
@@ -946,7 +938,6 @@ def render_run_results(
     save_blend: str | Path | None = None,
     blender_executable: str | Path | None = None,
     scene_state: Any | None = None,
-    _clamp_frame_indexes: bool = False,
 ) -> dict[str, Any]:
     """Render an off-screen PNG (or Cycles scene bundle/.blend) of a simulation output directory."""
     selected_renderer = str(renderer or "vtk").strip().lower()
@@ -984,6 +975,50 @@ def render_run_results(
             "screenshot_path, sequence_dir, or video_path is required when rendering with the VTK backend"
         )
 
+    from sphinxsim.visualization.animation import animation_frame_directory, encode_video
+
+    if frame.strip().lower() == "all" and sequence_dir is None and video_path is None:
+        candidate = Path(screenshot_path)
+        sequence_dir = candidate.parent / candidate.stem if candidate.suffix.lower() == ".png" else candidate
+        screenshot_path = None
+
+    if sequence_dir is not None or video_path is not None:
+        with animation_frame_directory(sequence_dir, video_path, ffmpeg_executable) as frame_dir:
+            result = _render_vtk_results(
+                config_path, output_dir, None, color_by=color_by, frame="all",
+                project_root=project_root, resolution=resolution, scene_state=scene_state,
+                sequence_dir=frame_dir,
+            )
+            if video_path is not None:
+                video = encode_video(
+                    result["rendered_files"], video_path, fps=fps,
+                    ffmpeg_executable=ffmpeg_executable,
+                )
+                result["video"] = video
+                result["file"] = video["file"]
+                result["bytes"] = video["bytes"]
+                result["sha256"] = video["sha256"]
+                if sequence_dir is None:
+                    result.pop("rendered_files", None)
+            return result
+    return _render_vtk_results(
+        config_path, output_dir, screenshot_path, color_by=color_by, frame=frame,
+        project_root=project_root, resolution=resolution, scene_state=scene_state,
+    )
+
+
+def _render_vtk_results(
+    config_path: str | Path,
+    output_dir: str | Path,
+    screenshot_path: str | Path | None,
+    *,
+    color_by: str | None,
+    frame: str,
+    project_root: str | Path | None,
+    resolution: str | tuple[int, int] | None,
+    scene_state: Any | None,
+    sequence_dir: Path | None = None,
+) -> dict[str, Any]:
     import pyvista as pv
 
     from sphinxsim.config.migrations import migrate_legacy_configuration
@@ -1016,79 +1051,12 @@ def render_run_results(
     config = SimulationConfig.model_validate(normalized)
     root = Path(project_root).resolve() if project_root is not None else _default_project_root()
 
-    if sequence_dir is not None or video_path is not None:
-        from sphinxsim.visualization.cycles_runner import (
-            encode_cycles_video,
-            find_ffmpeg_executable,
-        )
-
-        if video_path is not None and find_ffmpeg_executable(ffmpeg_executable) is None:
-            raise AnalysisError(
-                "ffmpeg was not found on PATH. Install ffmpeg, set --ffmpeg PATH, or use "
-                "--sequence-dir DIR to retain PNG frames without encoding."
-            )
-
-        body_names = [
-            body.name
-            for body in (*config.fluid_bodies, *config.continuum_bodies, *config.solid_bodies)
-        ]
-        frame_sets = _select_all_body_frame_sets(data_dir, body_names)
-        if not frame_sets:
-            raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
-        sequence_target = Path(sequence_dir).resolve() if sequence_dir is not None else None
-        if sequence_target is not None:
-            sequence_target.mkdir(parents=True, exist_ok=True)
-        temporary_frames: tempfile.TemporaryDirectory[str] | None = None
-        if sequence_target is None:
-            temporary_frames = tempfile.TemporaryDirectory(prefix="sphinxsim_vtk_frames_")
-            frame_root = Path(temporary_frames.name)
-        else:
-            frame_root = sequence_target
-        rendered_files: list[str] = []
-        try:
-            for index in range(len(frame_sets)):
-                frame_file = frame_root / f"frame_{index:04d}.png"
-                print(f"🎨 VTK rendering frame {index + 1}/{len(frame_sets)}: {frame_file}", flush=True)
-                render_run_results(
-                    config_path,
-                    output_dir,
-                    frame_file,
-                    color_by=color_by,
-                    frame=str(index),
-                    project_root=project_root,
-                    renderer="vtk",
-                    resolution=resolution,
-                    scene_state=scene_state,
-                    _clamp_frame_indexes=True,
-                )
-                rendered_files.append(str(frame_file.resolve()))
-                print(f"✅ VTK rendered frame {index + 1}/{len(frame_sets)}", flush=True)
-
-            result: dict[str, Any] = {
-                "renderer": "vtk",
-                "bodies_rendered": sorted(
-                    {body for frame_set in frame_sets for body in frame_set}
-                ),
-                "frame": "all",
-                "frames_rendered": len(rendered_files),
-                "rendered_files": rendered_files,
-            }
-            if video_path is not None:
-                result["video"] = encode_cycles_video(
-                    rendered_files,
-                    video_path,
-                    fps=fps,
-                    ffmpeg_executable=ffmpeg_executable,
-                )
-                result["file"] = result["video"]["file"]
-            elif rendered_files:
-                result["file"] = rendered_files[-1]
-            return result
-        finally:
-            if temporary_frames is not None:
-                temporary_frames.cleanup()
-
-    destination = Path(screenshot_path).resolve()
+    bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
+    sequence = _collect_sequence_frames(data_dir, [body.name for body in bodies]) if sequence_dir else []
+    if sequence_dir is not None and not sequence:
+        raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
+    destination = (sequence_dir / "frame_0000.png" if sequence_dir is not None
+                   else Path(screenshot_path).resolve())
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     from sphinxsim.visualization.cycles_runner import parse_resolution
@@ -1116,11 +1084,27 @@ def render_run_results(
         visibility = ParticleVisibility(plotter)
         visibility.set_scene(("results-render", resolved_config, data_dir, frame), config, visualizer.legend_actor)
         time_display = ParticleTimeDisplay(plotter)
-        bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
         colours = {body.name: _body_colour(body.name, config) for body in bodies}
         versions: dict[str, Any] = {}
         visualizer._select_subplot(plotter, 0)
-        if frame.strip().lower() == "latest":
+        def update_frames(selected: dict[str, ResultFrame]) -> None:
+            for body_name, selected_frame in selected.items():
+                version = (str(selected_frame.path), selected_frame.version)
+                if versions.get(body_name) == version:
+                    continue
+                mesh = read_particle_mesh(selected_frame.path)
+                actor = add_or_update_particle_actor(
+                    plotter, body_name, mesh, colours[body_name],
+                    label=f"Particles: {body_name}",
+                )
+                visibility.add_actor(body_name, actor, mesh, initialized=not selected_frame.generation)
+                time_display.update(body_name, mesh, generation=selected_frame.generation)
+                versions[body_name] = version
+
+        if sequence:
+            frames = sequence[0][1]
+            update_frames(frames)
+        elif frame.strip().lower() == "latest":
             frames = refresh_particle_actors(
                 plotter,
                 data_dir,
@@ -1131,24 +1115,8 @@ def render_run_results(
                 time_display,
             )
         else:
-            frames = _select_body_frames(
-                data_dir,
-                list(colours),
-                frame,
-                clamp_index=_clamp_frame_indexes,
-            )
-            for body_name, selected_frame in frames.items():
-                mesh = read_particle_mesh(selected_frame.path)
-                actor = add_or_update_particle_actor(
-                    plotter,
-                    body_name,
-                    mesh,
-                    colours[body_name],
-                    label=f"Particles: {body_name}",
-                )
-                visibility.add_actor(body_name, actor, mesh, initialized=not selected_frame.generation)
-                time_display.update(body_name, mesh, generation=selected_frame.generation)
-                versions[body_name] = (str(selected_frame.path), selected_frame.version)
+            frames = _select_body_frames(data_dir, list(colours), frame)
+            update_frames(frames)
         if not frames:
             raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
 
@@ -1234,10 +1202,33 @@ def render_run_results(
             plotter.reset_camera()
         plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
         visualizer._configure_layout(plotter)
-        plotter.screenshot(str(destination))
+        rendered_files: list[str] = []
+        if sequence:
+            for index, (_, selected) in enumerate(sequence):
+                if index:
+                    update_frames(selected)
+                    plotter.render()
+                frame_file = sequence_dir / f"frame_{index:04d}.png"
+                print(f"🎨 VTK rendering frame {index + 1}/{len(sequence)}: {frame_file}", flush=True)
+                plotter.screenshot(str(frame_file))
+                rendered_files.append(str(frame_file.resolve()))
+                print(f"✅ VTK rendered frame {index + 1}/{len(sequence)}", flush=True)
+        else:
+            plotter.screenshot(str(destination))
     finally:
         plotter.close()
 
+    if sequence:
+        return {
+            "renderer": "vtk",
+            "file": rendered_files[-1],
+            "bodies_rendered": sorted(frames),
+            "color_by": color_by,
+            "coloured_bodies": coloured_bodies,
+            "frame": "all",
+            "frames_rendered": len(rendered_files),
+            "rendered_files": rendered_files,
+        }
     return {
         "file": str(destination),
         "bytes": destination.stat().st_size,

@@ -61,7 +61,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     // Constraints carried at last due to possible third-party dependencies.
     //----------------------------------------------------------------------
     ContinuumDynamicsBuilder::buildConstraintsIfPresent(sim, main_methods);
-    SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(sim, main_methods);
+    SolidDynamicsBuilder::buildSimbodyConstraintsIfPresent(sim, main_methods);
     ConstraintBuilder::buildExtraConstraintsIfPresent(sim, main_methods, config);
     buildExternalForceIfPresent(sim, main_methods, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);

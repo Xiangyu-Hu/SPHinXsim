@@ -7,13 +7,7 @@
       "lower_bound": [0.0, 0.0, 0.0]
     },
     "global_resolution": { "particle_spacing": 0.05 },
-    "shapes": [
-      {
-        "name": "WaterBody",
-        "type": "bounding_box",
-        "lower_bound": [0.0, 0.0, 0.0],
-        "upper_bound": [2.0, 1.0, 0.5]
-      },
+    "primitives": [
       {
         "name": "EmitterCylinder",
         "type": "cylinder",
@@ -24,6 +18,19 @@
           "rotation_angle": 0.7854,
           "rotation_axis": [0.0, 0.0, 1.0]
         }
+      }
+    ],
+    "shapes": [
+      {
+        "name": "WaterBody",
+        "type": "bounding_box",
+        "lower_bound": [0.0, 0.0, 0.0],
+        "upper_bound": [2.0, 1.0, 0.5]
+      },
+      {
+        "name": "CylinderInsert",
+        "type": "cylinder",
+        "primitive": "EmitterCylinder"
       },
       {
         "name": "WallInnerBox",
@@ -59,12 +66,7 @@
       {
         "name": "Emitter",
         "type": "region",
-        "half_size": [0.1, 0.125, 0.125],
-        "transform": {
-          "translation": [0.5, 1.5, 0.25],
-          "rotation_angle": 0.7854,
-          "rotation_axis": [0.0, 0.0, 1.0]
-        }
+        "primitive": "EmitterCylinder"
       },
       {
         "name": "MiddleWaterHeightColumn",
@@ -93,7 +95,7 @@
     "bodies": [
       {
         "name": "WaterBody",
-        "cylinder_shape_inserts": ["EmitterCylinder"]
+        "cylinder_shape_inserts": ["CylinderInsert"]
       },
       {
         "name": "WallBoundary",
@@ -136,7 +138,7 @@
       "name": "XmasTree",
       "material": {
         "type": "neohookean_solid",
-        "density": 1.10,
+        "density": 1.1,
         "youngs_modulus": 2.0e1,
         "poisson_ratio": 0.49
       },

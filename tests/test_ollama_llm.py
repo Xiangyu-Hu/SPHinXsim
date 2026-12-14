@@ -139,10 +139,13 @@ class TestOllamaLLMGenerate:
         assert "example_output" in user_content
 
     def test_3d_request_uses_3d_example_output(self):
-        resp = _make_response(_mock_raw(_FLUID_CONFIG))
+        resp = _make_response(
+            {"message": {"role": "assistant", "content": json.dumps(example_config("3d dam break"))}}
+        )
         with patch("urllib.request.urlopen", return_value=resp) as mock_open:
             self.llm.generate("3d dam break")
 
+        assert mock_open.call_count == 1
         body = json.loads(mock_open.call_args[0][0].data.decode("utf-8"))
         user_content = json.loads(body["messages"][1]["content"])
         example_output = user_content["example_output"]

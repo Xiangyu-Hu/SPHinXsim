@@ -163,25 +163,25 @@ void FluidDynamicsBuilder::addBoundaryCondition(
         if (type == "wall_bounding")
         {
             auto &sph_system = sim.getSPHSystem();
-            auto &wall_boundings = main_methods.addParticleDynamicsGroup();
+            auto &bounding = main_methods.addParticleDynamicsGroup();
             auto &solid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("SolidBodiesConfig");
             for (const auto &sb_tgt : solid_bodies_config)
             {
                 std::string relation_name = fluid_body.Name() + sb_tgt->name_;
                 auto &contact_relation = sph_system.getRelationByName<
                     Contact<Relation<FluidBody, SolidBody>>>(relation_name);
-                wall_boundings.add(&main_methods.template addInteractionDynamicsOneLevel<
+                bounding.add(&main_methods.template addInteractionDynamicsOneLevel<
                                     BoundingFromWallCK>(contact_relation));
             }
 
-            if (!wall_boundings.hasDynamics())
+            if (!bounding.hasDynamics())
             {
                 return;
             }
 
             simulation_pipeline.insert_hook(
                 SimulationHookPoint::PositionConstraint, [&]()
-                { wall_boundings.exec(); });
+                { bounding.exec(); });
 
             return;
         }

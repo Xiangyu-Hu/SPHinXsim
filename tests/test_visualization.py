@@ -5539,6 +5539,8 @@ class TestAnnotationSettingsContextHelpers:
         assert annotation_settings_rows(None, "gravity") is None
 
     def test_populate_plotter_registers_gravity_and_observer_pick_targets(self):
+        import gc
+
         from sphinxsim.config.schemas import SimulationConfig
         from sphinxsim.visualization.preview import ConfigVisualizer
 
@@ -5555,7 +5557,12 @@ class TestAnnotationSettingsContextHelpers:
         viz = ConfigVisualizer(config, Path("."))
 
         class _TrackingPlotter(_FakePlotter):
+            def __init__(self):
+                super().__init__()
+                self.actors = []
+
             def add_mesh(self, mesh, **kwargs):
+                gc.collect()
                 super().add_mesh(mesh, **kwargs)
                 actor = SimpleNamespace(
                     mesh=mesh,
@@ -5563,12 +5570,13 @@ class TestAnnotationSettingsContextHelpers:
                     SetVisibility=MagicMock(),
                 )
                 actor.GetAddressAsString = lambda _prefix: f"Addr={id(actor)}"
+                self.actors.append(actor)
                 return actor
 
         plotter = _TrackingPlotter()
         with patch.dict(sys.modules, {"pyvista": _FakePyVista}):
             viz._populate_plotter(plotter, vtp_dir=None)
 
-        pick_paths = set(viz.preview_pick_paths.values())
-        assert "gravity" in pick_paths
-        assert "observers.0" in pick_paths
+        actors = {actor.kwargs.get("label"): actor for actor in plotter.actors}
+        assert viz.preview_pick_paths[actors["Gravity"].GetAddressAsString("")] == "gravity"
+        assert viz.preview_pick_paths[actors["Observer: VelocityProbe"].GetAddressAsString("")] == "observers.0"

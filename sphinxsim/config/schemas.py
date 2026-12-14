@@ -1108,6 +1108,39 @@ class FluidBoundaryConditionConfig(BaseModel):
         return self
 
 
+class GasPressureLoadConfig(BaseModel):
+    """Uniform gas pressure p(t) applied as a normal traction on the free surface of
+    a fluid body wherever it faces the gas cavity connected to one of the ports.
+    The cavity is found by flood fill through empty space, so surfaces facing other
+    (vented) voids stay at zero pressure. 2D only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body_name: str = Field(..., min_length=1)
+    contact_bodies: List[str] = Field(default_factory=list)
+    ports: List[List[float]] = Field(..., min_length=1)
+    pressure_history: List[List[float]] = Field(..., min_length=1)
+    cell_size_ratio: float = Field(default=0.5, gt=0)
+    cover_radius_ratio: float = Field(default=0.9, gt=0)
+    report_interval: int = Field(default=100, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_gas_pressure_load(self) -> "GasPressureLoadConfig":
+        for port in self.ports:
+            if len(port) != 2:
+                raise ValueError("gas_pressure_loads ports must be 2D points")
+        times = []
+        for row in self.pressure_history:
+            if len(row) != 2:
+                raise ValueError("gas_pressure_loads pressure_history rows must be [time, pressure]")
+            times.append(row[0])
+        if any(b < a for a, b in zip(times, times[1:])):
+            raise ValueError("gas_pressure_loads pressure_history times must be non-decreasing")
+        if self.cover_radius_ratio <= 0.5 * self.cell_size_ratio:
+            raise ValueError("gas_pressure_loads cover_radius_ratio must exceed half of cell_size_ratio")
+        return self
+
+
 class InitialConditionAssignmentConfig(BaseModel):
     region: Optional[str] = None
     variable: VariableConfig
@@ -1237,6 +1270,7 @@ class SimulationConfig(BaseModel):
     startup_acceleration: Optional[StartupAccelerationConfig] = None
     observers: List[ObserverConfig] = Field(default_factory=list)
     fluid_boundary_conditions: List[FluidBoundaryConditionConfig] = Field(default_factory=list)
+    gas_pressure_loads: List[GasPressureLoadConfig] = Field(default_factory=list)
     extra_constraints: List[ExtraConstraintConfig] = Field(default_factory=list)
     initial_conditions: List[InitialConditionConfig] = Field(default_factory=list)
     extra_state_recording: List[ExtraStateRecordingConfig] = Field(default_factory=list)
@@ -1459,6 +1493,15 @@ class SimulationConfig(BaseModel):
                 raise ValueError("gravity and startup_acceleration cannot be combined")
             if self.startup_acceleration.body_name not in fluid_names:
                 raise ValueError("startup_acceleration body_name must reference an existing fluid body")
+        all_body_names = fluid_names | {b.name for b in self.solid_bodies} | {b.name for b in self.continuum_bodies}
+        for load in self.gas_pressure_loads:
+            if self.simulation_type != SimulationType.FLUID_DYNAMICS:
+                raise ValueError("gas_pressure_loads requires fluid_dynamics simulation")
+            if load.body_name not in fluid_names:
+                raise ValueError("gas_pressure_loads body_name must reference an existing fluid body")
+            for name in load.contact_bodies:
+                if name not in all_body_names:
+                    raise ValueError(f"gas_pressure_loads contact body '{name}' does not exist")
         for bc in self.fluid_boundary_conditions:
             if bc.body_name not in fluid_names:
                 raise ValueError("fluid_boundary_conditions body_name must reference an existing fluid body")

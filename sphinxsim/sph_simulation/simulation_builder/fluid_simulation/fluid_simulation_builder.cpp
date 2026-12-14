@@ -2,6 +2,7 @@
 
 #include "body_builder.h"
 #include "constraint_builder.h"
+#include "gas_pressure_load_builder.h"
 #include "io_base_ck.h"
 #include "recording_builder.h"
 #include "solid_dynamics_builder.h"
@@ -60,6 +61,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     buildStartupAccelerationIfPresent(sim, main_methods, config);
     buildExternalForceIfPresent(sim, main_methods, config);
+    GasPressureLoadBuilder::buildGasPressureLoadsIfPresent(sim, config);
     FluidDynamicsBuilder::addSubscaleBuoyancyIfPresent(sim, main_methods);
     FluidDynamicsBuilder::buildTransportVelocityFormulationIfNotFreeSurface(sim, main_methods);
     FluidDynamicsBuilder::buildViscousForceIfPresent(sim, main_methods);

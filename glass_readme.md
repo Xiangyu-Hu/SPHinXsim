@@ -1,84 +1,63 @@
 # Gas pressure loads for glass blowing (2D)
 
-This branch (`glass/gas-pressure-load`) adds a way to blow a viscous fluid body with gas
-**without simulating the gas**. I need it for my blow-and-blow glass container forming
-simulations (blank mould: settle, counter blow; blow mould: final blow), but nothing in it is
-glass specific. It works for any fluid body that is inflated by a gas cavity.
+This branch (`glass/gas-pressure-load`) adds **`gas_pressure_loads`**, a way to blow a viscous
+fluid body with gas **without simulating the gas**. I use it for the blowing stages of my 2D
+blow-and-blow glass forming simulations: the counter blow in the blank mould and the final blow
+in the blow mould. Nothing in it is glass specific.
 
-## Why the gas is not simulated
+## Physical model
 
-For gas acting on a gob or parison at forming conditions:
+For blowing air acting on a glass gob:
 
-| | gas (air) | glass gob |
+| | air | glass gob |
 |---|---|---|
 | viscosity | ~1e-5 Pa s | ~1e3 to 1e4 Pa s |
 | density | ~0.5 kg/m^3 | ~2400 kg/m^3 |
-| time scale | pressure equalises in L/c ~ 60 us | glass moves in ~0.1 to 1 s |
+| time scale | pressure equalises in ~60 µs | glass moves in ~0.1 to 1 s |
 
-So the gas carries no shear, has no inertia worth mentioning, and its pressure is the same
-everywhere in the cavity at every instant. Its only effect on the glass is the boundary condition
+So the gas has no shear and no inertia worth modelling, and its pressure is uniform across the
+cavity at every instant. Its only effect is a normal traction on the glass surface that touches
+the cavity:
 
 ```
-n . sigma . n = -p_gas(t)      (normal traction)
-t . sigma . n = 0              (no shear)
+n · σ · n = −p_gas(t),    t · σ · n = 0
 ```
 
-on every glass surface that touches the gas cavity. Simulating air as an SPH phase doesn't work
-here anyway. With the WCSPH sound speed it can only carry a pressure of about rho_air c^2,
-which is far too small to push the glass.
+All other free surfaces stay at zero gauge pressure. Simulating air as an SPH phase doesn't work
+here anyway: in weakly compressible SPH it can only carry pressure of order ρ_air c², which is far
+too small to push viscous glass.
 
 ## How it works
 
-Each time step:
+Every time step:
 
-1. **Occupancy grid.** A temporary grid with spacing `cell_size_ratio * dp` is laid over the
-   particles. A cell is "matter" if a particle of the loaded body or of any `contact_bodies`
-   lies within `cover_radius_ratio * dp` of it. All other cells are empty.
-2. **Cavity detection.** Empty cells are flood-filled (BFS) starting from the `ports`. Only
-   empty space connected to a port counts as gas. Surfaces facing other voids, such as the gap
-   to a vented mould wall or the outside, stay at zero gauge pressure. If a port sits inside
-   matter, the nearest empty cell around it is used as the seed.
-3. **Traction.** For every face between a gas cell and a matter cell the force
-   `p_gas * face_length * n` (n pointing from gas into matter) is given to the nearest
-   particle. Faces next to a contact body (the rigid mould) give no force. Summed over the cavity
-   wall this is the discrete integral of `-p n ds`, so the net force equals p times the open
-   port width. I used that as a check.
-4. **Coupling.** The result is stored in `GasPressureForce` and added to the body's `ForcePrior`
-   incrementally (new minus previous). That way it adds to gravity and any other prior forces
-   instead of overwriting them. The acoustic step and the time-step criterion pick it up
-   automatically.
+1. **Occupancy grid.** A grid with spacing `cell_size_ratio · dp` is laid over all particles of
+   the glass and the `contact_bodies`. A cell is matter if a particle is within
+   `cover_radius_ratio · dp` of its centre.
+2. **Cavity.** Empty cells are flood-filled (4-connected) from the `ports`. Only empty space
+   connected to a port is gas. Other voids, such as the gap under the baffle, get no pressure.
+3. **Forces.** Each gas/matter cell face gives `p_gas · face_length · n` (n points into the
+   matter). The force goes to the nearest particle if it is glass; faces next to the mould are
+   skipped. Summed over the cavity wall this is the discrete `−∮ p n ds`.
+4. **Coupling.** The result is stored in `GasPressureForce` and added to the existing
+   `ForcePrior` incrementally (new minus previous), so it adds on top of gravity. The acoustic
+   step and the time-step criterion pick it up automatically.
 
-`p_gas(t)` is a piecewise-linear table, and it is held constant before the first and after the
-last entry.
+The load is evaluated once after the initial condition, then every step after the linear
+correction matrix. `p_gas(t)` is linear between table rows and constant outside them.
 
 ## Files
 
-New:
-
-- `sphinxsim/sph_simulation/dynamics_builder/fluid_dynamics/gas_pressure_load_builder.h`
-  - `GasCavityPressureLoad`: the per-step cavity detection and force assembly.
-  - `GasPressureLoadBuilder`: reads the JSON block and hooks the load into the pipelines.
-- `sphinxsim/sph_simulation/dynamics_builder/fluid_dynamics/gas_pressure_load_builder.cpp`:
-  the implementation of both.
-
-Modified:
-
-- `sphinxsim/sph_simulation/simulation_builder/fluid_simulation/fluid_simulation_builder.cpp`:
-  includes the header and calls `GasPressureLoadBuilder::buildGasPressureLoadsIfPresent`
-  right after the external force (gravity) is built.
-- `sphinxsim/sph_simulation/sph_simulation.h`: `friend class GasPressureLoadBuilder;` so the
-  builder can reach the pipelines and config manager like the other builders do.
-- `sphinxsim/config/schemas.py`: `GasPressureLoadConfig` and the `gas_pressure_loads` field
-  of `SimulationConfig`, with cross-checks (fluid_dynamics only, `body_name` must be a fluid
-  body, contact bodies must exist).
-
-The load is evaluated once after the initial condition, and then every step at
-`SimulationHookPoint::AfterLinearCorrectionMatrix`.
+| file | change |
+|---|---|
+| `sphinxsim/sph_simulation/dynamics_builder/fluid_dynamics/gas_pressure_load_builder.h` / `.cpp` | **new**: `GasCavityPressureLoad` (the per-step load) and `GasPressureLoadBuilder` (JSON parsing, pipeline hooks) |
+| `sphinxsim/sph_simulation/simulation_builder/fluid_simulation/fluid_simulation_builder.cpp` | include, and a call to the builder right after gravity is built |
+| `sphinxsim/sph_simulation/sph_simulation.h` | `friend class GasPressureLoadBuilder;` |
+| `sphinxsim/config/schemas.py` | `GasPressureLoadConfig`, the `gas_pressure_loads` field, and validation |
 
 ## Usage
 
-Add a `gas_pressure_loads` list to a `fluid_dynamics` config. This is the block from my counter
-blow case (scaled units, L = g = rho = 1):
+The block from my counter-blow case (scaled units, L = g = ρ = 1):
 
 ```json
 "gas_pressure_loads": [
@@ -92,66 +71,61 @@ blow case (scaled units, L = g = rho = 1):
 ]
 ```
 
-| key | required | default | meaning |
-|---|---|---|---|
-| `body_name` | yes | | fluid body that receives the gas pressure |
-| `contact_bodies` | no | `[]` | other bodies that bound the cavity (moulds, plungers). They block the flood fill but get no force. |
-| `ports` | yes | | one or more 2D points where gas enters (inside or right next to the cavity) |
-| `pressure_history` | yes | | `[[time, gauge pressure], ...]`, times non-decreasing, linear in between |
-| `cell_size_ratio` | no | 0.5 | grid spacing / dp |
-| `cover_radius_ratio` | no | 0.9 | a cell is matter if a particle is closer than this x dp. Must be > 0.5 x `cell_size_ratio`, or gas leaks between particles. |
-| `report_interval` | no | 100 | print a status line every N steps (0 = off) |
+| key | default | meaning |
+|---|---|---|
+| `body_name` | required | fluid body that is blown |
+| `contact_bodies` | `[]` | bodies that bound the cavity (mould, plunger). They block the flood fill and get no force. |
+| `ports` | required | 2D points inside the gas cavity where gas enters |
+| `pressure_history` | required | `[[t, p_gauge], ...]`, non-decreasing times |
+| `cell_size_ratio` | 0.5 | grid spacing / dp |
+| `cover_radius_ratio` | 0.9 | matter radius / dp. Must be > 0.5 × `cell_size_ratio`, or gas leaks between particles. |
+| `report_interval` | 100 | print a status line every N steps (0 = off) |
 
-Ports and times go through the usual unit scaling (`Length`, `Time`, `Pressure`), so the block
-works in physical or scaled units like the rest of the config.
+Ports, times and pressures use the normal unit scaling. The load needs a `fluid_dynamics` case
+and a 2D build.
 
-Every `report_interval` steps the run prints:
+The log prints `GasPressureLoad: t, p_gas, cavity_area, loaded_faces, F` and warns if no
+empty cell is found near the ports. `GasPressureForce` is written to the `.vtp` output;
+colouring by it in ParaView shows where the gas acts.
 
-```
-GasPressureLoad: t = ...  p_gas = ...  cavity_area = ...  loaded_faces = ...  F = (Fx, Fy)
-```
+## Tips for setting up a case
 
-`cavity_area` is the area of the connected gas region and `F` is the total applied force.
-`WARNING: no void cell found near the ports` means the cavity has closed, for example the
-pocket collapsed before the pressure came on.
+- **The cavity must be closed** by glass and contact bodies. If it opens to the outside, the gas
+  leaks there. The supply channel itself doesn't need to be modelled.
+- **Hold the cavity open until the blow.** At Re = 5 a small pocket collapses under gravity
+  within ~0.2 time units. I start with a support pressure `ρ g h` (glass height above the
+  pocket), hold it, then ramp to `p_gas`. With realistic viscosity this isn't needed.
+- **Ramp the pressure** (I use 0.5 time units) and keep `p_gas` above the hydrostatic head.
+- **Check the Mach number.** The blow accelerates the glass a lot. I use
+  `max_velocity_factor` 5 (c = 50).
 
-`GasPressureForce` is written to the body's `.vtp` output. Colouring by it in ParaView shows
-exactly which particles the gas is pushing.
+## Result and checks (counter blow, Re = 5, p_gas = 6)
 
-## Things I learned while setting up cases
-
-- **Keep the cavity open until the pressure arrives.** At Re = 5 the glass is very runny and
-  a plunger pocket closes under gravity in about 0.2 time units. In the counter blow I hold a
-  support pressure of about rho g h (glass height above the pocket) from t = 0 and then ramp
-  to the blow pressure. With realistic viscosity this isn't needed (gravity collapse takes
-  seconds there).
-- **Check the Mach number.** The blow accelerates the glass a lot. With c = 20 the peak
-  velocity reached Mach 0.21. I use `max_velocity_factor` 5 (c = 50), which gives the same
-  velocity history, so the result doesn't depend on c.
-- Run one case at a time on Windows. Parallel runs in the same folder failed with file-lock
-  errors.
+- 7,200 glass particles, dp = 0.025, about 2 min per run.
+- The bubble grows from the plunger pocket, reaches the baffle at t ≈ 2.8, and the parison is
+  complete by t ≈ 4.5. It has a thick base and thinner side walls, and the cavity area grows
+  from 0.15 to ~4.17.
+- The net gas force ≈ p × the mould part of the cavity wall, as expected, and the glass pressure
+  next to the bubble reads 5.6–5.8 for p = 6.
+- c = 20 and c = 50 give the same velocity history (peak Mach 0.21 and 0.16), so compressibility
+  does not control the result.
 
 ## Limitations
 
-- **2D only.** A planar 2D domain (slab), not axisymmetric. The C++ throws if built in 3D.
-- **Prescribed pressure.** The gas is assumed to be connected to the supply, so
-  compression of a sealed gas volume (pV = const) is not modelled.
-- **Trapped air ignored.** Air between the glass and the mould is assumed to vent away.
-- **Smeared surface force.** The traction is spread over the outermost particle layer,
-  about dp thick, as usual for SPH surface forces. It converges as dp decreases.
-- **O(N) per step** in particles plus grid cells. That's fine for 2D cases of tens of
-  thousands of particles.
+- 2D planar only, not axisymmetric and not 3D.
+- The pressure is prescribed: no pV coupling for a sealed gas volume.
+- Air trapped between the glass and the mould is ignored (assumed vented).
+- Isothermal: late in the blow the neck glass is still displaced, because without cooling it
+  doesn't stiffen.
 
-## Building
+## Building (Windows)
 
-Only the 2D module is needed. On Windows (MSVC + vcpkg) I configure with Ninja and build the
-`_sphinxsys_core_2d` target with `-DSPHINXSYS_3D=OFF -DSPHINXSIM_BUILD_SIMULATION_TESTS=OFF`,
-then copy the `.pyd` (and its DLLs) into `sphinxsim/bindings/native/`, where the loader looks
-first. Deleting that folder falls back to the installed module.
+Build only the 2D module (`_sphinxsys_core_2d`, with `-DSPHINXSYS_3D=OFF`) using MSVC, Ninja and
+vcpkg. Then copy the `.pyd` into `sphinxsim/bindings/native/`; deleting that folder falls back to
+the installed module. Commit from Windows git, not WSL, to keep LF line endings.
 
 ## Next
 
-- Temperature-dependent viscosity eta(T) (VFT), first with a prescribed temperature field,
-  then with heat conduction and glass/mould heat transfer, so the neck ring glass stiffens
-  physically.
-- Final blow in the blow mould with the same gas load (port at the blowhead).
+1. Temperature-dependent viscosity η(T), first with a prescribed temperature field.
+2. Heat transfer to the mould, so the neck stiffens physically.
+3. Final blow in the blow mould with the same gas load.

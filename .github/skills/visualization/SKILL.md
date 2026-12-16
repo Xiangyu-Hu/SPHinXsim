@@ -312,6 +312,10 @@ Use `tests/test_visualization.py`.
   isolate workspace startup. A real Qt window may emit its close signal during
   `close()`, causing cleanup to run again; verify resource cleanup separately
   rather than asserting a terminal-dependent number of discard calls.
+- Mock startup preview rendering in shell tests that mock `subprocess.Popen`:
+  the patch also affects the preview geometry worker, which can otherwise wait
+  indefinitely for a fake process. Cover both interactive and noninteractive
+  stdin when startup behavior differs.
 - Test that `initialize-simulation` calls `buildSimulation()` and
   `initializeSimulation()`, displays the initial snapshots without running,
   and that `continue-to-run` then calls `run()` on the same simulation.

@@ -2127,11 +2127,13 @@ class TestShellPreview:
             cli_mod._read_shell_input("sphinxsim> ", runtime)
 
     @pytest.mark.parametrize("needs_kill", [False, True])
+    @pytest.mark.parametrize("interactive", [False, True])
     def test_workspace_exit_stops_foreground_simulation(
-        self, tmp_path, monkeypatch, needs_kill, capsys
+        self, tmp_path, monkeypatch, needs_kill, interactive, interactive_stdin, capsys
     ):
         from sphinxsim import cli as cli_mod
 
+        monkeypatch.setattr(interactive_stdin, "isatty", lambda: interactive)
         config_path = tmp_path / "config.json"
         config_path.write_text(json.dumps(_minimal_fluid_config()), encoding="utf-8")
         runtime = cli_mod._ShellPreviewRuntime()
@@ -2144,11 +2146,13 @@ class TestShellPreview:
         monkeypatch.setattr(runtime, "pump_ui_events", runtime._on_preview_window_closed)
         with (
             patch.object(runtime, "close") as close,
+            patch.object(runtime, "show_or_update", return_value=0) as show,
             patch.object(cli_mod, "_read_shell_input", return_value="run") as read,
             patch.object(cli_mod.subprocess, "Popen", return_value=process),
         ):
             assert main(["shell", str(config_path)]) == 0
 
+        assert show.call_count == int(interactive)
         read.assert_called_once()
         process.terminate.assert_called_once_with()
         assert process.kill.call_count == int(needs_kill)

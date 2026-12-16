@@ -5580,3 +5580,302 @@ class TestAnnotationSettingsContextHelpers:
         actors = {actor.kwargs.get("label"): actor for actor in plotter.actors}
         assert viz.preview_pick_paths[actors["Gravity"].GetAddressAsString("")] == "gravity"
         assert viz.preview_pick_paths[actors["Observer: VelocityProbe"].GetAddressAsString("")] == "observers.0"
+
+
+def test_shell_workspace_replaces_pyvista_menus_with_file_menu(monkeypatch, tmp_path):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("pyvista")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.config.schemas import SimulationConfig
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    project_a = tmp_path / "project_a"
+    project_b = tmp_path / "project_b"
+    project_c = tmp_path / "project_c"
+    empty_dir = tmp_path / "empty_dir"
+    project_a.mkdir()
+    project_b.mkdir()
+    project_c.mkdir()
+    empty_dir.mkdir()
+
+    payload_a = _minimal_fluid_config()
+    payload_b = _minimal_fluid_config()
+    payload_b["solver_parameters"]["end_time"] = 2.5
+
+    cfg_a_path = project_a / "config.json"
+    cfg_a_path.write_text(json.dumps(payload_a, indent=2), encoding="utf-8")
+    cfg_b_path = project_b / "config.json"
+    cfg_b_path.write_text(json.dumps(payload_b, indent=2), encoding="utf-8")
+    (project_c / "metadata.json").write_text('{"note": "not a config"}', encoding="utf-8")
+    cfg_c_path = project_c / "case_c.json"
+    cfg_c_path.write_text(json.dumps(payload_b, indent=2), encoding="utf-8")
+
+    cfg_a = SimulationConfig(**payload_a)
+    runtime = _ShellPreviewRuntime()
+    opened_paths: list[Path] = []
+    runtime._on_config_opened = opened_paths.append
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._try_build_geometries",
+        lambda self, ndim, with_particles=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._ensure_shape_geometry_available",
+        lambda self, vtp_dir, allow_missing_geometry=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._populate_plotter",
+        lambda self, plotter, vtp_dir, latest_particle_vtps=None: None,
+    )
+
+    try:
+        assert (
+            runtime.show_or_update(
+                cfg_a, resolved_config_path=cfg_a_path, with_particles=False
+            )
+            == 0
+        )
+        app.processEvents()
+        window = runtime.plotter.app_window
+        assert window.windowTitle() == "SPHinXsim - Simulation Workspace"
+
+        top_menus = [action.text() for action in window.menuBar().actions()]
+        assert top_menus == ["File"]
+
+        file_menu = window.menuBar().actions()[0].menu()
+        assert file_menu is not None
+        file_labels = [
+            action.text() for action in file_menu.actions() if not action.isSeparator()
+        ]
+        assert file_labels == [
+            "Open Project Folder…",
+            "Open Configuration…",
+            "Save Configuration",
+            "Reload Configuration",
+            "Save Screenshot…",
+            "Exit",
+        ]
+        assert runtime._workspace_menu_actions["save"].isEnabled()
+        assert runtime._workspace_menu_actions["reload"].isEnabled()
+        assert runtime._workspace_menu_actions["screenshot"].isEnabled()
+
+        # Simulation-specific menus remain in the Simulation Properties dock.
+        assert window.findChild(QtWidgets.QToolButton, "sphinxsim-preview-menu-button") is not None
+        assert window.findChild(QtWidgets.QToolButton, "sphinxsim-simulation-menu-button") is not None
+        assert window.findChild(QtWidgets.QToolButton, "sphinxsim-render-menu-button") is not None
+
+        # Open Project Folder reads config.json in the selected folder.
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog,
+            "getExistingDirectory",
+            staticmethod(lambda *_args, **_kwargs: str(project_b)),
+        )
+        assert runtime._open_project_folder_dialog() == 0
+        app.processEvents()
+        assert runtime._preview_path == cfg_b_path.resolve()
+        assert runtime._project_dir == project_b.resolve()
+        assert opened_paths == [cfg_b_path.resolve()]
+        assert runtime._json_editor["config_path"]().resolve() == cfg_b_path.resolve()
+        assert runtime._json_editor["payload"]()["solver_parameters"]["end_time"] == 2.5
+
+        # Folder with metadata.json + single valid config loads the valid config.
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog,
+            "getExistingDirectory",
+            staticmethod(lambda *_args, **_kwargs: str(project_c)),
+        )
+        assert runtime._open_project_folder_dialog() == 0
+        assert runtime._preview_path == cfg_c_path.resolve()
+
+        # Folder without JSON files warns and leaves current configuration active.
+        warnings_seen: list[str] = []
+        monkeypatch.setattr(
+            QtWidgets.QMessageBox,
+            "warning",
+            staticmethod(lambda _parent, _title, text: warnings_seen.append(text)),
+        )
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog,
+            "getExistingDirectory",
+            staticmethod(lambda *_args, **_kwargs: str(empty_dir)),
+        )
+        assert runtime._open_project_folder_dialog() == 1
+        assert warnings_seen
+        assert runtime._preview_path == cfg_c_path.resolve()
+
+        # Open Configuration loads an arbitrary JSON file.
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog,
+            "getOpenFileName",
+            staticmethod(lambda *_args, **_kwargs: (str(cfg_a_path), "JSON (*.json)")),
+        )
+        assert runtime._open_config_dialog() == 0
+        assert runtime._preview_path == cfg_a_path.resolve()
+
+        # Save Screenshot delegates to plotter.screenshot.
+        shot_path = tmp_path / "workspace.png"
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog,
+            "getSaveFileName",
+            staticmethod(lambda *_args, **_kwargs: (str(shot_path), "PNG (*.png)")),
+        )
+        captured_shots: list[str] = []
+        monkeypatch.setattr(
+            runtime.plotter, "screenshot", lambda target: captured_shots.append(str(target))
+        )
+        assert runtime._save_screenshot_from_menu() == 0
+        assert captured_shots == [str(shot_path)]
+    finally:
+        runtime.close()
+
+
+def test_shell_workspace_time_series_host_updates_file_menu_state(monkeypatch, tmp_path):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("pyvista")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    out_dir = tmp_path / "run_out"
+    out_dir.mkdir()
+    (out_dir / "Observer_Pressure.dat").write_text("run_time Pressure\n0.0 1.0\n1.0 2.0\n", encoding="utf-8")
+
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps(_minimal_fluid_config(), indent=2), encoding="utf-8")
+
+    runtime = _ShellPreviewRuntime()
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._try_build_geometries",
+        lambda self, ndim, with_particles=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._ensure_shape_geometry_available",
+        lambda self, vtp_dir, allow_missing_geometry=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._populate_plotter",
+        lambda self, plotter, vtp_dir, latest_particle_vtps=None: None,
+    )
+
+    try:
+        runtime.show_time_series(out_dir)
+        app.processEvents()
+        window = runtime.plotter.app_window
+        assert [a.text() for a in window.menuBar().actions()] == ["File"]
+        assert not runtime._workspace_menu_actions["save"].isEnabled()
+        assert not runtime._workspace_menu_actions["reload"].isEnabled()
+
+        assert runtime._open_config_file(cfg_path) == 0
+        app.processEvents()
+        assert runtime._workspace_menu_actions["save"].isEnabled()
+        assert runtime._workspace_menu_actions["reload"].isEnabled()
+    finally:
+        runtime.close()
+
+
+def test_bare_shell_opens_visualization_workspace_and_loads_via_file_menu(
+    monkeypatch, tmp_path, interactive_stdin, capsys
+):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("pyvistaqt")
+    pytest.importorskip("pyvista")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    import threading
+    from qtpy import QtWidgets
+    from sphinxsim import cli as cli_mod
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    project_dir = tmp_path / "demo_project"
+    project_dir.mkdir()
+    cfg_path = project_dir / "config.json"
+    cfg_path.write_text(json.dumps(_minimal_fluid_config(), indent=2), encoding="utf-8")
+
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._try_build_geometries",
+        lambda self, ndim, with_particles=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._ensure_shape_geometry_available",
+        lambda self, vtp_dir, allow_missing_geometry=False: None,
+    )
+    monkeypatch.setattr(
+        "sphinxsim.visualization.preview.ConfigVisualizer._populate_plotter",
+        lambda self, plotter, vtp_dir, latest_particle_vtps=None: None,
+    )
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getExistingDirectory",
+        staticmethod(lambda *_args, **_kwargs: str(project_dir)),
+    )
+
+    created_runtimes: list[_ShellPreviewRuntime] = []
+    real_runtime_cls = _ShellPreviewRuntime
+
+    def make_runtime():
+        rt = real_runtime_cls()
+        created_runtimes.append(rt)
+        return rt
+
+    monkeypatch.setattr(cli_mod, "_ShellPreviewRuntime", make_runtime)
+    loaded_on_main_thread = threading.Event()
+    load_errors: list[BaseException] = []
+    orig_pump_ui_events = real_runtime_cls.pump_ui_events
+
+    def load_via_gui_main_thread():
+        try:
+            rt = created_runtimes[0]
+            window = rt.plotter.app_window
+            assert window.windowTitle() == "SPHinXsim - Simulation Workspace"
+            assert [a.text() for a in window.menuBar().actions()] == ["File"]
+            assert not rt._workspace_menu_actions["save"].isEnabled()
+            assert rt._json_editor is None
+            assert rt._open_project_folder_dialog() == 0
+            app.processEvents()
+            assert rt._json_editor is not None
+            assert rt._particle_visibility is not None
+            assert rt._workspace_menu_actions["save"].isEnabled()
+        except BaseException as exc:
+            load_errors.append(exc)
+        finally:
+            loaded_on_main_thread.set()
+
+    def wrapped_pump_ui_events(self):
+        orig_pump_ui_events(self)
+        if not loaded_on_main_thread.is_set() and created_runtimes:
+            load_via_gui_main_thread()
+
+    monkeypatch.setattr(real_runtime_cls, "pump_ui_events", wrapped_pump_ui_events)
+
+    def scripted_input(_prompt=""):
+        if scripted_input.step == 0:
+            scripted_input.step = 1
+            assert loaded_on_main_thread.wait(timeout=5.0)
+            assert not load_errors, repr(load_errors)
+            return "validate"
+        return "exit"
+
+    scripted_input.step = 0
+    monkeypatch.setattr("builtins.input", scripted_input)
+
+    assert main(["shell"]) == 0
+    captured = capsys.readouterr()
+    assert f"Reloaded and validated config: {cfg_path.resolve()}" in captured.out
+    assert created_runtimes[0].plotter is None
+
+
+def test_open_workspace_returns_nonzero_without_pyvistaqt(monkeypatch):
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    runtime = _ShellPreviewRuntime()
+    with patch.dict(sys.modules, {"pyvistaqt": None}):
+        assert runtime.open_workspace() == 1
+        assert runtime.plotter is None

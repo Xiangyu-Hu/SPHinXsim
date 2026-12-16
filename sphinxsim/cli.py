@@ -1283,6 +1283,28 @@ def cmd_shell(args: argparse.Namespace) -> int:
     shell_rl_env: Any = None
     shell_rl_episode = 0
     preview_runtime = _ShellPreviewRuntime()
+
+    def _sync_shell_config(new_path: Path) -> None:
+        nonlocal active_output_dir, config_path, shell_sim
+        resolved = Path(new_path).resolve()
+        if config_path is not None and config_path.resolve() != resolved:
+            active_output_dir = None
+        config_path = resolved
+        shell_sim = None
+
+    preview_runtime._on_config_opened = _sync_shell_config
+
+    def _can_open_interactive_workspace() -> bool:
+        if not sys.stdin.isatty():
+            return False
+        if sys.platform.startswith("linux"):
+            return bool(
+                os.environ.get("DISPLAY")
+                or os.environ.get("WAYLAND_DISPLAY")
+                or os.environ.get("QT_QPA_PLATFORM")
+            )
+        return True
+
     if initial_config is not None and config_path is not None and sys.stdin.isatty():
         print(f"🖼  Building configuration preview for: {config_path}")
         preview_runtime.show_or_update(
@@ -1290,6 +1312,8 @@ def cmd_shell(args: argparse.Namespace) -> int:
             resolved_config_path=config_path,
             with_particles=False,
         )
+    elif _can_open_interactive_workspace():
+        preview_runtime.open_workspace()
 
     def _close_shell_resources() -> None:
         nonlocal shell_rl_env

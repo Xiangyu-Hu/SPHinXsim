@@ -98,7 +98,9 @@ Design rule:
 - In the shell workspace, File > Exit and closing the window both request shell
   shutdown. Service that request while waiting for terminal input or a
   foreground solver, and test process exit with stdin still open under a real
-  desktop display.
+  desktop display. On POSIX, test terminal restoration with a real
+  pseudo-terminal and active readline; pipe-based stdin does not expose
+  readline leaving echo and canonical mode disabled on GUI exit.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
 - When a persistent preview is rebuilt for the same resolved config path and

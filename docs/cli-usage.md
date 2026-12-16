@@ -163,7 +163,8 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 | `help` / `exit` | List commands or exit the shell. |
 
 In the shell workspace, **File → Exit** or closing the workspace window exits
-the shell and interrupts a foreground simulation. Detached jobs are not cancelled.
+the shell and interrupts a foreground simulation. Detached jobs are not cancelled,
+and the parent terminal's virtual environment remains active.
 
 !!! note "Live animation & replay requirements"
     Persistent shell preview, live 75 ms snapshot updates (`continue-to-run`), and `replay` require the `visualization` extra (`pyvistaqt`) alongside base `PySide6`. If Qt playback is unavailable, simulations still run to completion with a warning.

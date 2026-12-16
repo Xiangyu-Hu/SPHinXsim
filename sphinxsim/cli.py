@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import copy
 import glob
+import io
 import json
 import os
 import queue
@@ -32,6 +33,9 @@ import warnings
 from pathlib import Path
 from threading import Thread
 from typing import Any, Tuple
+
+if os.name == "posix":
+    import termios
 
 try:
     import readline
@@ -166,20 +170,37 @@ def _read_shell_input(prompt: str, preview_runtime: _ShellPreviewRuntime) -> str
         except Exception as exc:
             result.put((None, exc))
 
-    Thread(target=read_input, daemon=True).start()
-    while True:
-        if preview_runtime._shell_exit_requested:
-            raise EOFError
+    terminal_fd = None
+    terminal_settings = None
+    if os.name == "posix" and sys.stdin.isatty() and hasattr(sys.stdin, "fileno"):
         try:
-            line, error = result.get(timeout=0.01)
-        except queue.Empty:
-            preview_runtime.pump_ui_events()
-            continue
-        if error is not None:
-            raise error
-        if line is None:
-            raise RuntimeError("Shell input returned no command.")
-        return line
+            fd = sys.stdin.fileno()
+        except io.UnsupportedOperation:
+            fd = None
+        if fd is not None and os.isatty(fd):
+            terminal_fd = fd
+            terminal_settings = termios.tcgetattr(fd)
+
+    reader = Thread(target=read_input, daemon=True)
+    reader.start()
+    try:
+        while True:
+            if preview_runtime._shell_exit_requested:
+                raise EOFError
+            try:
+                line, error = result.get(timeout=0.01)
+            except queue.Empty:
+                preview_runtime.pump_ui_events()
+                continue
+            if error is not None:
+                raise error
+            if line is None:
+                raise RuntimeError("Shell input returned no command.")
+            return line
+    finally:
+        if reader.is_alive() and terminal_fd is not None and terminal_settings is not None:
+            # A blocked readline thread cannot restore the terminal when the GUI exits.
+            termios.tcsetattr(terminal_fd, termios.TCSANOW, terminal_settings)
 
 
 def _short_repr(value: Any, max_len: int = 80) -> str:

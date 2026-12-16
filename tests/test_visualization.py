@@ -2682,11 +2682,19 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             assert main(["shell"]) == 0
         assert initialize.call_count == 2
 
-    def test_shell_lifecycle_commands_do_not_discard_retained_simulation(self):
+    @pytest.mark.parametrize("interactive", [False, True])
+    def test_shell_lifecycle_commands_do_not_discard_retained_simulation(
+        self, monkeypatch, interactive
+    ):
         from sphinxsim import cli as cli_mod
 
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: interactive))
         calls = []
-        with patch.object(cli_mod._ShellPreviewRuntime, "initialize_simulation",
+        with patch.object(cli_mod, "_configure_shell_readline"), \
+             patch.object(cli_mod._ShellPreviewRuntime, "open_workspace"), \
+             patch.object(cli_mod._ShellPreviewRuntime, "close",
+                          side_effect=lambda: calls.append("close")), \
+             patch.object(cli_mod._ShellPreviewRuntime, "initialize_simulation",
                           side_effect=lambda: calls.append("initialize")), \
              patch.object(cli_mod._ShellPreviewRuntime, "continue_to_run",
                           side_effect=lambda *_: calls.append("run")), \
@@ -2694,7 +2702,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                           side_effect=lambda: calls.append("discard")), \
              patch("builtins.input", side_effect=["initialize-simulation", "continue-to-run", "validate", "exit"]):
             assert main(["shell"]) == 0
-        assert calls == ["initialize", "run", "discard", "discard"]
+        assert calls == ["initialize", "run", "discard", "close"]
 
     def test_shell_animation_does_not_run_if_initialization_fails(self, build_temp_path):
         from sphinxsim import cli as cli_mod
@@ -3218,11 +3226,19 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         replay.assert_called_once_with()
 
-    def test_shell_relaxation_replay_and_slash_form_preserve_simulation(self):
+    @pytest.mark.parametrize("interactive", [False, True])
+    def test_shell_relaxation_replay_and_slash_form_preserve_simulation(
+        self, monkeypatch, interactive
+    ):
         from sphinxsim import cli as cli_mod
 
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: interactive))
         calls = []
-        with patch.object(cli_mod._ShellPreviewRuntime, "replay_animation",
+        with patch.object(cli_mod, "_configure_shell_readline"), \
+             patch.object(cli_mod._ShellPreviewRuntime, "open_workspace"), \
+             patch.object(cli_mod._ShellPreviewRuntime, "close",
+                          side_effect=lambda: calls.append("close")), \
+             patch.object(cli_mod._ShellPreviewRuntime, "replay_animation",
                           side_effect=lambda **kwargs: calls.append(kwargs)), \
              patch.object(cli_mod._ShellPreviewRuntime, "initialize_simulation",
                           side_effect=lambda: calls.append("initialize")), \
@@ -3232,7 +3248,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
                  "replay --relaxation", "/replay --relaxation", "initialize-simulation", "exit"
              ]):
             assert main(["shell"]) == 0
-        assert calls == [{"relaxation": True}, {"relaxation": True}, "initialize", "discard"]
+        assert calls == [{"relaxation": True}, {"relaxation": True}, "initialize", "close"]
 
     def test_shell_continue_to_run_uses_fixed_refresh_interval(self):
         from sphinxsim import cli as cli_mod
@@ -3271,6 +3287,33 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
 
         assert rc == 0
         assert discard.call_count >= 2
+
+    @pytest.mark.parametrize("emits_close_signal", [False, True])
+    def test_shell_runtime_close_releases_pending_simulation(
+        self, tmp_path, emits_close_signal
+    ):
+        from sphinxsim import cli as cli_mod
+
+        runtime = cli_mod._ShellPreviewRuntime()
+        simulation = MagicMock()
+        simulation._is_subprocess_simulation = True
+        runtime._pending_simulation = simulation
+        runtime._pending_runtime_config_path = tmp_path / "runtime.json"
+        runtime._pending_runtime_config_path.write_text("{}", encoding="utf-8")
+        runtime._pending_initialized = True
+        plotter = MagicMock()
+        if emits_close_signal:
+            plotter.close.side_effect = runtime._on_preview_window_closed
+        runtime.plotter = plotter
+
+        runtime.close()
+
+        plotter.close.assert_called_once_with()
+        simulation.close.assert_called_once_with()
+        assert runtime._pending_simulation is None
+        assert runtime._pending_runtime_config_path is None
+        assert not runtime._pending_initialized
+        assert not (tmp_path / "runtime.json").exists()
 
     def test_shell_runtime_does_not_require_legacy_view_widgets(self, tmp_path, monkeypatch):
         from sphinxsim import cli as cli_mod

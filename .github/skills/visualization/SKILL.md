@@ -302,6 +302,10 @@ Use `tests/test_visualization.py`.
   - simbody constraints require `config.restart`.
 
 5. Shell particle-preview continuation
+- Shell command-routing tests should control whether stdin is interactive and
+  isolate workspace startup. A real Qt window may emit its close signal during
+  `close()`, causing cleanup to run again; verify resource cleanup separately
+  rather than asserting a terminal-dependent number of discard calls.
 - Test that `initialize-simulation` calls `buildSimulation()` and
   `initializeSimulation()`, displays the initial snapshots without running,
   and that `continue-to-run` then calls `run()` on the same simulation.

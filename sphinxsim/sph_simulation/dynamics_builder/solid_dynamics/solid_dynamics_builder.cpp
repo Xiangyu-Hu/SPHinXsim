@@ -121,7 +121,7 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     }
 }
 //=================================================================================================//
-void SolidDynamicsBuilder::buildSimbodyConstraitsIfPresent(
+void SolidDynamicsBuilder::buildSimbodyConstraintsIfPresent(
     SPHSimulation &sim, MainMethods &main_methods)
 {
     auto &sph_system = sim.getSPHSystem();

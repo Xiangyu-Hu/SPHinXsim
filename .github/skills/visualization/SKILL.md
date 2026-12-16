@@ -282,6 +282,8 @@ Use `tests/test_visualization.py`.
 
 2. Preview rendering tests
 - Use mocked PyVista objects and fake plotter methods.
+- Fake plotters returning actors must retain them like a real renderer, especially
+  when testing address-based picking; collected actors can reuse addresses.
 - Assert rendering flow does not raise.
 - Assert expected plotting calls when behavior is deterministic.
 

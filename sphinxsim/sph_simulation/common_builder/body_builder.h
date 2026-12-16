@@ -26,8 +26,8 @@
  * @author  Xiangyu Hu
  */
 
-#ifndef BOUDY_BUILDER_H
-#define BOUDY_BUILDER_H
+#ifndef BODY_BUILDER_H
+#define BODY_BUILDER_H
 
 #include "base_simulation_builder.h"
 
@@ -47,4 +47,4 @@ class BodyBuilder
         SPHSystem &sph_system, EntityManager &config_manager, const json &config);
 };
 } // namespace SPH
-#endif // BOUDY_BUILDER_H
+#endif // BODY_BUILDER_H

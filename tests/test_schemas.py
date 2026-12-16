@@ -63,6 +63,27 @@ def test_circle_primitive_rejects_invalid_fields(overrides):
         PrimitiveConfig.model_validate(data)
 
 
+def test_cylinder_primitive_requires_radius_half_height_and_transform():
+    data = {
+        "name": "C",
+        "type": "cylinder",
+        "radius": 1,
+        "half_height": 2,
+        "transform": {
+            "translation": [0, 0, 0],
+            "rotation_angle": 0,
+            "rotation_axis": [0, 0, 1],
+        },
+    }
+    primitive = PrimitiveConfig.model_validate(data)
+    assert primitive.half_height == 2
+
+    for field in ("radius", "half_height", "transform"):
+        invalid_data = {**data, field: None}
+        with pytest.raises(ValidationError, match="cylinder primitive requires"):
+            PrimitiveConfig.model_validate(invalid_data)
+
+
 def test_circle_reference_and_inline_fields_are_mutually_exclusive():
     with pytest.raises(ValidationError, match="either primitive or inline"):
         MultiPolygonEntryConfig(
@@ -83,9 +104,9 @@ def test_circle_primitive_reference_must_exist_and_match_type(reference):
 def test_circle_primitive_is_not_supported_in_3d():
     path = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/dambreak/config.json"
     data = json.loads(path.read_text())
-    data["geometries"]["primitives"] = [
+    data["geometries"]["primitives"].append(
         {"name": "C", "type": "circle", "center": [0, 0], "radius": 1, "resolution": 32}
-    ]
+    )
     with pytest.raises(ValidationError, match="dimensionality"):
         SimulationConfig.model_validate(data)
 
@@ -766,6 +787,7 @@ class TestSimulationConfig:
         assert len(cfg.geometries.system_domain.lower_bound) == 3
         assert all(shape.type.value != "multipolygon" for shape in cfg.geometries.shapes)
         assert any(shape.type.value == "cylinder" for shape in cfg.geometries.shapes)
+        assert any(primitive.type == "cylinder" for primitive in cfg.geometries.primitives)
 
     def test_2d_config_rejects_cylinder_shape(self):
         data = _make_minimal_fluid_config().model_dump(mode="json", exclude_none=True)
@@ -783,6 +805,24 @@ class TestSimulationConfig:
         )
 
         with pytest.raises(ValidationError, match="cylinder shapes are 3D-only"):
+            SimulationConfig.model_validate(data)
+
+    def test_2d_config_rejects_cylinder_primitive(self):
+        data = _make_minimal_fluid_config().model_dump(mode="json", exclude_none=True)
+        data["geometries"]["primitives"] = [
+            {
+                "name": "EmitterCylinder",
+                "type": "cylinder",
+                "radius": 0.05,
+                "half_height": 0.025,
+                "transform": {
+                    "translation": [0.5, 1.5],
+                    "rotation_angle": 0.0,
+                },
+            }
+        ]
+
+        with pytest.raises(ValidationError, match="cylinder primitives are 3D-only"):
             SimulationConfig.model_validate(data)
 
     def test_3d_repose_angle_fixture_uses_plastic_continuum(self):
@@ -1052,7 +1092,7 @@ class TestSimulationConfig:
 
         cfg = SimulationConfig.model_validate(data)
 
-        assert cfg.particle_generation.bodies[0].cylinder_shape_inserts == ["EmitterCylinder"]
+        assert cfg.particle_generation.bodies[0].cylinder_shape_inserts == ["CylinderInsert"]
 
     def test_particle_generation_cylinder_shape_inserts_reject_unknown_shape(self):
         data_path = Path("tests/test_simulation/test_3d_simulation/cases/dambreak/config.json")

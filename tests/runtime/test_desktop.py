@@ -28,6 +28,66 @@ from sphinxsim.desktop.presentation import Presentation
 from sphinxsim.json_editor import JsonPropertyEditor
 
 
+@pytest.mark.skipif(
+    os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Real rendering requires a display; Linux CI runs this under Xvfb",
+)
+def test_shell_file_exit_terminates_process_without_terminal_input(tmp_path):
+    pytest.importorskip("pyvistaqt")
+    project = Path(__file__).resolve().parents[2]
+    script = """
+import sys
+from qtpy import QtCore
+from sphinxsim import cli
+
+class InteractiveInput:
+    def isatty(self):
+        return True
+
+    def readline(self, *args):
+        return sys.__stdin__.readline(*args)
+
+sys.stdin = InteractiveInput()
+cli._configure_shell_readline = lambda: None
+open_workspace = cli._ShellPreviewRuntime.open_workspace
+
+def open_and_schedule_exit(runtime):
+    assert open_workspace(runtime) == 0
+    QtCore.QTimer.singleShot(200, lambda: runtime._workspace_menu_actions["exit"].trigger())
+    return 0
+
+cli._ShellPreviewRuntime.open_workspace = open_and_schedule_exit
+raise SystemExit(cli.main(["shell"]))
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(project), env.get("PYTHONPATH", "")) if part
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            output, _ = process.communicate()
+            pytest.fail(f"Shell did not exit while stdin remained open:\n{output}")
+        output, _ = process.communicate()
+        assert process.returncode == 0, output
+        assert "SPHinXsim interactive shell" in output
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
 @pytest.fixture
 def editor(tmp_path):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

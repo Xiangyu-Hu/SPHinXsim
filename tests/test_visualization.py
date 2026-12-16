@@ -2086,12 +2086,78 @@ class TestShellPreview:
         runtime = SimpleNamespace(
             plotter=object(),
             _using_background_plotter=True,
+            _shell_exit_requested=False,
             pump_ui_events=lambda: (pump_calls.append(True), input_can_return.set()),
         )
         with patch("builtins.input", side_effect=fake_input):
             assert cli_mod._read_shell_input("sphinxsim> ", runtime) == "exit"
 
         assert pump_calls
+
+    def test_shell_input_returns_when_workspace_requests_exit(self):
+        from sphinxsim import cli as cli_mod
+
+        input_started = threading.Event()
+        release_input = threading.Event()
+
+        def fake_input(_prompt):
+            input_started.set()
+            release_input.wait(timeout=5)
+            return "validate"
+
+        runtime = SimpleNamespace(
+            plotter=object(),
+            _using_background_plotter=True,
+            _shell_exit_requested=False,
+        )
+
+        def request_exit():
+            assert input_started.wait(timeout=2)
+            runtime._shell_exit_requested = True
+
+        runtime.pump_ui_events = request_exit
+        try:
+            with patch("builtins.input", side_effect=fake_input):
+                with pytest.raises(EOFError):
+                    cli_mod._read_shell_input("sphinxsim> ", runtime)
+        finally:
+            release_input.set()
+
+        with pytest.raises(EOFError):
+            cli_mod._read_shell_input("sphinxsim> ", runtime)
+
+    @pytest.mark.parametrize("needs_kill", [False, True])
+    def test_workspace_exit_stops_foreground_simulation(
+        self, tmp_path, monkeypatch, needs_kill, capsys
+    ):
+        from sphinxsim import cli as cli_mod
+
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(_minimal_fluid_config()), encoding="utf-8")
+        runtime = cli_mod._ShellPreviewRuntime()
+        runtime.plotter = object()
+        process = MagicMock()
+        process.poll.return_value = None
+        if needs_kill:
+            process.wait.side_effect = [subprocess.TimeoutExpired("run", 2), 0]
+        monkeypatch.setattr(cli_mod, "_ShellPreviewRuntime", lambda: runtime)
+        monkeypatch.setattr(
+            runtime, "pump_ui_events",
+            lambda: setattr(runtime, "_shell_exit_requested", True),
+        )
+        with (
+            patch.object(runtime, "close") as close,
+            patch.object(cli_mod, "_read_shell_input", return_value="run") as read,
+            patch.object(cli_mod.subprocess, "Popen", return_value=process),
+        ):
+            assert main(["shell", str(config_path)]) == 0
+
+        read.assert_called_once()
+        process.terminate.assert_called_once_with()
+        assert process.kill.call_count == int(needs_kill)
+        assert process.wait.call_count == 1 + int(needs_kill)
+        close.assert_called_once_with()
+        assert "Simulation interrupted" in capsys.readouterr().out
 
     def test_shell_preview_no_pyvista_prints_error(self, build_temp_path, capsys):
         _, rel = self._write_config(build_temp_path)
@@ -3773,6 +3839,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             first_plotter.app_window.signal_close.emit()
             assert runtime.plotter is None
             assert runtime.last_signature is None
+            assert not runtime._shell_exit_requested
 
             assert runtime.show_or_update(cfg, resolved_config_path=config_path, with_particles=False) == 0
 
@@ -5821,6 +5888,37 @@ def test_shell_workspace_time_series_host_updates_file_menu_state(monkeypatch, t
         assert runtime._workspace_menu_actions["reload"].isEnabled()
     finally:
         runtime.close()
+
+
+@pytest.mark.parametrize("accept_close", [False, True])
+def test_workspace_file_exit_respects_window_close(monkeypatch, accept_close):
+    pytest.importorskip("qtpy")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from qtpy import QtWidgets
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Window(QtWidgets.QMainWindow):
+        def closeEvent(self, event):
+            if accept_close:
+                event.accept()
+            else:
+                event.ignore()
+
+    window = Window()
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = SimpleNamespace(app_window=window)
+    runtime._install_workspace_menu_bar()
+    window.show()
+    app.processEvents()
+
+    runtime._workspace_menu_actions["exit"].trigger()
+
+    assert runtime._shell_exit_requested is accept_close
+    assert window.isVisible() is not accept_close
+    window.deleteLater()
+    app.processEvents()
 
 
 def test_bare_shell_opens_visualization_workspace_and_loads_via_file_menu(

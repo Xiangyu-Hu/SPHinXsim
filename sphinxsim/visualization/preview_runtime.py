@@ -182,6 +182,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._project_dir: Path | None = None
         self._on_config_opened: Callable[[Path], None] | None = None
         self._workspace_menu_actions: dict[str, Any] = {}
+        self._shell_exit_requested = False
 
     def _reset_preview_state(self) -> None:
         """Forget all state associated with a closed preview window."""
@@ -2326,7 +2327,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         file_menu.addSeparator()
         exit_action = file_menu.addAction("Exit")
         exit_action.setObjectName("sphinxsim-action-exit")
-        exit_action.triggered.connect(lambda _checked=False: app_window.close())
+
+        def exit_workspace(_checked: bool = False) -> None:
+            if app_window.close():
+                self._shell_exit_requested = True
+
+        exit_action.triggered.connect(exit_workspace)
 
         self._workspace_menu_actions = {
             "open_project": open_project_action,

@@ -150,6 +150,8 @@ def _load_config(path: Path) -> Tuple[SimulationConfig | None, int]:
 
 def _read_shell_input(prompt: str, preview_runtime: _ShellPreviewRuntime) -> str:
     """Read shell input while servicing Qt events for a persistent preview."""
+    if preview_runtime._shell_exit_requested:
+        raise EOFError
     if (
         preview_runtime.plotter is None
         or not preview_runtime._using_background_plotter
@@ -166,6 +168,8 @@ def _read_shell_input(prompt: str, preview_runtime: _ShellPreviewRuntime) -> str
 
     Thread(target=read_input, daemon=True).start()
     while True:
+        if preview_runtime._shell_exit_requested:
+            raise EOFError
         try:
             line, error = result.get(timeout=0.01)
         except queue.Empty:
@@ -1338,6 +1342,9 @@ def cmd_shell(args: argparse.Namespace) -> int:
             return 1
 
     while True:
+        if preview_runtime._shell_exit_requested:
+            _close_shell_resources()
+            return 0
         try:
             line = _read_shell_input("sphinxsim> ", preview_runtime).strip()
         except (EOFError, KeyboardInterrupt):
@@ -1947,8 +1954,17 @@ def cmd_shell(args: argparse.Namespace) -> int:
                     return_code = process.poll()
                     if return_code is not None:
                         break
+                    if preview_runtime._shell_exit_requested:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        print("\n⚠️ Simulation interrupted.")
+                        break
                     time.sleep(0.05)
-                if return_code != 0:
+                if return_code is not None and return_code != 0:
                     print(f"❌ Run failed with exit code {return_code}", file=sys.stderr)
             except KeyboardInterrupt:
                 if process is not None and process.poll() is None:

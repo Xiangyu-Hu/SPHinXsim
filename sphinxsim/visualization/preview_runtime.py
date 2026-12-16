@@ -227,6 +227,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
     def _on_preview_window_closed(self, *_args: Any) -> None:
         """Handle a user closing the Qt window outside the shell command loop."""
+        self._shell_exit_requested = True
         self._reset_preview_state()
 
     def _watch_preview_window_close(self) -> None:

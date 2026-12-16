@@ -95,10 +95,10 @@ Design rule:
 - The runtime is imported and re-exported by `sphinxsim.cli` for CLI and existing
   callers. Keep runtime lifecycle logic in `preview_runtime.py`; keep rendering
   and scene-population logic in `preview.py`.
-- In the shell workspace, File > Exit requests shell shutdown after an accepted
-  window close; ordinary window closing only resets the preview. Service that
-  request while waiting for terminal input or a foreground solver, and test
-  process exit with stdin still open under a real desktop display.
+- In the shell workspace, File > Exit and closing the window both request shell
+  shutdown. Service that request while waiting for terminal input or a
+  foreground solver, and test process exit with stdin still open under a real
+  desktop display.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
 - When a persistent preview is rebuilt for the same resolved config path and

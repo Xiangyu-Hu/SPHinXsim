@@ -32,13 +32,16 @@ from sphinxsim.json_editor import JsonPropertyEditor
     os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
     reason="Real rendering requires a display; Linux CI runs this under Xvfb",
 )
-def test_shell_file_exit_terminates_process_without_terminal_input(tmp_path):
+@pytest.mark.parametrize("close_method", ["file_exit", "window_close"])
+def test_shell_workspace_close_terminates_process_without_terminal_input(tmp_path, close_method):
     pytest.importorskip("pyvistaqt")
     project = Path(__file__).resolve().parents[2]
     script = """
 import sys
 from qtpy import QtCore
 from sphinxsim import cli
+
+close_method = sys.argv[1]
 
 class InteractiveInput:
     def isatty(self):
@@ -53,7 +56,11 @@ open_workspace = cli._ShellPreviewRuntime.open_workspace
 
 def open_and_schedule_exit(runtime):
     assert open_workspace(runtime) == 0
-    QtCore.QTimer.singleShot(200, lambda: runtime._workspace_menu_actions["exit"].trigger())
+    if close_method == "file_exit":
+        close = lambda: runtime._workspace_menu_actions["exit"].trigger()
+    else:
+        close = runtime.plotter.app_window.close
+    QtCore.QTimer.singleShot(200, close)
     return 0
 
 cli._ShellPreviewRuntime.open_workspace = open_and_schedule_exit
@@ -64,7 +71,7 @@ raise SystemExit(cli.main(["shell"]))
         part for part in (str(project), env.get("PYTHONPATH", "")) if part
     )
     process = subprocess.Popen(
-        [sys.executable, "-c", script],
+        [sys.executable, "-c", script, close_method],
         cwd=tmp_path,
         env=env,
         stdin=subprocess.PIPE,

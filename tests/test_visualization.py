@@ -2141,10 +2141,7 @@ class TestShellPreview:
         if needs_kill:
             process.wait.side_effect = [subprocess.TimeoutExpired("run", 2), 0]
         monkeypatch.setattr(cli_mod, "_ShellPreviewRuntime", lambda: runtime)
-        monkeypatch.setattr(
-            runtime, "pump_ui_events",
-            lambda: setattr(runtime, "_shell_exit_requested", True),
-        )
+        monkeypatch.setattr(runtime, "pump_ui_events", runtime._on_preview_window_closed)
         with (
             patch.object(runtime, "close") as close,
             patch.object(cli_mod, "_read_shell_input", return_value="run") as read,
@@ -3839,7 +3836,7 @@ with patch.dict(sys.modules, {"qtpy": SimpleNamespace(QtCore=SimpleNamespace(QTi
             first_plotter.app_window.signal_close.emit()
             assert runtime.plotter is None
             assert runtime.last_signature is None
-            assert not runtime._shell_exit_requested
+            assert runtime._shell_exit_requested
 
             assert runtime.show_or_update(cfg, resolved_config_path=config_path, with_particles=False) == 0
 

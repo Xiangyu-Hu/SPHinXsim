@@ -43,8 +43,8 @@ class SolidDynamicsBuilder
 {
   public:
     static ParticleDynamicsGroup &buildLinearCorrectionMatrix(SPHSimulation &sim, MainMethods &main_methods);
-    static ParticleDynamicsGroup &buildSolidRelaxation(SPHSimulation &sim, MainMethods &main_methods);
-    static BaseDynamics<Real> &buildSolidAcousticTimeStep(SPHSimulation &sim, MainMethods &main_methods);
+    static ParticleDynamicsGroup &buildElasticRelaxation(SPHSimulation &sim, MainMethods &main_methods);
+    static BaseDynamics<Real> &buildElasticAcousticTimeStep(SPHSimulation &sim, MainMethods &main_methods);
     static void buildSolidsDynamicsIfPresentInFluid(SPHSimulation &sim, MainMethods &main_methods);
     static void buildSimbodyConstraintsIfPresent(SPHSimulation &sim, MainMethods &main_methods);
 
@@ -54,7 +54,7 @@ class SolidDynamicsBuilder
     // re-samples the active strain at each solid sub-step rather than once
     // per coupling interval.
     template <class InnerRelationType>
-    static void buildSolidRelaxation1stHalf(
+    static void buildElasticRelaxation1stHalf(
         EntityManager &config_manager, ParticleDynamicsGroup &solid_relaxation_1st_half,
         MainMethods &main_methods, InnerRelationType &inner_relation);
 };

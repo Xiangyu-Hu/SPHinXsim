@@ -50,7 +50,7 @@ namespace SPH
 using namespace solid_dynamics;
 //=================================================================================================//
 template <class InnerRelationType>
-void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
+void SolidDynamicsBuilder::buildElasticRelaxation1stHalf(
     EntityManager &config_manager, ParticleDynamicsGroup &solid_relaxation_1st_half,
     MainMethods &main_methods, InnerRelationType &inner_relation)
 {
@@ -85,7 +85,7 @@ void SolidDynamicsBuilder::buildSolidRelaxation1stHalf(
 #endif
 
     throw std::runtime_error(
-        "SolidDynamicsBuilder::buildSolidRelaxation1stHalf: No valid solid material found for " +
+        "SolidDynamicsBuilder::buildElasticRelaxation1stHalf: No valid solid material found for " +
         solid_body.Name());
 }
 //=================================================================================================//

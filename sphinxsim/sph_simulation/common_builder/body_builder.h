@@ -36,6 +36,11 @@ namespace SPH
 class EntityManager;
 class SPHBody;
 
+struct ElasticBodyConfig
+{
+    std::string name_;
+};
+
 class BodyBuilder
 {
   public:

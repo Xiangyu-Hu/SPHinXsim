@@ -103,7 +103,11 @@ void BodyBuilder::buildSolidBodies(
         solid_body.defineAdaptationRatios(body_config.h_spacing_ratio_, body_config.refinement_to_global_);
         MaterialBuilder::addMaterial(config_manager, solid_body, sb.at("material"));
         if (!config_manager.hasEntity<Solid>(name + "RigidBody"))
+        {
             body_config.setDeformable();
+            auto &elastic_body_config = *config_manager.emplaceEntity<ElasticBodyConfig>(name);
+            elastic_body_config.name_ = name;
+        }
 
         if (sb.contains("constraints"))
         {

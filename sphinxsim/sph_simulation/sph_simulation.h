@@ -79,6 +79,7 @@ class SPHSimulation
     friend class ParticleGeneration;
     friend class FluidSimulationBuilder;
     friend class ContinuumSimulationBuilder;
+    friend class SolidSimulationBuilder;
     friend class ConstraintBuilder;
     friend class FluidDynamicsBuilder;
     friend class ContinuumDynamicsBuilder;

@@ -112,7 +112,7 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
     auto &elastic_correction_matrix = buildLinearCorrectionMatrix(sim, main_methods);
     auto &solid_relaxation = buildElasticRelaxation(sim, main_methods);
     auto &solid_time_step = buildElasticAcousticTimeStep(sim, main_methods);
-    
+
     auto &initialize_displacement = main_methods.addParticleDynamicsGroup();
     auto &update_average_velocity = main_methods.addParticleDynamicsGroup();
     auto &elastic_normal_direction = main_methods.addParticleDynamicsGroup();

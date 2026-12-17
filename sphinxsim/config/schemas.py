@@ -53,6 +53,7 @@ def parse_angle_expression(value: Any) -> Any:
 class SimulationType(str, Enum):
     FLUID_DYNAMICS = "fluid_dynamics"
     CONTINUUM_DYNAMICS = "continuum_dynamics"
+    SOLID_DYNAMICS = "solid_dynamics"
 
 
 class LogLevel(str, Enum):
@@ -1368,6 +1369,9 @@ class SimulationConfig(BaseModel):
                 raise ValueError("continuum_dynamics currently supports exactly one continuum body")
             if self.solver_parameters.continuum_dynamics is None:
                 raise ValueError("continuum_dynamics simulation requires solver_parameters.continuum_dynamics")
+        elif self.simulation_type == SimulationType.SOLID_DYNAMICS:
+            if not self.solid_bodies:
+                raise ValueError("solid_dynamics simulation requires solid_bodies")
 
         free_stream = any(
             bc.type == FluidBoundaryConditionType.FREE_STREAM
@@ -1513,10 +1517,15 @@ class SimulationConfig(BaseModel):
                         )
 
         # Observer references
-        observed_names = fluid_names | {body.name for body in self.continuum_bodies}
+        if self.simulation_type == SimulationType.SOLID_DYNAMICS:
+            observed_names = {body.name for body in self.solid_bodies}
+            observer_body_types = "solid"
+        else:
+            observed_names = fluid_names | {body.name for body in self.continuum_bodies}
+            observer_body_types = "fluid/continuum"
         for observer in self.observers:
             if observer.observed_body not in observed_names:
-                raise ValueError("observer observed_body must reference an existing fluid/continuum body")
+                raise ValueError(f"observer observed_body must reference an existing {observer_body_types} body")
 
         # Body-constraint references
         real_body_names = {body.name for body in self.continuum_bodies} | {body.name for body in self.solid_bodies}

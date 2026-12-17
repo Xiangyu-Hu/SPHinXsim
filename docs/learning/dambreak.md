@@ -165,11 +165,16 @@ If provided, it must include `Length` and at least one other characteristic dime
 In this example, `Length`, `Gravity`, and `Density` are provided.
 
 Each entry requires a `hint` identifying the corresponding configuration value or stating
-that the reference is externally defined.
+that the reference is externally defined. A configuration path must refer to an existing
+field; update the hint when changing the referenced geometry.
 
 ### 2. Simulation type
 
 The `simulation_type` field specifies the type of simulation being performed.
+Supported values are `"fluid_dynamics"`, `"continuum_dynamics"`, and `"solid_dynamics"`.
+Solid dynamics requires `solid_bodies` and uses the common `solver_parameters`.
+Its body shapes use the same geometry types as other simulations: multipolygons
+are 2D-only, while cylinders and triangle meshes are 3D-only.
 In this case, it is set to `"fluid_dynamics"`, indicating that the simulation is characterized by fluid flow,
 or the dynamics of the simulation is centered around the behavior of fluids.
 Other dynamics, such as solid dynamics, are considered as secondary dynamics in the simulation

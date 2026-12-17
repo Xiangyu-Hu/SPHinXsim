@@ -107,8 +107,12 @@ assert WorkbenchDocument(case).text == editor.text()
 # A combo-box edit must publish to the same live draft as numeric inputs.
 combo = editor._fields[("simulation_type",)]
 assert isinstance(combo, QtWidgets.QComboBox)
+combo.setCurrentText("solid_dynamics")
+assert json.loads(document.text)["simulation_type"] == "solid_dynamics"
 combo.setCurrentText("fluid_dynamics")
 assert json.loads(document.text)["simulation_type"] == "fluid_dynamics"
+editor.revert()
+assert json.loads(document.text)["simulation_type"] == "solid_dynamics"
 editor.revert()
 assert json.loads(document.text)["simulation_type"] == "continuum_dynamics"
 editor.close()
@@ -129,14 +133,21 @@ runtime.show_or_update = lambda config, **kwargs: updates.append((config, kwargs
 assert runtime._install_json_editor(SimulationConfig.model_validate_json(source), config_path=shell_case, with_particles=False)
 shell_editor = runtime._json_editor
 iterator = QtWidgets.QTreeWidgetItemIterator(shell_editor["tree"])
+found_simulation_type = False
+found_end_time = False
 while iterator.value():
     item = iterator.value()
-    if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "solver_parameters.end_time":
+    path = item.data(0, QtCore.Qt.ItemDataRole.UserRole)
+    if path == "simulation_type":
+        combo = shell_editor["tree"].itemWidget(item, 1)
+        assert combo.findText("solid_dynamics") >= 0
+        found_simulation_type = True
+    elif path == "solver_parameters.end_time":
         shell_editor["tree"].itemWidget(item, 1).setText("0.12")
-        break
+        found_end_time = True
     iterator += 1
-else:
-    raise AssertionError("The native editor is missing the end-time field")
+assert found_simulation_type, "The native editor is missing the simulation type field"
+assert found_end_time, "The native editor is missing the end-time field"
 prettier_options = json.loads(sys.argv[2]) if len(sys.argv) > 2 else find_prettier_options(shell_case)
 with patch("sphinxsim.json_editor.json_format.find_prettier_options", return_value=prettier_options):
     shell_editor["shortcut"].activated.emit()

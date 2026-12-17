@@ -109,14 +109,14 @@ Current parser-aligned constraint:
 
 `SimulationConfig._cross_validate` (using `@model_validator(mode="after")`) checks:
 1. If `characteristic_dimensions` is provided, it must include `Length`; native scaling also requires at least one other characteristic dimension
-2. Simulation type requirements: `fluid_dynamics` needs `fluid_bodies` + `solver_parameters.fluid_dynamics`; `continuum_dynamics` needs `continuum_bodies` + `solver_parameters.continuum_dynamics`
+2. Simulation type requirements: `fluid_dynamics` needs `fluid_bodies` + `solver_parameters.fluid_dynamics`; `continuum_dynamics` needs `continuum_bodies` + `solver_parameters.continuum_dynamics`; `solid_dynamics` needs `solid_bodies` and uses common solver parameters
 3. Current builder limitations are enforced: continuum dynamics supports exactly one continuum body
 4. At least one `solid_body` is required unless a `FREE_STREAM` boundary condition is configured
 5. All body names (fluid/continuum/solid) must match shape names in `geometries.shapes`
 6. `particle_generation` body names and relaxation constraint references must exist as shapes/oriented boxes
 7. `fluid_boundary_conditions.body_name` must reference an existing fluid body; any provided `oriented_box` must exist (required except for `WALL_BOUNDING`)
 8. `mass_fractions` require the boundary body's material to be `WEAKLY_COMPRESSIBLE_MULTI_SPECIES` with matching species count
-9. `observers.observed_body` must reference an existing fluid/continuum body
+9. `observers.observed_body` must reference an existing solid body for solid dynamics, or an existing fluid/continuum body otherwise
 10. Body constraint `region` and `shape` references must exist; nested constraints belong to their body, while `extra_constraints.body_name` must reference an existing continuum/solid body
 11. `initial_conditions.body_name` must reference an existing body; assignment `region` must reference an oriented box
 12. Simbody constraints require `config.restart`
@@ -294,3 +294,4 @@ python3 -m pytest tests/test_schemas.py tests/test_update_patch.py -v
 6. **Patch path errors**: `append_item` requires the path to resolve to a list; applying it to a scalar will fail (strict mode) or warn (non-strict).
 7. **mass_fractions constraints**: Only valid for `BI_DIRECTIONAL` boundary conditions on `WEAKLY_COMPRESSIBLE_MULTI_SPECIES` fluid bodies, must sum to 1.0, and length must match material species count.
 8. **Single-body builder assumptions**: Current C++ builders assume one continuum body for continuum dynamics.
+9. **Stale scaling hints**: The schema does not resolve `characteristic_dimensions[*].hint`; native geometry generation does. When changing a shape, update any hint pointing to its old fields and verify with the native builder.

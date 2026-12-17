@@ -19,6 +19,85 @@ def _submerged_cylinder_data():
     return json.loads(path.read_text())
 
 
+def _twisting_column_data():
+    path = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/twisting_column/config.json"
+    return json.loads(path.read_text())
+
+
+def test_solid_dynamics_case_validates_and_round_trips():
+    data = _twisting_column_data()
+    cfg = SimulationConfig.model_validate(data)
+    assert cfg.simulation_type.value == "solid_dynamics"
+    assert cfg.model_dump(mode="json", exclude_none=True)["simulation_type"] == "solid_dynamics"
+    assert "solid_dynamics" in SimulationConfig.model_json_schema()["$defs"]["SimulationType"]["enum"]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"name": "Column", "type": "default"},
+        {"name": "Column", "type": "box", "half_size": [3, 0.5, 0.5],
+         "transform": {"translation": [3, 0, 0], "rotation_angle": 0, "rotation_axis": [1, 0, 0]}},
+        {"name": "Column", "type": "bounding_box", "lower_bound": [0, -0.5, -0.5],
+         "upper_bound": [6, 0.5, 0.5]},
+        {"name": "Column", "type": "expanded_box", "original": "Base", "expansion": 0.1},
+        {"name": "Column", "type": "extrude_shape", "original": "Base", "thickness": 0.1},
+        {"name": "Column", "type": "complex_shape", "sub_shapes": ["Base"], "operations": ["union"]},
+        {"name": "Column", "type": "cylinder", "radius": 0.5, "half_height": 3,
+         "transform": {"translation": [3, 0, 0], "rotation_angle": 0, "rotation_axis": [1, 0, 0]}},
+        {"name": "Column", "type": "triangle_mesh", "file_name": "column.stl"},
+    ],
+    ids=lambda shape: shape["type"],
+)
+def test_solid_dynamics_accepts_3d_shape_types(shape):
+    data = _twisting_column_data()
+    data["geometries"]["shapes"] = [
+        {"name": "Base", "type": "bounding_box", "lower_bound": [0, -0.5, -0.5],
+         "upper_bound": [6, 0.5, 0.5]},
+        shape,
+    ]
+    cfg = SimulationConfig.model_validate(data)
+    assert cfg.geometries.shapes[-1].type.value == shape["type"]
+
+
+def test_solid_dynamics_accepts_2d_multipolygon():
+    data = _twisting_column_data()
+    data["geometries"]["shapes"] = [{
+        "name": "Column",
+        "type": "multipolygon",
+        "polygons": [{
+            "operation": "union", "type": "bounding_box",
+            "lower_bound": [0, -0.5], "upper_bound": [6, 0.5],
+        }],
+    }]
+    clamp = data["geometries"]["oriented_boxes"][0]
+    clamp["half_size"] = [0.1, 0.6]
+    clamp["transform"] = {"translation": [0, 0], "rotation_angle": 0}
+    cfg = SimulationConfig.model_validate(data)
+    assert cfg.geometries.shapes[0].type.value == "multipolygon"
+
+
+def test_solid_dynamics_requires_solid_bodies():
+    data = _twisting_column_data()
+    data["solid_bodies"] = []
+    with pytest.raises(ValidationError, match="solid_dynamics simulation requires solid_bodies"):
+        SimulationConfig.model_validate(data)
+
+
+def test_solid_dynamics_observer_references_solid_body():
+    data = _twisting_column_data()
+    data["observers"] = [{
+        "name": "Tip",
+        "observed_body": "Column",
+        "variable": {"vector_type": "Position"},
+        "positions": [[6.0, 0.0, 0.0]],
+    }]
+    assert SimulationConfig.model_validate(data).observers[0].observed_body == "Column"
+    data["observers"][0]["observed_body"] = "Missing"
+    with pytest.raises(ValidationError, match="observer observed_body"):
+        SimulationConfig.model_validate(data)
+
+
 @pytest.mark.parametrize(
     ("expression", "expected"),
     [

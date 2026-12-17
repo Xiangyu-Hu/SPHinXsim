@@ -13,7 +13,7 @@ from typing import Any, Callable, Literal, Union, get_args, get_origin
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from sphinxsim.config.migrations import migrate_legacy_configuration
-from sphinxsim.config.schemas import SimulationConfig
+from sphinxsim.config.schemas import SimulationConfig, SimulationType
 from sphinxsim.json_editor.json_format import (
     format_json_like_source,
     load_json_preserving_floats,
@@ -915,7 +915,7 @@ class JsonEditorMixin:
             "gravity": "Gravity [m/s²]",
         }
         enum_choices = {
-            "simulation_type": ["fluid_dynamics", "continuum_dynamics"],
+            "simulation_type": [item.value for item in SimulationType],
             "surface_type": ["free_surface", "confined", "open_boundary", "free_stream"],
             "kernel_correction": ["linear", "none"],
         }
@@ -1853,7 +1853,7 @@ FIELD_LABELS = {
     "gravity": "Gravity [m/s²]",
 }
 ENUM_CHOICES = {
-    "simulation_type": ["fluid_dynamics", "continuum_dynamics"],
+    "simulation_type": [item.value for item in SimulationType],
     "surface_type": ["free_surface", "confined", "open_boundary", "free_stream"],
     "kernel_correction": ["linear", "none"],
 }

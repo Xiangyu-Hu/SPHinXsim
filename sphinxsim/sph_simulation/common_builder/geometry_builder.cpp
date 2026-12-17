@@ -105,8 +105,6 @@ void GeometryBuilder::createGeometries(EntityManager &config_manager, const json
 {
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     Real scaling_factor = scaling_config.getScalingRef("Length");
-    SystemDomainConfig &system_domain_config =
-        *config_manager.emplaceEntity<SystemDomainConfig>("SystemDomainConfig");
 
     if (config.contains("primitives"))
     {
@@ -118,7 +116,10 @@ void GeometryBuilder::createGeometries(EntityManager &config_manager, const json
 
     fs::remove(fs::path(IO::getEnvironment().OutputFolder()) / "geometry-surfaces.json");
     GeometrySurfaceExporter surface_exporter;
+
     UnsignedInt shape_count = 0;
+    SystemDomainConfig &system_domain_config = *config_manager.emplaceEntity<
+        SystemDomainConfig>("SystemDomainConfig");
     for (const auto &geo : config.at("shapes"))
     {
         Shape *shape = addShape(scaling_config, config_manager, geo);

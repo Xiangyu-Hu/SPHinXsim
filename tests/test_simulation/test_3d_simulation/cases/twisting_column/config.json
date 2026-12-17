@@ -1,0 +1,93 @@
+{
+  "characteristic_dimensions": [
+    {
+      "value": 6.0,
+      "name": "Length",
+      "hint": "geometries.shapes[name=Column].half_size"
+    },
+    {
+      "value": 300.0,
+      "name": "Velocity",
+      "hint": "externally_defined"
+    },
+    {
+      "value": 1100.0,
+      "name": "Density",
+      "hint": "solid_bodies[name=Column].material.density"
+    }
+  ],
+
+  "simulation_type": "solid_dynamics",
+
+  "geometries": {
+    "global_resolution": { "particle_spacing": 0.1 },
+    "shapes": [
+      {
+        "name": "Column",
+        "type": "box",
+        "half_size": [3.0, 0.5, 0.5],
+        "transform": {
+          "translation": [3.0, 0.0, 0.0],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
+      }
+    ],
+    "oriented_boxes": [
+      {
+        "name": "Clamp",
+        "type": "region",
+        "half_size": [0.1, 0.6, 0.6],
+        "transform": {
+          "translation": [0.0, 0.0, 0.0],
+          "rotation_angle": "0.0",
+          "rotation_axis": [1.0, 0.0, 0.0]
+        }
+      }
+    ]
+  },
+
+  "particle_generation": {
+    "bodies": [
+      {
+        "name": "Column",
+        "solid_body": {}
+      }
+    ]
+  },
+
+  "solid_bodies": [
+    {
+      "name": "Column",
+      "material": {
+        "type": "neohookean_solid",
+        "density": 1100.0,
+        "youngs_modulus": 1.7e7,
+        "poisson_ratio": 0.45
+      },
+      "constraints": [
+        {
+          "type": "fixed",
+          "region": "Clamp"
+        }
+      ]
+    }
+  ],
+
+  "extra_state_recording": [
+    {
+      "name": "Column",
+      "variables": [
+        {
+          "vector_type": ["Velocity"]
+        }
+      ]
+    }
+  ],
+
+  "solver_parameters": {
+    "end_time": 0.5,
+    "output_interval": 0.01,
+    "screen_interval": 500
+  }
+}

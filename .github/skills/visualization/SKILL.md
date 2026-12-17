@@ -95,6 +95,12 @@ Design rule:
 - The runtime is imported and re-exported by `sphinxsim.cli` for CLI and existing
   callers. Keep runtime lifecycle logic in `preview_runtime.py`; keep rendering
   and scene-population logic in `preview.py`.
+- In the shell workspace, File > Exit and closing the window both request shell
+  shutdown. Service that request while waiting for terminal input or a
+  foreground solver, and test process exit with stdin still open under a real
+  desktop display. On POSIX, test terminal restoration with a real
+  pseudo-terminal and active readline; pipe-based stdin does not expose
+  readline leaving echo and canonical mode disabled on GUI exit.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
 - When a persistent preview is rebuilt for the same resolved config path and
@@ -302,6 +308,14 @@ Use `tests/test_visualization.py`.
   - simbody constraints require `config.restart`.
 
 5. Shell particle-preview continuation
+- Shell command-routing tests should control whether stdin is interactive and
+  isolate workspace startup. A real Qt window may emit its close signal during
+  `close()`, causing cleanup to run again; verify resource cleanup separately
+  rather than asserting a terminal-dependent number of discard calls.
+- Mock startup preview rendering in shell tests that mock `subprocess.Popen`:
+  the patch also affects the preview geometry worker, which can otherwise wait
+  indefinitely for a fake process. Cover both interactive and noninteractive
+  stdin when startup behavior differs.
 - Test that `initialize-simulation` calls `buildSimulation()` and
   `initializeSimulation()`, displays the initial snapshots without running,
   and that `continue-to-run` then calls `run()` on the same simulation.

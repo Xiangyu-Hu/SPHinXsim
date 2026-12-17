@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from sphinxsim.config.schemas import SimulationConfig
 from sphinxsim.json_editor import JsonEditorMixin
+from sphinxsim.json_editor.editor import apply_workspace_window_theme
 from sphinxsim.llm.common import dump_simulation_config_json
 
 
@@ -178,6 +179,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_config: SimulationConfig | None = None
         self._last_config_path: Path | None = None
         self._preview_refresh_cancelled = False
+        self._project_dir: Path | None = None
+        self._on_config_opened: Callable[[Path], None] | None = None
+        self._workspace_menu_actions: dict[str, Any] = {}
+        self._shell_exit_requested = False
 
     def _reset_preview_state(self) -> None:
         """Forget all state associated with a closed preview window."""
@@ -216,11 +221,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_config = None
         self._last_config_path = None
         self._preview_refresh_cancelled = False
+        self._workspace_menu_actions = {}
         self._annotation_ui_state.clear()
         self._annotation_ui_state_path = None
 
     def _on_preview_window_closed(self, *_args: Any) -> None:
         """Handle a user closing the Qt window outside the shell command loop."""
+        self._shell_exit_requested = True
         self._reset_preview_state()
 
     def _watch_preview_window_close(self) -> None:
@@ -317,17 +324,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 raise AnalysisError(
                     "Interactive time-series plots require pyvistaqt; install sphinxsim[visualization]."
                 ) from exc
-            self.plotter = BackgroundPlotter(
-                title="SPHinXsim - Simulation Workspace",
-                show=True,
-                shape=(1, 1),
-                border=False,
-                window_size=(1400, 800),
-                app_window_class=_shell_preview_window_class(),
-                update_app_icon=False,
-            )
-            self._using_background_plotter = True
-            self._watch_preview_window_close()
+            self._create_workspace_plotter(BackgroundPlotter)
 
         if not self._using_background_plotter:
             raise AnalysisError(
@@ -2097,6 +2094,325 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self.last_signature = signature
         return unchanged
 
+    def _workspace_dialog_dir(self) -> Path:
+        if self._project_dir is not None and self._project_dir.is_dir():
+            return self._project_dir
+        if self._last_config_path is not None and self._last_config_path.parent.is_dir():
+            return self._last_config_path.parent
+        if self._preview_path is not None and self._preview_path.parent.is_dir():
+            return self._preview_path.parent
+        return Path.cwd()
+
+    def _parse_config_file(self, path: Path) -> SimulationConfig:
+        from sphinxsim.config.migrations import migrate_legacy_configuration
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        migrated = migrate_legacy_configuration(payload)
+        return self.config_type(**migrated)
+
+    def _resolve_project_config_file(self, folder: Path) -> Path | None:
+        from qtpy import QtWidgets
+
+        resolved_dir = Path(folder).resolve()
+        default_config = resolved_dir / "config.json"
+        if default_config.is_file():
+            return default_config
+
+        json_files = sorted(p for p in resolved_dir.glob("*.json") if p.is_file())
+        parent = getattr(self.plotter, "app_window", None)
+        if not json_files:
+            QtWidgets.QMessageBox.warning(
+                parent,
+                "Open Project Folder",
+                f"No JSON configuration file was found in:\n{resolved_dir}",
+            )
+            return None
+        if len(json_files) == 1:
+            return json_files[0]
+
+        valid_configs: list[Path] = []
+        for candidate in json_files:
+            try:
+                self._parse_config_file(candidate)
+            except (OSError, ValueError, TypeError):
+                continue
+            valid_configs.append(candidate)
+        if len(valid_configs) == 1:
+            return valid_configs[0]
+
+        chosen_file, _ = QtWidgets.QFileDialog.getOpenFileName(
+            parent,
+            "Select Simulation Configuration",
+            str(resolved_dir),
+            "JSON (*.json)",
+        )
+        return Path(chosen_file).resolve() if chosen_file else None
+
+    def _open_config_file(self, config_path: Path) -> int:
+        from qtpy import QtWidgets
+
+        resolved_path = Path(config_path).resolve()
+        parent = getattr(self.plotter, "app_window", None)
+        try:
+            config = self._parse_config_file(resolved_path)
+        except (OSError, ValueError, TypeError) as exc:
+            message = f"Could not load configuration {resolved_path.name}: {exc}"
+            editor = self._json_editor if isinstance(self._json_editor, dict) else None
+            status = editor.get("status") if editor is not None else None
+            if status is not None:
+                status.setText(message)
+            QtWidgets.QMessageBox.warning(
+                parent,
+                "Open Configuration Error",
+                f"Could not load {resolved_path}:\n{exc}",
+            )
+            print(f"❌ {message}", file=sys.stderr)
+            return 1
+
+        previous_path = self._preview_path
+        rc = self.show_or_update(
+            config,
+            resolved_config_path=resolved_path,
+            with_particles=False,
+            force=True,
+        )
+        if self._preview_refresh_cancelled:
+            return 0
+        if rc == 0:
+            if previous_path is not None and previous_path != resolved_path:
+                self.stop_file_watch()
+                self._close_replay_toolbar()
+                self._remove_time_series_tab()
+                self._animation_output_dir = None
+                self._animation_particle_body_names = set()
+                self._animation_particle_colours = {}
+                self._animation_config = None
+                self._animation_config_path = None
+                self._animation_run_completed = False
+                self._animation_run_succeeded = False
+            if callable(self._on_config_opened):
+                self._on_config_opened(resolved_path)
+            self._update_workspace_file_menu()
+        return rc
+
+    def _open_project_folder_dialog(self) -> int:
+        from qtpy import QtWidgets
+
+        parent = getattr(self.plotter, "app_window", None)
+        chosen_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            parent,
+            "Open Project Folder",
+            str(self._workspace_dialog_dir()),
+        )
+        if not chosen_dir:
+            return 0
+        resolved_dir = Path(chosen_dir).resolve()
+        config_file = self._resolve_project_config_file(resolved_dir)
+        if config_file is None:
+            return 1
+        self._project_dir = resolved_dir
+        return self._open_config_file(config_file)
+
+    def _open_config_dialog(self) -> int:
+        from qtpy import QtWidgets
+
+        parent = getattr(self.plotter, "app_window", None)
+        chosen_file, _ = QtWidgets.QFileDialog.getOpenFileName(
+            parent,
+            "Open Configuration",
+            str(self._workspace_dialog_dir()),
+            "JSON (*.json)",
+        )
+        if not chosen_file:
+            return 0
+        resolved_file = Path(chosen_file).resolve()
+        self._project_dir = resolved_file.parent
+        return self._open_config_file(resolved_file)
+
+    def _save_configuration_from_menu(self) -> None:
+        editor = self._json_editor if isinstance(self._json_editor, dict) else None
+        shortcut = editor.get("shortcut") if editor is not None else None
+        if shortcut is not None:
+            shortcut.activated.emit()
+
+    def _reload_configuration_from_menu(self) -> None:
+        editor = self._json_editor if isinstance(self._json_editor, dict) else None
+        settings_actions = editor.get("settings_actions", {}) if editor is not None else {}
+        reload_action = settings_actions.get("reload")
+        if reload_action is not None:
+            reload_action.trigger()
+
+    def _save_screenshot_from_menu(self) -> int:
+        from qtpy import QtWidgets
+
+        if self.plotter is None:
+            return 1
+        parent = getattr(self.plotter, "app_window", None)
+        default_name = (
+            f"{self._last_config_path.stem}_preview.png"
+            if self._last_config_path is not None
+            else "preview.png"
+        )
+        chosen_file, _ = QtWidgets.QFileDialog.getSaveFileName(
+            parent,
+            "Save Screenshot",
+            str(self._workspace_dialog_dir() / default_name),
+            "PNG (*.png)",
+        )
+        if not chosen_file:
+            return 0
+        try:
+            if self._time_series_tabs is not None and self._time_series_tabs.currentIndex() == 1:
+                widget = self._time_series_tabs.currentWidget()
+                pixmap = widget.grab() if widget is not None else None
+                if pixmap is None or pixmap.isNull() or not pixmap.save(chosen_file, "PNG"):
+                    raise RuntimeError("Unable to save time-series screenshot.")
+            else:
+                self.plotter.screenshot(chosen_file)
+            return 0
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(parent, "Save Screenshot Error", str(exc))
+            return 1
+
+    def _update_workspace_file_menu(self) -> None:
+        editor = self._json_editor if isinstance(self._json_editor, dict) else None
+        has_editor = editor is not None
+        settings_actions = editor.get("settings_actions", {}) if editor is not None else {}
+        if "save" in self._workspace_menu_actions:
+            self._workspace_menu_actions["save"].setEnabled(has_editor)
+        if "reload" in self._workspace_menu_actions:
+            self._workspace_menu_actions["reload"].setEnabled("reload" in settings_actions)
+        if "screenshot" in self._workspace_menu_actions:
+            self._workspace_menu_actions["screenshot"].setEnabled(self.plotter is not None)
+
+    def _install_workspace_menu_bar(self) -> None:
+        app_window = getattr(self.plotter, "app_window", None)
+        menu_bar_fn = getattr(app_window, "menuBar", None)
+        if app_window is None or not callable(menu_bar_fn):
+            return
+        try:
+            from qtpy import QtWidgets
+        except ImportError:
+            return
+
+        menu_bar = menu_bar_fn()
+        if not isinstance(menu_bar, QtWidgets.QMenuBar):
+            return
+        if (
+            menu_bar.findChild(QtWidgets.QMenu, "sphinxsim-menu-file") is not None
+            and len(menu_bar.actions()) == 1
+        ):
+            self._update_workspace_file_menu()
+            return
+
+        menu_bar.clear()
+        file_menu = menu_bar.addMenu("File")
+        file_menu.setObjectName("sphinxsim-menu-file")
+        open_project_action = file_menu.addAction("Open Project Folder…")
+        open_project_action.setObjectName("sphinxsim-action-open-project")
+        open_project_action.triggered.connect(lambda _checked=False: self._open_project_folder_dialog())
+        open_config_action = file_menu.addAction("Open Configuration…")
+        open_config_action.setObjectName("sphinxsim-action-open-config")
+        open_config_action.triggered.connect(lambda _checked=False: self._open_config_dialog())
+        file_menu.addSeparator()
+        save_action = file_menu.addAction("Save Configuration")
+        save_action.setObjectName("sphinxsim-action-save")
+        save_action.triggered.connect(lambda _checked=False: self._save_configuration_from_menu())
+        reload_action = file_menu.addAction("Reload Configuration")
+        reload_action.setObjectName("sphinxsim-action-reload")
+        reload_action.triggered.connect(lambda _checked=False: self._reload_configuration_from_menu())
+        file_menu.addSeparator()
+        screenshot_action = file_menu.addAction("Save Screenshot…")
+        screenshot_action.setObjectName("sphinxsim-action-screenshot")
+        screenshot_action.triggered.connect(lambda _checked=False: self._save_screenshot_from_menu())
+        file_menu.addSeparator()
+        exit_action = file_menu.addAction("Exit")
+        exit_action.setObjectName("sphinxsim-action-exit")
+
+        def exit_workspace(_checked: bool = False) -> None:
+            if app_window.close():
+                self._shell_exit_requested = True
+
+        exit_action.triggered.connect(exit_workspace)
+
+        self._workspace_menu_actions = {
+            "open_project": open_project_action,
+            "open_config": open_config_action,
+            "save": save_action,
+            "reload": reload_action,
+            "screenshot": screenshot_action,
+            "exit": exit_action,
+        }
+        file_menu.aboutToShow.connect(self._update_workspace_file_menu)
+        self._update_workspace_file_menu()
+
+    def _create_workspace_plotter(self, background_plotter_cls: Any) -> Any:
+        self.plotter = background_plotter_cls(
+            title="SPHinXsim - Simulation Workspace",
+            show=True,
+            shape=(1, 1),
+            border=False,
+            window_size=(1400, 800),
+            menu_bar=False,
+            editor=False,
+            app_window_class=_shell_preview_window_class(),
+            # Avoid loading pyvistaqt's bundled PNG icon, whose invalid ICC
+            # metadata causes noisy libpng warnings on some Windows builds.
+            update_app_icon=False,
+        )
+        self._using_background_plotter = True
+        self._watch_preview_window_close()
+        apply_workspace_window_theme(getattr(self.plotter, "app_window", None))
+        self._install_workspace_menu_bar()
+        return self.plotter
+
+    def open_workspace(self) -> int:
+        """Open the empty Simulation Workspace Qt window ready to load a project."""
+        if self.plotter is not None:
+            if self._using_background_plotter:
+                self._install_workspace_menu_bar()
+            return 0
+
+        if sys.platform.startswith("linux"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+        try:
+            import pyvista as _pv  # noqa: F401
+            from pyvistaqt import BackgroundPlotter  # type: ignore[import]
+        except Exception:
+            return 1
+
+        try:
+            self._create_workspace_plotter(BackgroundPlotter)
+        except Exception:
+            self.plotter = None
+            self._using_background_plotter = False
+            return 1
+
+        from sphinxsim.visualization.preview import PREVIEW_MAIN_BACKGROUND
+
+        set_bg = getattr(self.plotter, "set_background", None)
+        if callable(set_bg):
+            try:
+                set_bg(PREVIEW_MAIN_BACKGROUND)
+            except Exception:
+                pass
+        app_window = getattr(self.plotter, "app_window", None)
+        status_bar_fn = getattr(app_window, "statusBar", None)
+        if callable(status_bar_fn):
+            try:
+                status_bar_fn().showMessage(
+                    "No configuration loaded. Use File → Open Project Folder… or Open Configuration…."
+                )
+            except Exception:
+                pass
+        render = getattr(self.plotter, "render", None)
+        if callable(render):
+            try:
+                render()
+            except Exception:
+                pass
+        return 0
+
     def _preview_menu_actions(
         self,
     ) -> list[tuple[str, str, Callable[[], int], Callable[[], bool]]]:
@@ -2643,6 +2959,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._preview_refresh_cancelled = True
                 print("Preview canceled; unapplied editor changes were preserved.")
                 return 0
+            self._update_workspace_file_menu()
         unchanged = self._is_unchanged(
             config,
             resolved_config_path=resolved_config_path,
@@ -2714,19 +3031,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if self.plotter is None:
                 created_plotter = True
                 if BackgroundPlotter is not None:
-                    self.plotter = BackgroundPlotter(
-                        title="SPHinXsim - Simulation Workspace",
-                        show=True,
-                        shape=(1, 1),
-                        border=False,
-                        window_size=(1400, 800),
-                        app_window_class=_shell_preview_window_class(),
-                        # Avoid loading pyvistaqt's bundled PNG icon, whose
-                        # invalid ICC metadata causes noisy libpng warnings on
-                        # some Windows builds.
-                        update_app_icon=False,
-                    )
-                    self._using_background_plotter = True
+                    self._create_workspace_plotter(BackgroundPlotter)
                 else:
                     self.plotter = pv.Plotter(
                         title="SPHinXsim - Simulation Workspace",
@@ -2746,7 +3051,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     )
 
             if created_plotter and self._using_background_plotter:
-                self._watch_preview_window_close()
                 self._install_json_editor(
                     config,
                     config_path=resolved_config_path,
@@ -2755,8 +3059,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     simulation_actions=self._simulation_properties_actions(),
                     render_actions=self._render_menu_actions(),
                 )
-                from qtpy import QtWidgets
-                if isinstance(self.plotter, QtWidgets.QWidget):
+                self._update_workspace_file_menu()
+            if self._using_background_plotter and self._particle_visibility is None:
+                try:
+                    from qtpy import QtWidgets
+                except ImportError:
+                    QtWidgets = None
+                if QtWidgets is not None and isinstance(self.plotter, QtWidgets.QWidget):
                     from sphinxsim.visualization.particle_visibility import (
                         ParticleVisibility, install_particle_menu,
                     )

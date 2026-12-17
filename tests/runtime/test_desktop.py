@@ -28,6 +28,156 @@ from sphinxsim.desktop.presentation import Presentation
 from sphinxsim.json_editor import JsonPropertyEditor
 
 
+@pytest.mark.skipif(
+    os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Real rendering requires a display; Linux CI runs this under Xvfb",
+)
+@pytest.mark.parametrize("close_method", ["file_exit", "window_close"])
+def test_shell_workspace_close_terminates_process_without_terminal_input(tmp_path, close_method):
+    pytest.importorskip("pyvistaqt")
+    project = Path(__file__).resolve().parents[2]
+    script = """
+import sys
+from qtpy import QtCore
+from sphinxsim import cli
+
+close_method = sys.argv[1]
+
+class InteractiveInput:
+    def isatty(self):
+        return True
+
+    def readline(self, *args):
+        return sys.__stdin__.readline(*args)
+
+sys.stdin = InteractiveInput()
+cli._configure_shell_readline = lambda: None
+open_workspace = cli._ShellPreviewRuntime.open_workspace
+
+def open_and_schedule_exit(runtime):
+    assert open_workspace(runtime) == 0
+    if close_method == "file_exit":
+        close = lambda: runtime._workspace_menu_actions["exit"].trigger()
+    else:
+        close = runtime.plotter.app_window.close
+    QtCore.QTimer.singleShot(200, close)
+    return 0
+
+cli._ShellPreviewRuntime.open_workspace = open_and_schedule_exit
+raise SystemExit(cli.main(["shell"]))
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(project), env.get("PYTHONPATH", "")) if part
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, close_method],
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            output, _ = process.communicate()
+            pytest.fail(f"Shell did not exit while stdin remained open:\n{output}")
+        output, _ = process.communicate()
+        assert process.returncode == 0, output
+        assert "SPHinXsim interactive shell" in output
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.environ.get("SPHINXSIM_DESKTOP_TESTS") != "1",
+    reason="Requires a POSIX pseudo-terminal and a real desktop display",
+)
+@pytest.mark.parametrize("close_method", ["file_exit", "window_close", "terminal_exit"])
+def test_shell_exit_restores_terminal_settings(tmp_path, close_method):
+    import pty
+    import select
+    import termios
+
+    pytest.importorskip("pyvistaqt")
+    project = Path(__file__).resolve().parents[2]
+    script = """
+import sys
+from qtpy import QtCore
+from sphinxsim import cli
+
+close_method = sys.argv[1]
+open_workspace = cli._ShellPreviewRuntime.open_workspace
+
+def open_and_schedule_exit(runtime):
+    assert open_workspace(runtime) == 0
+    if close_method == "file_exit":
+        QtCore.QTimer.singleShot(3000, runtime._workspace_menu_actions["exit"].trigger)
+    elif close_method == "window_close":
+        QtCore.QTimer.singleShot(3000, runtime.plotter.app_window.close)
+    return 0
+
+cli._ShellPreviewRuntime.open_workspace = open_and_schedule_exit
+raise SystemExit(cli.main(["shell"]))
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(project), env.get("PYTHONPATH", "")) if part
+    )
+    master, slave = pty.openpty()
+    original_settings = termios.tcgetattr(slave)
+    process = None
+    output = bytearray()
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, close_method],
+            cwd=tmp_path,
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+        )
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                output.extend(os.read(master, 65536))
+            if b"sphinxsim> " in output and not (termios.tcgetattr(slave)[3] & termios.ECHO):
+                break
+            if process.poll() is not None:
+                pytest.fail(f"Shell exited before readline started ({process.returncode}):\n{output.decode(errors='replace')}")
+        else:
+            pytest.fail(f"Shell did not start readline:\n{output.decode(errors='replace')}")
+
+        os.write(master, b"exit\n" if close_method == "terminal_exit" else b"unfinished")
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"Shell did not exit:\n{output.decode(errors='replace')}")
+        while select.select([master], [], [], 0)[0]:
+            output.extend(os.read(master, 65536))
+        assert process.returncode == 0, output.decode(errors="replace")
+        assert termios.tcgetattr(slave) == original_settings, output.decode(errors="replace")
+        os.write(master, b"terminal-check\n")
+        echoed = bytearray()
+        deadline = time.monotonic() + 2
+        while b"terminal-check" not in echoed and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                echoed.extend(os.read(master, 65536))
+        assert b"terminal-check" in echoed, f"Terminal did not echo input: {echoed!r}"
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+        os.close(slave)
+
+
 @pytest.fixture
 def editor(tmp_path):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

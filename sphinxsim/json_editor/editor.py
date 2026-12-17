@@ -614,6 +614,33 @@ def _set_windows_dark_title_bar(window: Any) -> None:
         pass
 
 
+def apply_workspace_window_theme(app_window: Any) -> None:
+    """Apply SPHinXsim's dark theme stylesheet and title-bar styling to *app_window*."""
+    if app_window is None:
+        return
+    _set_windows_dark_title_bar(app_window)
+    set_style = getattr(app_window, "setStyleSheet", None)
+    if callable(set_style):
+        set_style(
+            "QMainWindow { background: #181a1f; }"
+            "QMenuBar { background: #202329; color: #e6e8ec; border-bottom: 1px solid #3b4049; }"
+            "QMenuBar::item { padding: 5px 9px; background: transparent; }"
+            "QMenuBar::item:selected { background: #30343c; color: #ffffff; }"
+            "QMenu { background: #24272d; color: #e6e8ec; border: 1px solid #454b55; }"
+            "QMenu::item { padding: 5px 24px 5px 10px; }"
+            "QMenu::item:selected { background: #315f8c; color: #ffffff; }"
+            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #3b4049; spacing: 3px; }"
+            "QToolBar QToolButton { min-width: 26px; min-height: 26px; padding: 2px; "
+            "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
+            "QToolBar QToolButton:hover { background: #30343c; color: #ffffff; border-color: #75a9d0; }"
+            "QToolBar QToolButton:pressed { background: #315f8c; color: #ffffff; border-color: #80bde8; }"
+            "QToolBar QToolButton:disabled { background: #202329; color: #6f7680; border-color: #343a43; }"
+            "QStatusBar { background: #202329; color: #c8ccd4; border-top: 1px solid #3b4049; }"
+            "QSplitter::handle { background: #3b4049; }"
+            "QSplitter::handle:hover { background: #5794cf; }"
+        )
+
+
 class JsonEditorMixin:
     def _install_json_editor(
         self,
@@ -657,25 +684,7 @@ class JsonEditorMixin:
         app_window = getattr(self.plotter, "app_window", None)
         if app_window is None:
             return True
-        _set_windows_dark_title_bar(app_window)
-        app_window.setStyleSheet(
-            "QMainWindow { background: #181a1f; }"
-            "QMenuBar { background: #202329; color: #e6e8ec; border-bottom: 1px solid #3b4049; }"
-            "QMenuBar::item { padding: 5px 9px; background: transparent; }"
-            "QMenuBar::item:selected { background: #30343c; color: #ffffff; }"
-            "QMenu { background: #24272d; color: #e6e8ec; border: 1px solid #454b55; }"
-            "QMenu::item { padding: 5px 24px 5px 10px; }"
-            "QMenu::item:selected { background: #315f8c; color: #ffffff; }"
-            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #3b4049; spacing: 3px; }"
-            "QToolBar QToolButton { min-width: 26px; min-height: 26px; padding: 2px; "
-            "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
-            "QToolBar QToolButton:hover { background: #30343c; color: #ffffff; border-color: #75a9d0; }"
-            "QToolBar QToolButton:pressed { background: #315f8c; color: #ffffff; border-color: #80bde8; }"
-            "QToolBar QToolButton:disabled { background: #202329; color: #6f7680; border-color: #343a43; }"
-            "QStatusBar { background: #202329; color: #c8ccd4; border-top: 1px solid #3b4049; }"
-            "QSplitter::handle { background: #3b4049; }"
-            "QSplitter::handle:hover { background: #5794cf; }"
-        )
+        apply_workspace_window_theme(app_window)
 
         editor_host = getattr(self, "json_editor_host", None)
         dock = _SimulationPropertiesDock("Simulation Properties", app_window)

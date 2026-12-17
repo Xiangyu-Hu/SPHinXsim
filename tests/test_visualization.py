@@ -1097,6 +1097,33 @@ class TestPreviewGeometryFailure:
 
         assert list(tmp_path.glob("sphinxsim_preview_*.json")) == []
 
+    def test_geometry_build_failure_reports_config_error(
+        self, fluid_config, tmp_path, monkeypatch
+    ):
+        import sphinxsim.visualization.preview as preview_mod
+
+        class InvalidGeometryBuilder:
+            def __init__(self, _path):
+                pass
+
+            def resetInOutputRoot(self, _path):
+                pass
+
+            def buildGeometries(self):
+                raise RuntimeError("Missing key: half_size")
+
+        visualizer = preview_mod.ConfigVisualizer(
+            fluid_config, tmp_path, config_path=tmp_path / "source.json"
+        )
+        monkeypatch.setattr(
+            preview_mod, "load_sphinxsys_core_nd",
+            lambda _ndim: SimpleNamespace(GeometryBuilder=InvalidGeometryBuilder),
+        )
+        with pytest.raises(RuntimeError, match="Check the configuration") as exc_info:
+            visualizer._try_build_geometries(2)
+        assert "Missing key: half_size" in str(exc_info.value)
+        assert "binding may be out of date" not in str(exc_info.value)
+
     def test_persistent_preview_reports_geometry_build_failure(
         self, fluid_config, tmp_path, monkeypatch, capsys
     ):

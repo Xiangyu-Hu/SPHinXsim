@@ -66,6 +66,52 @@ def mesh(path):
     return points, faces
 
 
+def test_twisting_column_geometry_builds_with_scaling_hints(tmp_path):
+    case = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/twisting_column/config.json"
+    config = json.loads(case.read_text())
+    output, _, bounds = build(config, tmp_path / "column", 3)
+    assert (output / "ShapeColumn.vtp").is_file()
+    assert "Column" in bounds
+
+
+@pytest.mark.parametrize("stale_hint", [False, True], ids=["valid-hint", "stale-hint"])
+def test_twisting_column_preview_builds_geometry(tmp_path, stale_hint):
+    pytest.importorskip("vtkmodules")
+    case = Path(__file__).parent / "test_simulation/test_3d_simulation/cases/twisting_column/config.json"
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from sphinxsim.bindings.loader import load_sphinxsys_core_nd
+try:
+    load_sphinxsys_core_nd(3)
+except ImportError as exc:
+    print(exc, file=sys.stderr)
+    sys.exit(77)
+from sphinxsim.config.schemas import SimulationConfig
+from sphinxsim.visualization.preview import ConfigVisualizer
+case, root = map(Path, sys.argv[1:3])
+config = SimulationConfig.model_validate_json(case.read_text())
+if sys.argv[3] == "stale":
+    config.characteristic_dimensions[0].hint = "geometries.shapes[name=Column].half_size"
+viz = ConfigVisualizer(config, root, config_path=root / "config.json", output_root=root)
+if sys.argv[3] == "stale":
+    try:
+        viz._try_build_geometries(3)
+    except RuntimeError as exc:
+        assert "Missing key: half_size" in str(exc), str(exc)
+        assert "binding may be out of date" not in str(exc)
+    else:
+        raise AssertionError("stale scaling hint was accepted")
+else:
+    output = viz._try_build_geometries(3)
+    assert output is not None and (output / "ShapeColumn.vtp").is_file()
+""", str(case.resolve()), str(tmp_path), "stale" if stale_hint else "valid"],
+        capture_output=True, text=True, timeout=60)
+    if result.returncode == 77 and os.environ.get("SPHINXSIM_REQUIRE_NATIVE_TESTS") != "1":
+        pytest.skip("Native binding unavailable; native CI requires this test")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_native_hollow_surface_preserves_holes_orientation_and_runtime_export(tmp_path, dimension):
     from sphinxsim.runtime.export_vtp import Exporter

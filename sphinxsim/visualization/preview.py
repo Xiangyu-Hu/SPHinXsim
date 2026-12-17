@@ -1048,11 +1048,13 @@ class ConfigVisualizer:
                 self._particle_simulation.close()
             self._particle_simulation = None
             self._particle_runtime_config_path = None
-            raise RuntimeError(
-                "C++ geometry generation failed. The installed SPHinXsim Python "
-                "binding may be out of date; rebuild or update the binding "
-                f"library and try again. Details: {exc}"
-            ) from exc
+            advice = (
+                "The installed SPHinXsim Python binding may be out of date; "
+                "rebuild or update the binding library and try again. "
+                if isinstance(exc, AttributeError)
+                else "Check the configuration and the details below. "
+            )
+            raise RuntimeError(f"C++ geometry generation failed. {advice}Details: {exc}") from exc
         finally:
             if (
                 runtime_config_path is not None

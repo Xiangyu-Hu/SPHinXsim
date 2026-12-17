@@ -42,8 +42,9 @@ class RealBody;
 class SolidDynamicsBuilder
 {
   public:
-    // Builds stress relaxation, active strain, corrected configuration and the
-    // surface-motion coupling for each composite_solid body.
+    static ParticleDynamicsGroup &buildLinearCorrectionMatrix(SPHSimulation &sim, MainMethods &main_methods);
+    static ParticleDynamicsGroup &buildSolidRelaxation(SPHSimulation &sim, MainMethods &main_methods);
+    static BaseDynamics<Real> &buildSolidAcousticTimeStep(SPHSimulation &sim, MainMethods &main_methods);
     static void buildSolidsDynamicsIfPresentInFluid(SPHSimulation &sim, MainMethods &main_methods);
     static void buildSimbodyConstraintsIfPresent(SPHSimulation &sim, MainMethods &main_methods);
 

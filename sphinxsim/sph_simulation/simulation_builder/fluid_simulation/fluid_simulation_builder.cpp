@@ -99,6 +99,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     initialization_pipeline.main_steps.push_back(
         [&]()
         {
+            initialization_pipeline.run_hooks(InitializationHookPoint::InitialConditionRunOnHost);
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialUpdateConfiguration);
 
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialCondition);

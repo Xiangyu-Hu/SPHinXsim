@@ -71,6 +71,7 @@ enum class SimulationHookPoint
 
 enum class InitializationHookPoint
 {
+    InitialConditionRunOnHost,
     InitialCondition,
     AfterInitialCondition,
     InitialUpdateConfiguration,

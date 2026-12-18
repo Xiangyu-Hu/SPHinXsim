@@ -3,7 +3,7 @@
 #include "base_body.hpp"
 #include "base_body_part.h"
 #include "base_particles.hpp"
-#include "complex_geometry.h"
+#include "body_builder.h"
 #include "external_force.h"
 #include "general_reduce_ck.hpp"
 #include "io_base.hpp"
@@ -14,6 +14,10 @@
 #include "sph_simulation.h"
 #include "sph_system.hpp"
 #include "update_body_relation.hpp"
+
+#ifdef SPHINXSYS_3D
+#include "triangle_mesh_shape.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -30,6 +34,10 @@ ObserverConfig RecordingBuilder::parseObserverConfig(const json &config)
     ObserverConfig observer_config;
     observer_config.name_ = config.at("name").get<std::string>();
     observer_config.observed_body_ = config.at("observed_body").get<std::string>();
+    if (config.contains("type"))
+    {
+        observer_config.type_ = config.at("type").get<std::string>();
+    }
     observer_config.observed_variable_ = parseVariableConfig(config.at("variable"));
     return observer_config;
 }
@@ -44,17 +52,23 @@ void RecordingBuilder::addObserves(
         std::string name = observer_config.name_;
         config_manager.emplaceEntity<ObserverConfig>(name, observer_config);
 
-        StdVec<Vecd> positions;
-        if (ob.contains("positions"))
+        if (observer_config.type_ != "Proxy")
         {
+            StdVec<Vecd> positions;
             for (const auto &p : ob.at("positions"))
             {
                 positions.push_back(scaling_config.jsonToVecd(p, "Length"));
             }
+            ObserverBody &observer_body = sph_system.addBody<ObserverBody>(name);
+            observer_body.generateParticles<ObserverParticles>(positions);
+            continue;
         }
 
-        ObserverBody &observer_body = sph_system.addBody<ObserverBody>(name);
-        observer_body.generateParticles<ObserverParticles>(positions);
+#ifdef SPHINXSYS_3D
+        ObserverBody &proxy_body = sph_system.addBody<ObserverBody>(name);
+        proxy_body.generateParticles<ObserverParticles>(
+            config_manager.getEntity<TriangleMeshShape>(observer_config.observed_body_));
+#endif
     }
 }
 //=================================================================================================//
@@ -164,32 +178,51 @@ MainBodyStatesRecording &RecordingBuilder::getBodyStatesRecording(SPHSystem &sph
 void RecordingBuilder::buildObservationIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
 {
+    if (!config.contains("observers"))
+        return;
+
     auto &sph_system = sim.getSPHSystem();
     auto &config_manager = sim.getConfigManager();
 
-    if (config.contains("observers"))
+    addObserves(sph_system, config_manager, config.at("observers"));
+    StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
+    auto &elerian_config_dynamics = main_methods.addParticleDynamicsGroup();
+    auto &lagrangian_config_dynamics = main_methods.addParticleDynamicsGroup();
+
+    for (auto &observer_config : observer_configs)
     {
-        addObserves(sph_system, config_manager, config.at("observers"));
-        auto &observer_config_dynamics =
-            createObserverConfigurationDynamics(sph_system, config_manager, main_methods);
-        auto &observer_io = addObserveRecorder(sph_system, config_manager, main_methods);
+        ObserverBody &observer_body = sph_system.getBodyByName<ObserverBody>(observer_config->name_);
+        RealBody &observed_body = sph_system.getBodyByName<RealBody>(observer_config->observed_body_);
+        if (observer_config->type_ == "Eulerian")
+        {
+            auto &observer_relation = sph_system.addContactRelation(observer_body, observed_body);
+            elerian_config_dynamics.add(&main_methods.addRelationDynamics(observer_relation));
+        }
+        else
+        {
+            auto &observer_relation = sph_system.addContactRelation(
+                observer_body, observed_body, ConfigType::Lagrangian);
+            lagrangian_config_dynamics.add(&main_methods.addRelationDynamics(observer_relation));
+        }
+    }
 
-        auto &time_stepper = sim.getSPHSolver().getTimeStepper();
+    auto &observer_io = addObserveRecorder(sph_system, config_manager, main_methods);
 
-        auto &initialization_pipeline = sim.getInitializationPipeline();
-        initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialObservation, [&]()
-            {
-                observer_config_dynamics.exec();
+    auto &time_stepper = sim.getSPHSolver().getTimeStepper();
+    auto &initialization_pipeline = sim.getInitializationPipeline();
+    initialization_pipeline.insert_hook(
+        InitializationHookPoint::InitialObservation, [&]()
+        {
+                lagrangian_config_dynamics.exec();
+                elerian_config_dynamics.exec();
                 observer_io.writeToFile(time_stepper.getIterationStep()); });
 
-        auto &simulation_pipeline = sim.getSimulationPipeline();
-        simulation_pipeline.insert_hook(
-            SimulationHookPoint::Observation, [&]()
-            {
-                    observer_config_dynamics.exec();
-                    observer_io.writeToFile(time_stepper.getIterationStep()); });
-    }
+    auto &simulation_pipeline = sim.getSimulationPipeline();
+    simulation_pipeline.insert_hook(
+        SimulationHookPoint::Observation, [&]()
+        {
+                elerian_config_dynamics.exec();
+                observer_io.writeToFile(time_stepper.getIterationStep()); });
 }
 //=================================================================================================//
 template <class LocalReduceMethodType, typename... Args>
@@ -331,7 +364,8 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                     {
                         throw std::runtime_error(
                             "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
-                            "unsupported target: " + target);
+                            "unsupported target: " +
+                            target);
                     }
                 }
             }
@@ -373,7 +407,8 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                     {
                         throw std::runtime_error(
                             "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
-                            "unsupported target: " + target);
+                            "unsupported target: " +
+                            target);
                     }
                 }
             }
@@ -396,45 +431,47 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
         { reduce_io.writeToFile(time_stepper.getIterationStep()); });
 }
 //=================================================================================================//
-ParticleDynamicsGroup &RecordingBuilder::createObserverConfigurationDynamics(
-    SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods)
-{
-    auto &observer_config_dynamics = main_methods.addParticleDynamicsGroup();
-
-    StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
-    if (!observer_configs.empty())
-    {
-        for (auto &observer_config : observer_configs)
-        {
-            ObserverBody &observer_body = sph_system.getBodyByName<ObserverBody>(observer_config->name_);
-            RealBody &observed_body = sph_system.getBodyByName<RealBody>(observer_config->observed_body_);
-            auto &observer_relation = sph_system.addContactRelation(observer_body, observed_body);
-            observer_config_dynamics.add(&main_methods.addRelationDynamics(observer_relation));
-        }
-    }
-    return observer_config_dynamics;
-}
-//=================================================================================================//
 IODynamicsGroup &RecordingBuilder::addObserveRecorder(
     SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods)
 {
     auto &observer_io = main_methods.addIODynamicsGroup(sph_system);
-
     StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
-    if (!observer_configs.empty())
-    {
-        for (auto &observer_config : observer_configs)
-        {
-            std::string relation_name = getObserverRelationName(*observer_config);
-            auto &observer_relation = sph_system.getRelationByName<
-                Contact<Relation<ObserverBody, RealBody>>>(relation_name);
 
-            observer_io.add(addObserveRecorderWithVariableConfig(
-                scaling_config, observer_config->observed_variable_, main_methods, observer_relation));
-        }
+    for (auto &observer_config : observer_configs)
+    {
+        if (observer_config->type_ == "Proxy")
+            continue;
+
+        std::string relation_name = getObserverRelationName(*observer_config);
+        auto &observer_relation = sph_system.getRelationByName<
+            Contact<Relation<ObserverBody, RealBody>>>(relation_name);
+
+        observer_io.add(addObserveRecorderWithVariableConfig(
+            scaling_config, observer_config->observed_variable_, main_methods, observer_relation));
     }
     return observer_io;
+}
+//=================================================================================================//
+void RecordingBuilder::addProxyRecorder(
+    SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods)
+{
+    StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
+    auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
+    auto &proxy_dynamics = main_methods.addParticleDynamicsGroup();
+
+    for (auto &observer_config : observer_configs)
+    {
+        if (observer_config->type_ != "Proxy")
+            continue;
+
+        std::string relation_name = getObserverRelationName(*observer_config);
+        auto &observed_body = sph_system.getBodyByName<RealBody>(observer_config->observed_body_);
+        auto &observer_relation = sph_system.getRelationByName<
+            Contact<Relation<ObserverBody, RealBody>>>(relation_name);
+        proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, DeformationTransform>(
+            observer_relation, DeformationTransform(observed_body.getBaseParticles())));
+    }
 }
 //=================================================================================================//
 } // namespace SPH

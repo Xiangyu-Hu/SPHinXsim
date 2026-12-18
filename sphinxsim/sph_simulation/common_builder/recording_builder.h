@@ -46,6 +46,7 @@ struct ObserverConfig
 {
     std::string name_;
     std::string observed_body_;
+    std::string type_ = "Eulerian"; // other types are "Lagrangian" and "Proxy".
     VariableConfig observed_variable_;
 };
 
@@ -64,10 +65,10 @@ class RecordingBuilder
     static ObserverConfig parseObserverConfig(const json &config);
     static void addObserves(SPHSystem &sph_system, EntityManager &config_manager, const json &config);
 
-    static ParticleDynamicsGroup &createObserverConfigurationDynamics(
+    static IODynamicsGroup &addObserveRecorder(
         SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
 
-    static IODynamicsGroup &addObserveRecorder(
+    static void addProxyRecorder(
         SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
 
     template <class ObserverRelationType>

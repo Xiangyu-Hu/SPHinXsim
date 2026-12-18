@@ -90,7 +90,7 @@ void SolidDynamicsBuilder::buildSolidsDynamicsIfPresentInFluid(
 
         auto &initialization_pipeline = sim.getInitializationPipeline();
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { elastic_correction_matrix.exec(); });
 
         auto &simulation_pipeline = sim.getSimulationPipeline();

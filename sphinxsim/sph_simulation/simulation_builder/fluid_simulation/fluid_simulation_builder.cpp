@@ -99,10 +99,10 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     initialization_pipeline.main_steps.push_back(
         [&]()
         {
-            initialization_pipeline.run_hooks(InitializationHookPoint::InitialConditionRunOnHost);
+            initialization_pipeline.run_hooks(InitializationHookPoint::PrescribedInitialConditionRunOnHost);
+            // from here on, the initialization is done on device
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialUpdateConfiguration);
-
-            initialization_pipeline.run_hooks(InitializationHookPoint::InitialCondition);
+            initialization_pipeline.run_hooks(InitializationHookPoint::OtherInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::AfterInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::PreSimulationSanityCheck);
             time_stepper.setInitialGlobalTimeStepSize(fluid_acoustic_time_step.exec());

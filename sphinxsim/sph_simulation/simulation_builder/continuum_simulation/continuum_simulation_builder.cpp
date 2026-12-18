@@ -91,7 +91,7 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
         {
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialUpdateConfiguration);
 
-            initialization_pipeline.run_hooks(InitializationHookPoint::InitialCondition);
+            initialization_pipeline.run_hooks(InitializationHookPoint::OtherInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::AfterInitialCondition);
             initialization_pipeline.run_hooks(InitializationHookPoint::PreSimulationSanityCheck);
             time_stepper.setInitialGlobalTimeStepSize(continuum_acoustic_time_step.exec());

@@ -192,7 +192,7 @@ void FluidDynamicsBuilder::buildSurfaceIndicationIfOpenBoundary(
     {
         auto &initialization_pipeline = sim.getInitializationPipeline();
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { all_surface_indication.exec(); });
         auto &simulation_pipeline = sim.getSimulationPipeline();
         simulation_pipeline.insert_hook(

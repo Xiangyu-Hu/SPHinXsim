@@ -218,7 +218,7 @@ void FluidDynamicsBuilder::addBoundaryCondition(
             emitter, inflow_condition, config_manager, main_methods, config);
 
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { if(fluid_solver_config.emitter_on_)
                   inflow_condition.exec(); });
 
@@ -271,11 +271,11 @@ void FluidDynamicsBuilder::addBoundaryCondition(
 
         // applied to initialization
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { bi_directional_bd.tagBufferParticles(); });
 
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { supplementary_conditions.exec(); });
 
         auto &surface_particle_count = main_methods.template addReduceDynamics<

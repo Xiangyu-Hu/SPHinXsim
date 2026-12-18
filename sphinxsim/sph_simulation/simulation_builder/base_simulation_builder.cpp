@@ -242,7 +242,7 @@ void SimulationBuilder::buildInitialConditionIfPresent(
         }
 
         initialization_pipeline.insert_hook(
-            InitializationHookPoint::InitialCondition, [&]()
+            InitializationHookPoint::OtherInitialCondition, [&]()
             { dynamics.exec(); });
     }
 }

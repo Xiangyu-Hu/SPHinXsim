@@ -117,16 +117,11 @@ void RecordingBuilder::addVariableToStateRecorder(
     }
 }
 //=================================================================================================//
-void RecordingBuilder::createBodyStatesRecording(SPHSystem &sph_system, MainMethods &main_methods)
-{
-    sph_system.setBodyStatesRecording(main_methods);
-}
-//=================================================================================================//
-void RecordingBuilder::finalizeBodyStatesRecording(
-    SPHSystem &sph_system, EntityManager &config_manager, const json &config)
+MainBodyStatesRecording &RecordingBuilder::buildBodyStatesRecording(
+    SPHSystem &sph_system, MainMethods &main_methods, EntityManager &config_manager, const json &config)
 {
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
-    auto &state_recorder = getBodyStatesRecording(sph_system);
+    auto &state_recorder = getBodyStatesRecording(sph_system, main_methods);
 
     if (config.contains("extra_state_recording"))
     {
@@ -172,11 +167,15 @@ void RecordingBuilder::finalizeBodyStatesRecording(
                 state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
     }
+    
+    return state_recorder;
 }
 //=================================================================================================//
-MainBodyStatesRecording &RecordingBuilder::getBodyStatesRecording(SPHSystem &sph_system)
+MainBodyStatesRecording &RecordingBuilder::getBodyStatesRecording(
+    SPHSystem &sph_system, MainMethods &main_methods)
 {
-    return sph_system.getBodyStatesRecording<MainBodyStatesRecording>();
+    auto *body_states_recording = sph_system.getBodyStatesRecording(main_methods);
+    return *dynamic_cast<MainBodyStatesRecording *>(body_states_recording);
 }
 //=================================================================================================//
 void RecordingBuilder::buildObservationIfPresent(

@@ -99,7 +99,7 @@ void RecordingBuilder::addVariableToStateRecorder(
     }
 }
 //=================================================================================================//
-void RecordingBuilder::createBodyStatesRecording(
+MainBodyStatesRecording &RecordingBuilder::buildBodyStatesRecording(
     SPHSystem &sph_system, MainMethods &main_methods, EntityManager &config_manager, const json &config)
 {
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
@@ -149,6 +149,8 @@ void RecordingBuilder::createBodyStatesRecording(
                 state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
     }
+    
+    return state_recorder;
 }
 //=================================================================================================//
 MainBodyStatesRecording &RecordingBuilder::getBodyStatesRecording(

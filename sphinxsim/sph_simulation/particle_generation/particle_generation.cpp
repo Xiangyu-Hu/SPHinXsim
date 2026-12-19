@@ -119,9 +119,9 @@ void ParticleGeneration::buildParticleGeneration(SPHSimulation &sim, const json 
     //----------------------------------------------------------------------
     //	Define simple file input and outputs functions.
     //----------------------------------------------------------------------
-    RecordingBuilder::createBodyStatesRecording(relaxation_system, main_methods, config_manager, config);
+    auto &body_state_recorder = RecordingBuilder::buildBodyStatesRecording(
+        relaxation_system, main_methods, config_manager, config);
     auto &write_particle_reload_files = main_methods.addIODynamics<ReloadParticleIOCK>(relaxation_system);
-    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(relaxation_system, main_methods);
     //----------------------------------------------------------------------
     //	Define stepper method, screen output.
     //----------------------------------------------------------------------

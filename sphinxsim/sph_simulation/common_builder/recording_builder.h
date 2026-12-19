@@ -55,7 +55,7 @@ class RecordingBuilder
     static void buildObservationIfPresent(SPHSimulation &sim, MainMethods &main_methods, const json &config);
     static void buildReducedQuantityRecordingIfPresent(
         SPHSimulation &sim, MainMethods &main_methods, const json &config);
-    static void createBodyStatesRecording(
+    static MainBodyStatesRecording &buildBodyStatesRecording(
         SPHSystem &sph_system, MainMethods &main_methods, EntityManager &config_manager, const json &config);
     static MainBodyStatesRecording &getBodyStatesRecording(SPHSystem &sph_system, MainMethods &main_methods);
 

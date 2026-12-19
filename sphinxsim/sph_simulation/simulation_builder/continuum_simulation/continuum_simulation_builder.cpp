@@ -68,9 +68,9 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     // Finalize state recording for visualization the simulation results,
     // including extra state variables and applying scaling
     //----------------------------------------------------------------------
-    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods, config_manager, config);
+    auto &body_state_recorder = RecordingBuilder::buildBodyStatesRecording(
+        sph_system, main_methods, config_manager, config);
     RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
-    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system, main_methods);
     //----------------------------------------------------------------------
     //	Define time-integration method, screen out uput and observation sample rate.
     //----------------------------------------------------------------------

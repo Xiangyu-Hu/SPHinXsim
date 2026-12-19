@@ -78,10 +78,10 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Define state recording for visualization the simulation results.
     //----------------------------------------------------------------------
-    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods, config_manager, config);
+    auto &body_state_recorder = RecordingBuilder::buildBodyStatesRecording(
+        sph_system, main_methods, config_manager, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
     RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
-    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system, main_methods);
     //----------------------------------------------------------------------
     //	Define time integration method, screen output and observation sample rate.
     //----------------------------------------------------------------------

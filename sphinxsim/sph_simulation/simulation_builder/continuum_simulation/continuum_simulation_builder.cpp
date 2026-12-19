@@ -35,7 +35,6 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     // update body relations, are defined first.
     //----------------------------------------------------------------------
     auto &main_methods = sph_solver.getMainMethodContainer();
-    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods);
     buildUpdateConfiguration(sim, main_methods, config);
 
     auto &continuum_advection_step_setup = ContinuumDynamicsBuilder::addAdvectionStepSetup(sim, main_methods);
@@ -69,9 +68,9 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
     // Finalize state recording for visualization the simulation results,
     // including extra state variables and applying scaling
     //----------------------------------------------------------------------
-    RecordingBuilder::finalizeBodyStatesRecording(sph_system, config_manager, config);
+    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods, config_manager, config);
     RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
-    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system);
+    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system, main_methods);
     //----------------------------------------------------------------------
     //	Define time-integration method, screen out uput and observation sample rate.
     //----------------------------------------------------------------------

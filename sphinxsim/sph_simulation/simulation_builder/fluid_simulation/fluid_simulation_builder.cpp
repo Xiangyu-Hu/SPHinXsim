@@ -33,7 +33,6 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     // Define the main numerical methods used in the simulation.
     //----------------------------------------------------------------------
     auto &main_methods = sph_solver.getMainMethodContainer();
-    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods);
     // Relations (inner + contacts, fluid and solid) are built by the shared
     // update-configuration step and registered for per-step updates, then
     // retrieved by name where needed below.
@@ -79,10 +78,10 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     //----------------------------------------------------------------------
     // Define state recording for visualization the simulation results.
     //----------------------------------------------------------------------
-    RecordingBuilder::finalizeBodyStatesRecording(sph_system, config_manager, config);
+    RecordingBuilder::createBodyStatesRecording(sph_system, main_methods, config_manager, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
     RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
-    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system);
+    auto &body_state_recorder = RecordingBuilder::getBodyStatesRecording(sph_system, main_methods);
     //----------------------------------------------------------------------
     //	Define time integration method, screen output and observation sample rate.
     //----------------------------------------------------------------------

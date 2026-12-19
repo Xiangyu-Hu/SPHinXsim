@@ -4,11 +4,15 @@
 #include "base_body_part.h"
 #include "base_particles.hpp"
 #include "body_builder.h"
+#include "constraint_builder.h"
+#include "elastic_solid.h"
 #include "external_force.h"
 #include "general_reduce_ck.hpp"
+#include "interpolation_dynamics.h"
 #include "io_base.hpp"
 #include "io_base_ck.hpp"
 #include "io_vtk.hpp"
+#include "io_vtk_mesh_ck.h"
 #include "observer_particles.h"
 #include "predefined_bodies.h"
 #include "sph_simulation.h"
@@ -452,6 +456,7 @@ IODynamicsGroup &RecordingBuilder::addObserveRecorder(
     }
     return observer_io;
 }
+#ifdef SPHINXSYS_3D
 //=================================================================================================//
 void RecordingBuilder::addProxyRecorder(
     SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods)
@@ -459,6 +464,7 @@ void RecordingBuilder::addProxyRecorder(
     StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     auto &proxy_dynamics = main_methods.addParticleDynamicsGroup();
+    auto &proxy_recording = main_methods.addIODynamicsGroup(sph_system);
 
     for (auto &observer_config : observer_configs)
     {
@@ -466,12 +472,29 @@ void RecordingBuilder::addProxyRecorder(
             continue;
 
         std::string relation_name = getObserverRelationName(*observer_config);
-        auto &observed_body = sph_system.getBodyByName<RealBody>(observer_config->observed_body_);
+        std::string observed_body_name = observer_config->observed_body_;
+        auto &observed_body = sph_system.getBodyByName<RealBody>(observed_body_name);
         auto &observer_relation = sph_system.getRelationByName<
             Contact<Relation<ObserverBody, RealBody>>>(relation_name);
-        proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, DeformationTransform>(
-            observer_relation, DeformationTransform(observed_body.getBaseParticles())));
+        if (!config_manager.hasEntity<SimbodyConstraintConfig>(observed_body_name))
+        {
+            auto &sv_simbody_state = config_manager.getEntity<SingleVariable<SimbodyState>>(observed_body_name);
+            proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, SimbodyTransform>(
+                observer_relation, SimbodyTransform(&sv_simbody_state)));
+            continue;
+        }
+
+        if (observed_body.isMatterMaterial<ElasticSolid>())
+        {
+            proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, DeformationTransform>(
+                observer_relation, DeformationTransform(observed_body.getBaseParticles())));
+            continue;
+        }
+
+        proxy_recording.add(&main_methods.addBodyStateRecorder<BodyStatesRecordingToTriangleMeshVtpCK>(
+            observed_body, config_manager.getEntity<TriangleMeshShape>(observed_body_name)));
     }
 }
+#endif
 //=================================================================================================//
 } // namespace SPH

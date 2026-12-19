@@ -68,8 +68,10 @@ class RecordingBuilder
     static IODynamicsGroup &addObserveRecorder(
         SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
 
+#ifdef SPHINXSYS_3D
     static void addProxyRecorder(
         SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
+#endif
 
     template <class ObserverRelationType>
     static BaseIO *addObserveRecorderWithVariableConfig(

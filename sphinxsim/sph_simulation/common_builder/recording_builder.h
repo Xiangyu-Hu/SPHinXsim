@@ -54,6 +54,9 @@ class RecordingBuilder
 {
   public:
     static void buildObservationIfPresent(SPHSimulation &sim, MainMethods &main_methods, const json &config);
+#ifdef SPHINXSYS_3D
+    static void buildProxyRecorderIfPresent(SPHSimulation &sim, MainMethods &main_methods);
+#endif
     static void buildReducedQuantityRecordingIfPresent(
         SPHSimulation &sim, MainMethods &main_methods, const json &config);
     static MainBodyStatesRecording &buildBodyStatesRecording(
@@ -68,15 +71,17 @@ class RecordingBuilder
     static IODynamicsGroup &addObserveRecorder(
         SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
 
-#ifdef SPHINXSYS_3D
-    static void addProxyRecorder(
-        SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods);
-#endif
-
     template <class ObserverRelationType>
     static BaseIO *addObserveRecorderWithVariableConfig(
         const ScalingConfig &scaling_config, const VariableConfig &variable_config,
         MainMethods &main_methods, ObserverRelationType &observer_relation);
+
+#ifdef SPHINXSYS_3D
+    template <class ObserverRelationType>
+    static BaseDynamics<void> &addProxyInterpolationWithVariableConfig(
+        const VariableConfig &variable_config, MainMethods &main_methods,
+        ObserverRelationType &observer_relation);
+#endif
 
     static void addVariableToStateRecorder(
         BodyStatesRecording &state_recording, SPHBody &sph_body, const json &config);

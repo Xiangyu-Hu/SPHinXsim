@@ -167,7 +167,7 @@ MainBodyStatesRecording &RecordingBuilder::buildBodyStatesRecording(
                 state_recorder.setVariableScalingReference(body->Name(), variable->Name(), variable->getScalingRef());
         }
     }
-    
+
     return state_recorder;
 }
 //=================================================================================================//
@@ -457,9 +457,10 @@ IODynamicsGroup &RecordingBuilder::addObserveRecorder(
 }
 #ifdef SPHINXSYS_3D
 //=================================================================================================//
-void RecordingBuilder::addProxyRecorder(
-    SPHSystem &sph_system, EntityManager &config_manager, MainMethods &main_methods)
+void RecordingBuilder::buildProxyRecorderIfPresent(SPHSimulation &sim, MainMethods &main_methods)
 {
+    auto &sph_system = sim.getSPHSystem();
+    auto &config_manager = sim.getConfigManager();
     StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     auto &proxy_dynamics = main_methods.addParticleDynamicsGroup();
@@ -475,6 +476,7 @@ void RecordingBuilder::addProxyRecorder(
         auto &observed_body = sph_system.getBodyByName<RealBody>(observed_body_name);
         auto &observer_relation = sph_system.getRelationByName<
             Contact<Relation<ObserverBody, RealBody>>>(relation_name);
+
         if (!config_manager.hasEntity<SimbodyConstraintConfig>(observed_body_name))
         {
             auto &sv_simbody_state = config_manager.getEntity<SingleVariable<SimbodyState>>(observed_body_name);
@@ -490,8 +492,28 @@ void RecordingBuilder::addProxyRecorder(
             continue;
         }
 
+        proxy_dynamics.add(&addProxyInterpolationWithVariableConfig(
+            observer_config->observed_variable_, main_methods, observer_relation));
+
         proxy_recording.add(&main_methods.addBodyStateRecorder<BodyStatesRecordingToTriangleMeshVtpCK>(
             observed_body, config_manager.getEntity<TriangleMeshShape>(observed_body_name)));
+    }
+
+    if (proxy_dynamics.hasDynamics())
+    {
+        auto &initialization_pipeline = sim.getInitializationPipeline();
+        initialization_pipeline.insert_hook(
+            InitializationHookPoint::InitialOtherStateRecording, [&]()
+            { 
+                proxy_dynamics.exec();
+                proxy_recording.writeToFile(); });
+
+        auto &simulation_pipeline = sim.getSimulationPipeline();
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::OtherStateRecording, [&]()
+            { 
+                proxy_dynamics.exec();
+                proxy_recording.writeToFile(); });
     }
 }
 #endif

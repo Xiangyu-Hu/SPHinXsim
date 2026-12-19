@@ -10,6 +10,7 @@
 
 namespace SPH
 {
+//=================================================================================================//
 template <class ObserverRelationType>
 BaseIO *RecordingBuilder::addObserveRecorderWithVariableConfig(
     const ScalingConfig &scaling_config, const VariableConfig &variable_config,
@@ -34,6 +35,31 @@ BaseIO *RecordingBuilder::addObserveRecorderWithVariableConfig(
     throw std::runtime_error(
         "RecordingBuilder::addObserveRecorderWithVariableConfig: no supported variable type found!");
 }
+//=================================================================================================//
+#ifdef SPHINXSYS_3D
+template <class ObserverRelationType>
+BaseDynamics<void> &RecordingBuilder::addProxyInterpolationWithVariableConfig(
+    const VariableConfig &variable_config, MainMethods &main_methods,
+    ObserverRelationType &observer_relation)
+{
+    if (variable_config.type_ == "Real")
+    {
+        auto &interp = main_methods.template addInteractionDynamics<
+            Interpolation, Real>(observer_relation, variable_config.name_);
+        return interp;
+    }
+
+    if (variable_config.type_ == "Vecd")
+    {
+        auto &interp = main_methods.template addInteractionDynamics<
+            Interpolation, Vecd>(observer_relation, variable_config.name_);
+        return interp;
+    }
+
+    throw std::runtime_error(
+        "RecordingBuilder::addProxyInterpolationWithVariableConfig: no supported variable type found!");
+}
+#endif
 //=================================================================================================//
 } // namespace SPH
 #endif // RECORDING_BUILDER_HPP

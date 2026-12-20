@@ -167,7 +167,6 @@ void RecordingBuilder::buildProxyRecorderIfPresent(SPHSimulation &sim, MainMetho
     auto &sph_system = sim.getSPHSystem();
     auto &config_manager = sim.getConfigManager();
     StdVec<ObserverConfig *> observer_configs = config_manager.entitiesWith<ObserverConfig>();
-    auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     auto &proxy_dynamics = main_methods.addParticleDynamicsGroup();
     auto &proxy_recording = main_methods.addIODynamicsGroup(sph_system);
 
@@ -177,12 +176,17 @@ void RecordingBuilder::buildProxyRecorderIfPresent(SPHSimulation &sim, MainMetho
             continue;
 
         std::string relation_name = getObserverRelationName(*observer_config);
-        std::string observed_body_name = observer_config->observed_body_;
-        auto &observed_body = sph_system.getBodyByName<RealBody>(observed_body_name);
         auto &observer_relation = sph_system.getRelationByName<
             Contact<Relation<ObserverBody, RealBody>>>(relation_name);
+        proxy_dynamics.add(&addProxyInterpolationWithVariableConfig(
+            observer_config->observed_variable_, main_methods, observer_relation));
 
-        if (!config_manager.hasEntity<SimbodyConstraintConfig>(observed_body_name))
+        auto &proxy_body = sph_system.getBodyByName<ObserverBody>(observer_config->name_);
+        std::string observed_body_name = observer_config->observed_body_;
+        proxy_recording.add(&main_methods.addBodyStateRecorder<BodyStatesRecordingToTriangleMeshVtpCK>(
+            proxy_body, config_manager.getEntity<TriangleMeshShape>(observed_body_name)));
+
+        if (config_manager.hasEntity<SimbodyConstraintConfig>(observed_body_name))
         {
             auto &sv_simbody_state = config_manager.getEntity<SingleVariable<SimbodyState>>(observed_body_name);
             proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, SimbodyTransform>(
@@ -190,18 +194,13 @@ void RecordingBuilder::buildProxyRecorderIfPresent(SPHSimulation &sim, MainMetho
             continue;
         }
 
+        auto &observed_body = sph_system.getBodyByName<RealBody>(observed_body_name);
         if (observed_body.isMatterMaterial<ElasticSolid>())
         {
             proxy_dynamics.add(&main_methods.addInteractionDynamics<InterpolationPosition, DeformationTransform>(
                 observer_relation, DeformationTransform(observed_body.getBaseParticles())));
             continue;
         }
-
-        proxy_dynamics.add(&addProxyInterpolationWithVariableConfig(
-            observer_config->observed_variable_, main_methods, observer_relation));
-
-        proxy_recording.add(&main_methods.addBodyStateRecorder<BodyStatesRecordingToTriangleMeshVtpCK>(
-            observed_body, config_manager.getEntity<TriangleMeshShape>(observed_body_name)));
     }
 
     if (proxy_dynamics.hasDynamics())

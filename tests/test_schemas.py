@@ -966,6 +966,20 @@ class TestSimulationConfig:
                 ]
             )
 
+    def test_observer_can_observe_solid_body(self):
+        cfg = _make_minimal_fluid_config(
+            observers=[
+                {
+                    "name": "SolidProxy",
+                    "observed_body": "WallBoundary",
+                    "type": "Proxy",
+                    "variable": {"vector_type": "Velocity"},
+                }
+            ]
+        )
+
+        assert cfg.observers[0].observed_body == "WallBoundary"
+
     @pytest.mark.parametrize("observer_type", ["Eulerian", "Lagrangian", "Proxy"])
     def test_observer_type_accepts_supported_values(self, observer_type):
         cfg = _make_minimal_fluid_config(

@@ -46,6 +46,7 @@ BaseDynamics<void> &RecordingBuilder::addProxyInterpolationWithVariableConfig(
     {
         auto &interp = main_methods.template addInteractionDynamics<
             Interpolation, Real>(observer_relation, variable_config.name_);
+        interp.addInterpolatedQuantitiesToWrite();
         return interp;
     }
 
@@ -53,6 +54,7 @@ BaseDynamics<void> &RecordingBuilder::addProxyInterpolationWithVariableConfig(
     {
         auto &interp = main_methods.template addInteractionDynamics<
             Interpolation, Vecd>(observer_relation, variable_config.name_);
+        interp.addInterpolatedQuantitiesToWrite();
         return interp;
     }
 

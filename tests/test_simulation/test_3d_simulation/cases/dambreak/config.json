@@ -179,6 +179,12 @@
         [5.366, 0.252, 0.25],
         [5.366, 0.266, 0.25]
       ]
+    },
+    {
+      "name": "XmasTreeProxy",
+      "observed_body": "XmasTree",
+      "variable": { "vector_type": "Velocity" },
+      "type": "Proxy"
     }
   ],
   "reduced_quantity_recording": [

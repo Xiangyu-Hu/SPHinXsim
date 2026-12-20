@@ -623,6 +623,7 @@ class VariableConfig(BaseModel):
 class ObserverConfig(BaseModel):
     name: str = Field(..., min_length=1)
     observed_body: str = Field(..., min_length=1)
+    type: Literal["Eulerian", "Lagrangian", "Proxy"] = "Eulerian"
     variable: VariableConfig
     positions: List[List[float]] = Field(default_factory=list)
 

@@ -966,6 +966,41 @@ class TestSimulationConfig:
                 ]
             )
 
+    @pytest.mark.parametrize("observer_type", ["Eulerian", "Lagrangian", "Proxy"])
+    def test_observer_type_accepts_supported_values(self, observer_type):
+        cfg = _make_minimal_fluid_config(
+            observers=[
+                {
+                    "name": "Obs",
+                    "observed_body": "WaterBody",
+                    "type": observer_type,
+                    "variable": {"real_type": "Pressure"},
+                    "positions": [[0.1, 0.2]],
+                }
+            ]
+        )
+
+        assert cfg.observers[0].type == observer_type
+
+    def test_observer_type_defaults_to_eulerian(self):
+        cfg = _make_minimal_fluid_config()
+
+        assert cfg.observers[0].type == "Eulerian"
+
+    def test_observer_rejects_unsupported_type(self):
+        with pytest.raises(ValidationError, match="Input should be"):
+            _make_minimal_fluid_config(
+                observers=[
+                    {
+                        "name": "Obs",
+                        "observed_body": "WaterBody",
+                        "type": "Unknown",
+                        "variable": {"real_type": "Pressure"},
+                        "positions": [[0.1, 0.2]],
+                    }
+                ]
+            )
+
     def test_boundary_condition_requires_existing_oriented_box(self):
         with pytest.raises(ValidationError, match="oriented_box"):
             _make_minimal_fluid_config(

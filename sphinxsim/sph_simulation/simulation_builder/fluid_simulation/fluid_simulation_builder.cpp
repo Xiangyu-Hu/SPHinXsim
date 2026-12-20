@@ -81,9 +81,6 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
     auto &body_state_recorder = RecordingBuilder::buildBodyStatesRecording(
         sph_system, main_methods, config_manager, config);
     RecordingBuilder::buildObservationIfPresent(sim, main_methods, config);
-#ifdef SPHINXSYS_3D
-    RecordingBuilder::buildProxyRecorderIfPresent(sim, main_methods);
-#endif
     RecordingBuilder::buildReducedQuantityRecordingIfPresent(sim, main_methods, config);
     //----------------------------------------------------------------------
     //	Define time integration method, screen output and observation sample rate.

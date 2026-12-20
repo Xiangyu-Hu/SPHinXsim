@@ -125,7 +125,11 @@ class AgentPreviewObserver:
 
     def tick(self):
         from sphinxsim.config.schemas import SimulationConfig
-        from sphinxsim.visualization.preview import ConfigVisualizer, _body_colour
+        from sphinxsim.visualization.preview import (
+            ConfigVisualizer,
+            _body_colour,
+            proxy_observer_names,
+        )
         from sphinxsim.visualization.live_particles import refresh_particle_actors
 
         run = self.source.poll()
@@ -153,11 +157,15 @@ class AgentPreviewObserver:
             self.scene_key = key
         config = self.visualizer.config
         bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
-        colours = {body.name: _body_colour(body.name, config) for body in bodies}
+        proxy_names = proxy_observer_names(config)
+        colours = {
+            name: _body_colour(name, config)
+            for name in [body.name for body in bodies] + sorted(proxy_names)
+        }
         self.visualizer._select_subplot(self.plotter, 0)
         refresh_particle_actors(
             self.plotter, run.output_dir, colours, self.versions, self.catalog,
-            self.visibility, self.time_display,
+            self.visibility, self.time_display, proxy_body_names=proxy_names,
         )
         for body in config.fluid_bodies + config.continuum_bodies:
             if body.name in self.versions:

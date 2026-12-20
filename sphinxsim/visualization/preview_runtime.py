@@ -142,6 +142,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._live_refresh_timer: Any | None = None
         self._live_output_dir: Path | None = None
         self._live_particle_body_names: set[str] = set()
+        self._live_proxy_body_names: set[str] = set()
         self._live_particle_colours: dict[str, Any] = {}
         self._live_particle_versions: dict[str, Any] = {}
         self._live_result_catalog: Any | None = None
@@ -158,6 +159,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._time_series_plot_toolbar: Any | None = None
         self._animation_output_dir: Path | None = None
         self._animation_particle_body_names: set[str] = set()
+        self._animation_proxy_body_names: set[str] = set()
         self._animation_particle_colours: dict[str, Any] = {}
         self._animation_config: SimulationConfig | None = None
         self._animation_config_path: Path | None = None
@@ -170,6 +172,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._watch_with_particles = False
         self._watch_particle_versions: dict[str, Any] = {}
         self._watch_particle_colours: dict[str, Any] = {}
+        self._watch_proxy_body_names: set[str] = set()
         self._watch_result_catalog: Any | None = None
         self._agent_observer: Any | None = None
         self._watching_guard = False
@@ -417,6 +420,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._watch_output_dir = None
         self._watch_particle_versions = {}
         self._watch_particle_colours = {}
+        self._watch_proxy_body_names = set()
         self._watch_result_catalog = None
 
     @staticmethod
@@ -429,11 +433,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return None
 
     def _update_watch_colours(self, config: SimulationConfig) -> None:
-        from sphinxsim.visualization.preview import _body_colour
+        from sphinxsim.visualization.preview import _body_colour, proxy_observer_names
 
         bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
+        proxy_names = proxy_observer_names(config)
+        self._watch_proxy_body_names = set(proxy_names)
         self._watch_particle_colours = {
-            body.name: _body_colour(body.name, config) for body in bodies
+            name: _body_colour(name, config)
+            for name in [body.name for body in bodies] + sorted(proxy_names)
         }
 
     def check_watched_files(self) -> bool:
@@ -511,6 +518,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
                     self._particle_time_display = ParticleTimeDisplay(self.plotter)
                 before = dict(self._watch_particle_versions)
+                refresh_kwargs = (
+                    {"proxy_body_names": self._watch_proxy_body_names}
+                    if self._watch_proxy_body_names
+                    else {}
+                )
                 refresh_particle_actors(
                     self.plotter,
                     output_dir,
@@ -519,6 +531,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     self._watch_result_catalog,
                     self._particle_visibility,
                     self._particle_time_display,
+                    **refresh_kwargs,
                 )
                 if self._watch_particle_versions != before:
                     try:
@@ -648,6 +661,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         if not preserve_context:
             self._live_output_dir = None
             self._live_particle_body_names = set()
+            self._live_proxy_body_names = set()
             self._live_particle_colours = {}
             self._live_particle_versions = {}
         elif not preserve_replay:
@@ -671,6 +685,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
     def _render_replay_snapshot(
         self, sequence: float, body_snapshots: dict[str, Path]
     ) -> bool:
+        from sphinxsim.results import promote_surface_cell_data
         from sphinxsim.visualization.live_particles import add_or_update_particle_actor
 
         updated = False
@@ -685,6 +700,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 continue
             if getattr(mesh, "n_points", None) == 0:
                 continue
+            mesh = promote_surface_cell_data(mesh)
             updated = True
             self._live_particle_versions[body_name] = (str(vtp_path), sequence)
             actor = add_or_update_particle_actor(
@@ -698,7 +714,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._particle_visibility.add_actor(
                     body_name, actor, mesh, initialized=not generation
                 )
-            self._update_particle_time(body_name, mesh, generation=generation)
+            if body_name not in self._live_proxy_body_names:
+                self._update_particle_time(body_name, mesh, generation=generation)
         if updated and self.plotter is not None:
             self.plotter.render()
         return updated
@@ -1058,6 +1075,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
                 self._live_result_catalog = ResultCatalog()
             previous_versions = self._live_particle_versions.copy()
+            refresh_kwargs = (
+                {"proxy_body_names": self._live_proxy_body_names}
+                if self._live_proxy_body_names
+                else {}
+            )
             refresh_particle_actors(
                 self.plotter,
                 self._live_output_dir,
@@ -1066,6 +1088,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._live_result_catalog,
                 self._particle_visibility,
                 self._particle_time_display,
+                **refresh_kwargs,
             )
             if self._live_particle_versions != previous_versions:
                 self.plotter.render()
@@ -1220,6 +1243,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._stop_live_refresh()
         self._live_output_dir = self._animation_output_dir
         self._live_particle_body_names = set(self._animation_particle_body_names)
+        self._live_proxy_body_names = set(self._animation_proxy_body_names)
         self._live_particle_colours = dict(self._animation_particle_colours)
         self._live_particle_versions = {
             body_name: float("-inf")
@@ -1294,7 +1318,16 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         if self._live_output_dir is None:
             raise RuntimeError("The simulation output directory is unavailable.")
-        frames = ResultCatalog().latest(self._live_output_dir, sorted(self._live_particle_body_names))
+        latest_kwargs = (
+            {"allow_missing_time_names": self._live_proxy_body_names}
+            if self._live_proxy_body_names
+            else {}
+        )
+        frames = ResultCatalog().latest(
+            self._live_output_dir,
+            sorted(self._live_particle_body_names),
+            **latest_kwargs,
+        )
         if not frames:
             raise RuntimeError(f"No initial body-state snapshots found in {self._live_output_dir}.")
         for body_name, frame in frames.items():
@@ -1307,7 +1340,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             )
             if self._particle_visibility is not None:
                 self._particle_visibility.add_actor(body_name, actor, mesh, initialized=True)
-            self._update_particle_time(body_name, mesh)
+            if body_name not in self._live_proxy_body_names:
+                self._update_particle_time(body_name, mesh)
         self.plotter.render()
 
     def _update_particle_time(self, body: str, mesh: Any, *, generation: bool = False) -> None:
@@ -2185,6 +2219,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._remove_time_series_tab()
                 self._animation_output_dir = None
                 self._animation_particle_body_names = set()
+                self._animation_proxy_body_names = set()
                 self._animation_particle_colours = {}
                 self._animation_config = None
                 self._animation_config_path = None
@@ -2600,7 +2635,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         """Render VTK animation by updating and screenshotting the active preview."""
         from sphinxsim.results import _collect_sequence_frames, resolve_run_data_dir
         from sphinxsim.visualization.animation import animation_frame_directory, encode_video
-        from sphinxsim.visualization.preview import _body_colour
+        from sphinxsim.visualization.preview import _body_colour, proxy_observer_names
 
         if self.plotter is None:
             raise RuntimeError("No active shell preview is available")
@@ -2612,13 +2647,18 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             + self._last_config.continuum_bodies
             + self._last_config.solid_bodies
         )
+        proxy_names = proxy_observer_names(self._last_config)
+        body_names = [body.name for body in bodies] + sorted(proxy_names)
         snapshots = _collect_sequence_frames(
-            resolve_run_data_dir(output_dir), [body.name for body in bodies]
+            resolve_run_data_dir(output_dir),
+            body_names,
+            allow_missing_time_names=proxy_names,
         )
         if not snapshots:
             raise RuntimeError("No completed simulation particle frames are available")
+        self._live_proxy_body_names = set(proxy_names)
         self._live_particle_colours.update({
-            body.name: _body_colour(body.name, self._last_config) for body in bodies
+            name: _body_colour(name, self._last_config) for name in body_names
         })
         rendered_files: list[str] = []
         with animation_frame_directory(sequence_dir, destination, ffmpeg_executable) as frame_dir:
@@ -3129,7 +3169,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._animation_run_completed = False
                 pending_simulation = visualizer.take_particle_simulation()
                 if pending_simulation is not None:
-                    from sphinxsim.visualization.preview import _body_colour
+                    from sphinxsim.visualization.preview import _body_colour, proxy_observer_names
 
                     (
                         self._pending_simulation,
@@ -3139,19 +3179,25 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     self._live_output_dir = vtp_dir or (
                         PROJECT_ROOT / ".build-temp" / "test_simulation" / "output"
                     )
-                    self._live_particle_body_names = visualizer._particle_generation_body_names()
+                    proxy_names = proxy_observer_names(config)
+                    self._live_particle_body_names = (
+                        set(visualizer._particle_generation_body_names()) | proxy_names
+                    )
+                    self._live_proxy_body_names = set(proxy_names)
                     self._live_particle_colours = {
                         body_name: _body_colour(body_name, config)
                         for body_name in self._live_particle_body_names
                     }
                     self._animation_output_dir = self._live_output_dir
                     self._animation_particle_body_names = set(self._live_particle_body_names)
+                    self._animation_proxy_body_names = set(proxy_names)
                     self._animation_particle_colours = dict(self._live_particle_colours)
                     self._animation_config = config
                     self._animation_config_path = resolved_config_path
                 else:
                     self._animation_output_dir = None
                     self._animation_particle_body_names = set()
+                    self._animation_proxy_body_names = set()
                     self._animation_particle_colours = {}
                     self._animation_run_completed = False
             if configure_layout is not None:

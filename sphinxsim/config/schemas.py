@@ -623,6 +623,7 @@ class VariableConfig(BaseModel):
 class ObserverConfig(BaseModel):
     name: str = Field(..., min_length=1)
     observed_body: str = Field(..., min_length=1)
+    type: Literal["Eulerian", "Lagrangian", "Proxy"] = "Eulerian"
     variable: VariableConfig
     positions: List[List[float]] = Field(default_factory=list)
 
@@ -1513,10 +1514,14 @@ class SimulationConfig(BaseModel):
                         )
 
         # Observer references
-        observed_names = fluid_names | {body.name for body in self.continuum_bodies}
+        observed_names = (
+            fluid_names
+            | {body.name for body in self.continuum_bodies}
+            | {body.name for body in self.solid_bodies}
+        )
         for observer in self.observers:
             if observer.observed_body not in observed_names:
-                raise ValueError("observer observed_body must reference an existing fluid/continuum body")
+                raise ValueError("observer observed_body must reference an existing fluid/continuum/solid body")
 
         # Body-constraint references
         real_body_names = {body.name for body in self.continuum_bodies} | {body.name for body in self.solid_bodies}

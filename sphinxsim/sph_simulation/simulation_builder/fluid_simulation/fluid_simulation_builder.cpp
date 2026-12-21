@@ -116,6 +116,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
 
             initialization_pipeline.run_hooks(InitializationHookPoint::InitialObservation);
             body_state_recorder.writeToFile();
+            initialization_pipeline.run_hooks(InitializationHookPoint::InitialOtherStateRecording);
 
             Real initial_advection_dt = fluid_advection_time_step.exec();
             advection_step.resetInitialInterval(initial_advection_dt);
@@ -173,6 +174,7 @@ void FluidSimulationBuilder::buildSimulation(SPHSimulation &sim, const json &con
                 if (state_recording_trigger())
                 {
                     body_state_recorder.writeToFile();
+                    simulation_pipeline.run_hooks(SimulationHookPoint::OtherStateRecording);
                 }
 
                 simulation_pipeline.run_hooks(SimulationHookPoint::ParticleCreation);

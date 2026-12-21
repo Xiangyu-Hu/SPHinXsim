@@ -567,6 +567,7 @@ Shape *GeometryBuilder::addShape(
         scale /= scaling_factor;
         TriangleMeshShapeSTL *shape = config_manager.emplaceEntity<TriangleMeshShapeSTL>(
             name, config.at("file_name").get<std::string>(), transform, scale, name);
+        config_manager.addEntity<TriangleMeshShape>(name, shape);
         shape->writTriangleMeshShapeToVtp(Transform(), scaling_factor);
         return shape;
     }

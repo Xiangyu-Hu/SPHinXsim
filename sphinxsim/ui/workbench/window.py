@@ -432,7 +432,11 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
 
     def _preview_finished(self, code, status):
         from sphinxsim.config.schemas import SimulationConfig
-        from sphinxsim.visualization.preview import ConfigVisualizer, _body_colour
+        from sphinxsim.visualization.preview import (
+            ConfigVisualizer,
+            _body_colour,
+            proxy_observer_names,
+        )
         from sphinxsim.visualization.live_particles import refresh_particle_actors
         from sphinxsim.results import ResultCatalog
         snapshot, output = self.preview_state
@@ -461,9 +465,11 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
                 visualizer.legend_actor,
             )
             bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
+            proxy_names = proxy_observer_names(config)
+            body_names = [b.name for b in bodies] + sorted(proxy_names)
             refresh_particle_actors(
-                self.plotter, output, {b.name: _body_colour(b.name, config) for b in bodies},
-                {}, ResultCatalog(), self.particle_visibility,
+                self.plotter, output, {name: _body_colour(name, config) for name in body_names},
+                {}, ResultCatalog(), self.particle_visibility, proxy_body_names=proxy_names,
             )
             if camera is not None:
                 self.plotter.camera_position = camera

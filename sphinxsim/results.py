@@ -58,13 +58,15 @@ class ResultCatalog:
 
     def latest(self, output_dir: str | Path, body_names: Sequence[str], *,
                include_generation: bool = False,
-               generation_only: bool = False) -> dict[str, ResultFrame]:
+               generation_only: bool = False,
+               allow_missing_time_names: Sequence[str] = ()) -> dict[str, ResultFrame]:
         root = Path(output_dir)
         job = referenced_job(root)
         if job:
             jobs, job_id = job
             root = jobs.job_path(job_id) / "solver"
         root = root / "output" if (root / "output").is_dir() else root
+        fallback_bodies = set(allow_missing_time_names)
         latest: dict[str, ResultFrame] = {}
         for path in root.glob("*.vtp"):
             for body in sorted(body_names, key=len, reverse=True):
@@ -93,8 +95,11 @@ class ResultCatalog:
                         if version != (after.st_size, after.st_mtime_ns):
                             break
                         if time_value is None and not generation:
-                            break
-                        selected = sequence if generation else time_value
+                            if body not in fallback_bodies:
+                                break
+                            selected = sequence * 1.0e-6
+                        else:
+                            selected = sequence if generation else time_value
                         if not math.isfinite(selected):
                             break
                         frame = ResultFrame(body, path.resolve(), selected, generation, version)
@@ -110,6 +115,18 @@ class ResultCatalog:
         return latest
 
 
+def promote_surface_cell_data(mesh):
+    """Expose cell data as point data on surface meshes that only carry cell arrays."""
+    if (
+        getattr(mesh, "n_verts", 0) == 0
+        and getattr(mesh, "n_cells", 0) > 0
+        and not getattr(mesh, "point_data", None)
+        and getattr(mesh, "cell_data", None)
+    ):
+        return mesh.cell_data_to_point_data(pass_cell_data=True)
+    return mesh
+
+
 def read_particle_mesh(path: str | Path):
     """Optional PyVista reader shared by desktop and headless presentation."""
     import pyvista as pv
@@ -121,7 +138,7 @@ def read_particle_mesh(path: str | Path):
         raise AnalysisError("VTP changed while loading the particle mesh")
     if not mesh.n_points:
         raise AnalysisError("VTP contains no particle points")
-    return mesh
+    return promote_surface_cell_data(mesh)
 
 @dataclass(frozen=True)
 class PositionSummary:
@@ -821,22 +838,53 @@ def summarize_run_results(
     return result
 
 
+def _read_sequence_time_value(
+    path: Path, suffix: str, *, allow_missing_time: bool
+) -> float:
+    """Read TimeValue from a complete VTP, falling back to sequence*1e-6 for proxy meshes."""
+    try:
+        return VTPPositionReader._read_time_value(path)
+    except AnalysisError as exc:
+        if not allow_missing_time or "has no TimeValue" not in str(exc):
+            raise
+    try:
+        time_value = float(suffix) * 1.0e-6
+    except ValueError as exc:
+        raise AnalysisError(f"VTP sequence is invalid in {path}") from exc
+    if not math.isfinite(time_value):
+        raise AnalysisError(f"VTP sequence is non-finite in {path}")
+    return time_value
+
+
 def _collect_sequence_frames(
-    data_dir: Path, body_names: Sequence[str], frame_selector: str = "all"
+    data_dir: Path,
+    body_names: Sequence[str],
+    frame_selector: str = "all",
+    *,
+    allow_missing_time_names: Sequence[str] = (),
 ) -> list[tuple[str, dict[str, ResultFrame]]]:
     """Align solver frames by per-body time order, holding shorter sequences at their last frame."""
     if frame_selector.strip().lower() != "all":
-        selected = _select_body_frames(data_dir, body_names, frame_selector)
+        selected = _select_body_frames(
+            data_dir,
+            body_names,
+            frame_selector,
+            allow_missing_time_names=allow_missing_time_names,
+        )
         return [(frame_selector, selected)] if selected else []
 
+    fallback_bodies = set(allow_missing_time_names)
     per_body: dict[str, list[ResultFrame]] = {body: [] for body in body_names}
     names = sorted(body_names, key=len, reverse=True)
     for path in sorted(data_dir.glob("*.vtp")):
         body = next((name for name in names if path.stem.startswith(f"{name}_")), None)
         if body is None or path.stem[len(body) + 1:].startswith("ite_"):
             continue
+        suffix = path.stem[len(body) + 1:]
         try:
-            time_value = VTPPositionReader._read_time_value(path)
+            time_value = _read_sequence_time_value(
+                path, suffix, allow_missing_time=body in fallback_bodies
+            )
             stat = path.stat()
         except (AnalysisError, OSError):
             continue
@@ -858,13 +906,20 @@ def _select_body_frames(
     data_dir: Path,
     body_names: Sequence[str],
     frame_selector: str,
+    *,
+    allow_missing_time_names: Sequence[str] = (),
 ) -> dict[str, ResultFrame]:
     """Select ``latest``, ``first``, or 0-based/negative frame index per body."""
     selector = frame_selector.strip().lower()
     if selector == "latest":
-        return ResultCatalog().latest(data_dir, list(body_names), include_generation=True)
+        return ResultCatalog().latest(
+            data_dir,
+            list(body_names),
+            include_generation=True,
+            allow_missing_time_names=allow_missing_time_names,
+        )
 
-    reader = VTPPositionReader()
+    fallback_bodies = set(allow_missing_time_names)
     vtp_files = sorted(data_dir.glob("*.vtp"))
     selected_frames: dict[str, ResultFrame] = {}
     for body_name in body_names:
@@ -884,7 +939,11 @@ def _select_body_frames(
                 if generation:
                     t_val = float(suffix[4:])
                 else:
-                    t_val = reader._read_time_value(path)
+                    t_val = _read_sequence_time_value(
+                        path,
+                        suffix,
+                        allow_missing_time=body_name in fallback_bodies,
+                    )
                 if math.isfinite(t_val):
                     candidates.append((generation, t_val, path.resolve()))
             except (AnalysisError, ValueError):
@@ -1036,6 +1095,7 @@ def _render_vtk_results(
         PREVIEW_AXIS_COLOUR,
         ConfigVisualizer,
         _body_colour,
+        proxy_observer_names,
     )
 
     resolved_config = Path(config_path).resolve()
@@ -1052,7 +1112,15 @@ def _render_vtk_results(
     root = Path(project_root).resolve() if project_root is not None else _default_project_root()
 
     bodies = config.fluid_bodies + config.continuum_bodies + config.solid_bodies
-    sequence = _collect_sequence_frames(data_dir, [body.name for body in bodies]) if sequence_dir else []
+    proxy_names = proxy_observer_names(config)
+    all_body_names = [body.name for body in bodies] + sorted(proxy_names)
+    sequence = (
+        _collect_sequence_frames(
+            data_dir, all_body_names, allow_missing_time_names=proxy_names
+        )
+        if sequence_dir
+        else []
+    )
     if sequence_dir is not None and not sequence:
         raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")
     destination = (sequence_dir / "frame_0000.png" if sequence_dir is not None
@@ -1084,7 +1152,7 @@ def _render_vtk_results(
         visibility = ParticleVisibility(plotter)
         visibility.set_scene(("results-render", resolved_config, data_dir, frame), config, visualizer.legend_actor)
         time_display = ParticleTimeDisplay(plotter)
-        colours = {body.name: _body_colour(body.name, config) for body in bodies}
+        colours = {name: _body_colour(name, config) for name in all_body_names}
         versions: dict[str, Any] = {}
         visualizer._select_subplot(plotter, 0)
         def update_frames(selected: dict[str, ResultFrame]) -> None:
@@ -1098,7 +1166,8 @@ def _render_vtk_results(
                     label=f"Particles: {body_name}",
                 )
                 visibility.add_actor(body_name, actor, mesh, initialized=not selected_frame.generation)
-                time_display.update(body_name, mesh, generation=selected_frame.generation)
+                if body_name not in proxy_names:
+                    time_display.update(body_name, mesh, generation=selected_frame.generation)
                 versions[body_name] = version
 
         if sequence:
@@ -1113,9 +1182,15 @@ def _render_vtk_results(
                 ResultCatalog(),
                 visibility,
                 time_display,
+                proxy_body_names=proxy_names,
             )
         else:
-            frames = _select_body_frames(data_dir, list(colours), frame)
+            frames = _select_body_frames(
+                data_dir,
+                list(colours),
+                frame,
+                allow_missing_time_names=proxy_names,
+            )
             update_frames(frames)
         if not frames:
             raise AnalysisError(f"No particle VTP snapshots found in {data_dir}")

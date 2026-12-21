@@ -217,6 +217,15 @@ def _oriented_box_characteristic_size(
     return 0.0
 
 
+def proxy_observer_names(config: "SimulationConfig") -> set[str]:
+    """Return names of configured Proxy observers (triangle-mesh outputs)."""
+    return {
+        observer.name
+        for observer in getattr(config, "observers", ())
+        if getattr(observer, "type", None) == "Proxy"
+    }
+
+
 def _body_colour(body_name: str, config: "SimulationConfig") -> tuple[float, float, float]:
     for index, b in enumerate(config.fluid_bodies):
         if b.name == body_name:
@@ -230,6 +239,8 @@ def _body_colour(body_name: str, config: "SimulationConfig") -> tuple[float, flo
     for b in config.continuum_bodies:
         if b.name == body_name:
             return _CONTINUUM_COLOUR
+    if body_name in proxy_observer_names(config):
+        return _OBSERVER_COLOUR
     return _UNKNOWN_COLOUR
 
 

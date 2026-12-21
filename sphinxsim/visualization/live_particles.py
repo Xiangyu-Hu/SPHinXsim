@@ -8,12 +8,27 @@ from sphinxsim.visualization.preview import (
 )
 
 
+def is_surface_mesh(mesh) -> bool:
+    """Return True for triangle/polygon surface meshes rather than vertex clouds."""
+    return getattr(mesh, "n_verts", 0) == 0 and getattr(mesh, "n_cells", 0) > 0
+
+
 def add_or_update_particle_actor(plotter, body, mesh, colour, *, label=None):
     name = f"particle-preview-{body}"
     renderer = getattr(plotter, "renderer", None)
     actors = getattr(renderer, "actors", None)
     actor = actors.get(name) if isinstance(actors, dict) else None
     if actor is None:
+        if is_surface_mesh(mesh):
+            return plotter.add_mesh(
+                mesh,
+                name=name,
+                color=colour,
+                opacity=_PARTICLE_DEFAULT_OPACITY,
+                style="surface",
+                label=label or _particle_label(body),
+                reset_camera=False,
+            )
         return plotter.add_mesh(
             mesh,
             name=name,
@@ -33,8 +48,12 @@ def add_or_update_particle_actor(plotter, body, mesh, colour, *, label=None):
 
 
 def refresh_particle_actors(plotter, output_dir, body_colours, versions, catalog, visibility=None,
-                            time_display=None):
-    frames = catalog.latest(output_dir, list(body_colours), include_generation=True)
+                            time_display=None, *, proxy_body_names=()):
+    proxy_names = set(proxy_body_names)
+    latest_kwargs = {"include_generation": True}
+    if proxy_names:
+        latest_kwargs["allow_missing_time_names"] = proxy_names
+    frames = catalog.latest(output_dir, list(body_colours), **latest_kwargs)
     for body, frame in frames.items():
         version = (str(frame.path), frame.version)
         if versions.get(body) == version:
@@ -48,7 +67,7 @@ def refresh_particle_actors(plotter, output_dir, body_colours, versions, catalog
         )
         if visibility is not None:
             visibility.add_actor(body, actor, mesh, initialized=not frame.generation)
-        if time_display is not None:
+        if time_display is not None and body not in proxy_names:
             time_display.update(body, mesh, generation=frame.generation)
         versions[body] = version
     return frames

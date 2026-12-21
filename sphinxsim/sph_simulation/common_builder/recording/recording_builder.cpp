@@ -1,5 +1,6 @@
 #include "recording_builder.hpp"
 
+#include "base_body.hpp"
 #include "complex_geometry.h"
 #include "general_reduce_ck.hpp"
 #include "io_base.hpp"

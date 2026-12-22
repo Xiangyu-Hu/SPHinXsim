@@ -90,12 +90,7 @@ def reject_inactive_fields(payload):
                   "free_stream": "buffer_box disposer_box target_speed t_ref"}.get(boundary_type, "")
         if boundary_type in ("emitter", "bi_directional"):
             material = fluid_materials.get(boundary.get("body_name"), {})
-            thermal = material.get("thermal_properties", {})
-            if (
-                thermal.get("thermal_boundary") is None
-                and thermal.get("thermal_conductivity") is not None
-                and thermal.get("volumetric_heat_capacity") is not None
-            ):
+            if material.get("thermal_properties") is not None:
                 fields += " temperature"
         admit(boundary, {"body_name", "oriented_box", "type", *fields.split()}, f"fluid_boundary_conditions[{index}]")
     for group in ("continuum_bodies", "solid_bodies"):

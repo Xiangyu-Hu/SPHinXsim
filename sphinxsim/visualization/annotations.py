@@ -35,8 +35,10 @@ def body_label(body_name: str, config: "SimulationConfig") -> str:
                     parts.append(f"μ={visc}")
             if mat.thermal_properties is not None:
                 tp = mat.thermal_properties
-                if tp.thermal_boundary is not None:
-                    parts.append(f"Thermal: {tp.thermal_boundary.value}")
+                for contact in tp.contact_body:
+                    parts.append(
+                        f"Thermal: {contact.body_name} ({contact.thermal_boundary.value})"
+                    )
             return "\n".join(parts)
 
     for body in config.solid_bodies:

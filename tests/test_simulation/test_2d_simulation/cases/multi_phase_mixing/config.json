@@ -127,7 +127,13 @@
         ],
         "thermal_properties": {
           "thermal_conductivity": 1.0e-2,
-          "volumetric_heat_capacity": 1.0
+          "volumetric_heat_capacity": 1.0,
+          "contact_body": [
+            {
+              "body_name": "WallBoundary",
+              "thermal_boundary": "Dirichlet"
+            }
+          ]
         }
       },
       "particle_reserve_factor": 2.0
@@ -137,10 +143,7 @@
     {
       "name": "WallBoundary",
       "material": {
-        "type": "rigid_body",
-        "thermal_properties": {
-          "thermal_boundary": "Dirichlet"
-        }
+        "type": "rigid_body"
       }
     }
   ],

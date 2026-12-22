@@ -8,7 +8,7 @@
     {
       "value": 1.0,
       "name": "Pressure",
-      "hint": "fluid_boundary_conditions[oriented_box=UpperInlet].pressure"
+      "hint": "fluid_boundary_conditions[oriented_box=LowerInlet].pressure"
     },
     {
       "value": 1.0,
@@ -159,7 +159,7 @@
       "body_name": "WaterBody",
       "oriented_box": "UpperInlet",
       "type": "bi_directional",
-      "flow_rate": 1.0,
+      "flow_rate": 0.05,
       "cross_section_area": 0.05,
       "startup_time": 0.2,
       "mass_fractions": [0.5, 0.3, 0.2]

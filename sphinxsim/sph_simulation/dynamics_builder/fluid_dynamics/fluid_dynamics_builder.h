@@ -59,7 +59,7 @@ struct FluidSolverConfig
 
 struct EmitterConfig
 {
-    bool emitter_on_{false};
+    bool emitter_on_{true};
 };
 
 class FluidDynamicsBuilder

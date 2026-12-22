@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from sphinxsim.config.schemas import parse_angle_expression
+
 
 def atomic_json(path, value):
     path = Path(path)
@@ -122,6 +124,8 @@ def composite_mesh(name, shapes, source, dimension=3):
                 result = CrossSection.batch_boolean(polygons, OpType.Add)
             else:
                 result = Manifold(Mesh(vertices, faces))
+        elif shape.get("type") == "default":
+            result = CrossSection() if dimension == 2 else Manifold()
         elif shape.get("type") == "complex_shape":
             result = CrossSection() if dimension == 2 else Manifold()
             for child, operation in zip(shape["sub_shapes"], shape["operations"], strict=True):
@@ -186,7 +190,7 @@ class Exporter:
             item = {"id": name, "role": "boundary" if name in regions else "fluid" if name in fluids else "continuum" if name in continua else "solid"}
             representation = representations.get(name, {})
             item.update(representation)
-            if representation.get("representation") == "unsupported" or representation.get("empty"):
+            if representation.get("representation") in ("implicit", "unsupported") or representation.get("empty"):
                 self.geometry.append(item)
                 continue
             if paths:
@@ -231,7 +235,7 @@ class Exporter:
                 primitive = next((p for p in self.config["geometries"].get("primitives",[]) if p["name"] == region.get("primitive")), {})
                 transform = region.get("transform", primitive.get("transform", {}))
                 center = region.get("center", transform.get("translation", [0]*self.dimension))
-                angle = transform.get("rotation_angle", 0)
+                angle = float(parse_angle_expression(transform.get("rotation_angle", 0)))
                 normal = region.get("normal", [float(np.cos(angle)), float(np.sin(angle))] + ([0.] if self.dimension == 3 else []))
                 for ic in self.config.get("initial_conditions", []):
                     for assignment in ic["assignments"]:

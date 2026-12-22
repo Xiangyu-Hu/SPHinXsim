@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sphinxsim.bindings.loader import load_sphinxsys_core_nd
+from sphinxsim.config.schemas import parse_angle_expression
 
 
 # Gravity arrow length is always one fifth of the displayed model height.
@@ -142,7 +143,7 @@ def _oriented_box_direction(
     if transform is None:
         return None
 
-    theta = float(transform.rotation_angle)
+    theta = float(parse_angle_expression(transform.rotation_angle))
     if not math.isfinite(theta):
         return None
     if len(transform.translation) == 2:

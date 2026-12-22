@@ -5009,7 +5009,7 @@ class TestOrientedBoxArrowGlyphs:
                 "half_size": [0.1, 0.05],
                 "transform": {
                     "translation": [1.0, 1.0],
-                    "rotation_angle": math.pi / 2.0,
+                    "rotation_angle": "pi  / 2.0",
                 },
             }
         ]
@@ -5572,7 +5572,7 @@ class TestAnnotationSettingsContextHelpers:
                 "name": "RegionPrim",
                 "type": "box",
                 "half_size": [0.2, 0.1],
-                "transform": {"translation": [0.5, 0.25], "rotation_angle": 0.5},
+                "transform": {"translation": [0.5, 0.25], "rotation_angle": "pi  / 4.0"},
             }
         ]
         payload["geometries"]["oriented_boxes"] = [

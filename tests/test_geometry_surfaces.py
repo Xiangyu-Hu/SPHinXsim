@@ -70,6 +70,8 @@ def mesh(path):
 def test_native_hollow_surface_preserves_holes_orientation_and_runtime_export(tmp_path, dimension):
     from sphinxsim.runtime.export_vtp import Exporter
     config = configuration(dimension)
+    if dimension == 3:
+        config["geometries"]["oriented_boxes"][0]["transform"]["rotation_angle"] = "pi  / 4.0"
     output, representations, bounds = build(config, tmp_path / "native", dimension)
     assert representations["Wall"]["representation"] == "actual"
     points, faces = mesh(output / "ShapeWall.vtp")
@@ -89,6 +91,28 @@ def test_native_hollow_surface_preserves_holes_orientation_and_runtime_export(tm
     wall = next(g for g in exporter.geometry if g["id"] == "Wall")
     assert wall["representation"] == "actual"
     assert wall["indices"]["bytes"] == faces.size * 4
+    if dimension == 3:
+        region = next(g for g in exporter.geometry if g["id"] == "InspectionRegion")
+        assert region["annotation"]["normal"][:2] == pytest.approx(
+            [np.sqrt(0.5), np.sqrt(0.5)]
+        )
+
+
+def test_native_default_shape_is_implicit_not_an_unavailable_surface(tmp_path):
+    from sphinxsim.runtime.export_vtp import Exporter
+
+    config_path = Path(__file__).parent / "test_simulation/test_2d_simulation/cases/filling_tank/config.json"
+    config = json.loads(config_path.read_text())
+    output, representations, bounds = build(config, tmp_path / "native", 2)
+
+    assert representations["WaterBody"] == {"representation": "implicit"}
+    assert not (output / "ShapeWaterBody.vtp").exists()
+
+    exporter = Exporter(output, tmp_path / "published", config, 2)
+    exporter.export_geometry(bounds)
+    water_body = next(item for item in exporter.geometry if item["id"] == "WaterBody")
+    assert water_body["representation"] == "implicit"
+    assert "positions" not in water_body
 
 
 @pytest.mark.parametrize("dimension", [2, 3])

@@ -10,6 +10,8 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from sphinxsim.config.schemas import parse_angle_expression
+
 if TYPE_CHECKING:
     from sphinxsim.config.schemas import (
         BodyConstraintConfig,
@@ -429,7 +431,7 @@ def annotation_settings_rows(
         transform = ob.transform if ob.transform is not None else (prim.transform if prim is not None else None)
         if transform is not None:
             rows.append(("Translation", _format_vector(transform.translation, " m")))
-            angle = float(transform.rotation_angle)
+            angle = float(parse_angle_expression(transform.rotation_angle))
             rows.append(("Rotation angle", f"{angle:g} rad ({math.degrees(angle):.1f}°)"))
             if transform.rotation_axis is not None:
                 rows.append(("Rotation axis", _format_vector(transform.rotation_axis)))

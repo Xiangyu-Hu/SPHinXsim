@@ -205,6 +205,10 @@ Each operation can specify `preconditions` (list of `PatchPrecondition`) checked
 - `TransformConfig` requires `rotation_axis` for 3D translations
 - Other shape types have their own field requirements
 
+Angle-expression validators preserve the original string for JSON round-tripping.
+Python consumers that need a numeric angle must call `parse_angle_expression()`
+before arithmetic or numeric conversion.
+
 ### 5. Material Type Validation
 `MaterialConfig` validates type-specific required fields:
 - `WEAKLY_COMPRESSIBLE_FLUID` → `density`

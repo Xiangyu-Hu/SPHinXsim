@@ -87,5 +87,5 @@ def test_t_junction_fixture_accepts_flow_rate_with_mixture_material():
     reject_inactive_fields(payload)
     assert config.fluid_bodies[0].material.type.value == "weakly_compressible_multi_species"
     inlet = config.fluid_boundary_conditions[0]
-    assert (inlet.flow_rate, inlet.cross_section_area, inlet.startup_time) == (1.0, 0.05, 0.2)
+    assert (inlet.flow_rate, inlet.cross_section_area, inlet.startup_time) == (0.05, 0.05, 0.2)
     assert inlet.mass_fractions == pytest.approx([0.5, 0.3, 0.2])

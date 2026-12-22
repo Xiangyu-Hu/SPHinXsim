@@ -92,6 +92,9 @@ Design rule:
 - `preview_runtime.py` owns `_ShellPreviewRuntime`: persistent window lifecycle,
   preview refresh, annotation hover interaction, retained particle simulations,
   and live/replayed particle snapshots.
+- A `default` shape has no explicit polygon surface by design. Mark it as
+  implicit rather than unsupported, and do not report its missing surface as a
+  preview failure.
 - The runtime is imported and re-exported by `sphinxsim.cli` for CLI and existing
   callers. Keep runtime lifecycle logic in `preview_runtime.py`; keep rendering
   and scene-population logic in `preview.py`.

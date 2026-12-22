@@ -204,18 +204,10 @@ BaseDynamics<void> &FluidDynamicsBuilder::addDensityRegularization(
                 main_methods, fluid_body));
         }
 
-        auto &average_compression = main_methods.template addReduceDynamics<AverageCompression>(fluid_body);
         auto &initialization_pipeline = sim.getInitializationPipeline();
         initialization_pipeline.insert_hook(
             InitializationHookPoint::AfterInitialCondition, [&]()
-            {
-            density_regularization.exec();
-            Real average_value = average_compression.exec();
-            std::cout << "\n------------------------------------------------------------" << std::endl;
-            std::cout << "FluidDynamicsBuilder::addDensityRegularization : "
-                      << "Initial average compression of FluidBody '" << fluid_body.Name()
-                      << "' is " << average_value << std::endl;
-            std::cout << "------------------------------------------------------------" << std::endl; });
+            { density_regularization.exec(); });
 
         auto &minimum_compression =
             main_methods.template addReduceDynamics<
@@ -231,11 +223,10 @@ BaseDynamics<void> &FluidDynamicsBuilder::addDensityRegularization(
             {
             // Compression is only written by the regularization, which the main
             // initialization step runs later, so compute it here on the initial particles.
-            Real average_value = average_compression.exec();
             auto lower_limit = minimum_compression.exec();
             auto upper_limit = maximum_compression.exec();
-            Real lower_limit_value = lower_limit.first / average_value;
-            Real upper_limit_value = upper_limit.first / average_value;
+            Real lower_limit_value = lower_limit.first;
+            Real upper_limit_value = upper_limit.first;
             if (lower_limit_value < 0.95 || upper_limit_value > 1.05 ||
                 std::isnan(lower_limit.first) || std::isnan(upper_limit.first))
             {

@@ -413,6 +413,17 @@ void GeometrySurfaceExporter::add(Shape &shape, const json &config, const Scalin
     const auto path = surfacePath(name);
     const auto temp = fs::path(path.string() + ".tmp");
     Real scale = scaling.getScalingRef("Length");
+    if (type == "default")
+    {
+#ifdef SPHINXSYS_2D
+        surfaces_[name] = MultiPolygon{};
+#else
+        surfaces_[name] = Surface{};
+#endif
+        representations_[name] = {{"representation", "implicit"}};
+        return;
+    }
+
     bool derived = type == "extrude_shape" || type == "complex_shape";
     if (derived)
         fs::remove(path); // A failed rebuild cannot leave a previous surface readable.

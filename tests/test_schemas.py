@@ -24,6 +24,7 @@ def _submerged_cylinder_data():
     [
         ("pi", math.pi),
         ("pi/2", math.pi / 2),
+        ("pi  / 4.0", math.pi / 4),
         ("-pi/4", -math.pi / 4),
         ("3*pi/4", 3 * math.pi / 4),
         ("π/2", math.pi / 2),

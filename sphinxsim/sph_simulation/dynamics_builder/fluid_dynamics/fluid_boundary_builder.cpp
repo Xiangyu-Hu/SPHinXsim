@@ -197,7 +197,7 @@ void FluidDynamicsBuilder::addBoundaryCondition(
     { // must be oriented box for emitter
         auto &emitter = fluid_body.addBodyPart<OrientedBoxByParticle>(oriented_box);
         auto &emitter_config = *config_manager.emplaceEntity<EmitterConfig>(
-            "EmitterConfig + oriented_box_name");
+            "EmitterConfig" + oriented_box_name);
         auto &inflow_condition = main_methods.addParticleDynamicsGroup();
         inflow_condition.add(&main_methods.template addStateDynamics<
                               EmitterInflowConditionCK, ConstantInflowSpeed>(

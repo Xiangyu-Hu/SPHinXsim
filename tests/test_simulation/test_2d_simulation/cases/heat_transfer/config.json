@@ -131,9 +131,16 @@
       "body_name": "WaterBody",
       "oriented_box": "Inlet",
       "type": "bi_directional",
-      "flow_rate": 0.4,
-      "cross_section_area": 0.4,
-      "startup_time": 0.5
+      "velocity": {
+        "profile": "parabolic",
+        "max_speed": 1.0,
+        "channel_height": 0.4,
+        "relaxation_rate": 1.0,
+        "startup": {
+          "type": "exponential",
+          "time_constant": 0.1
+        }
+      }
     },
     {
       "body_name": "WaterBody",

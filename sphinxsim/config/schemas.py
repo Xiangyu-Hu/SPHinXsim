@@ -1034,7 +1034,7 @@ class VelocityStartupConfig(BaseModel):
 
 class ParabolicVelocityConfig(BaseModel):
     profile: Literal["parabolic"]
-    max_speed: float = Field(allow_inf_nan=False)
+    max_speed: float = Field(gt=0, allow_inf_nan=False)
     channel_height: float = Field(gt=0, allow_inf_nan=False)
     relaxation_rate: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
     startup: VelocityStartupConfig
@@ -1054,7 +1054,7 @@ class FluidBoundaryConditionConfig(BaseModel):
     temperature: Optional[float] = None
     pressure: Optional[float] = None
     velocity: Optional[ParabolicVelocityConfig] = None
-    flow_rate: Optional[float] = None
+    flow_rate: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     cross_section_area: Optional[float] = Field(default=None, gt=0)
     startup_time: Optional[float] = Field(default=None, gt=0)
     mass_fractions: Optional[List[float]] = None

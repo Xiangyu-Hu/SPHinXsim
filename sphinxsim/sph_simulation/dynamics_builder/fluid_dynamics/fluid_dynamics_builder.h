@@ -55,6 +55,10 @@ struct FluidSolverConfig
     bool particle_deletion_{false};
     bool particle_sorting_{false};
     UnsignedInt sort_frequency_{0};
+};
+
+struct EmitterConfig
+{
     bool emitter_on_{false};
 };
 

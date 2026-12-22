@@ -8,7 +8,7 @@
     {
       "value": 1.0,
       "name": "Speed",
-      "hint": "fluid_boundary_conditions[oriented_box=Inlet].velocity.max_speed"
+      "hint": "externally_defined"
     },
     {
       "value": 1.0,
@@ -131,16 +131,9 @@
       "body_name": "WaterBody",
       "oriented_box": "Inlet",
       "type": "bi_directional",
-      "velocity": {
-        "profile": "parabolic",
-        "relaxation_rate": 0.1,
-        "max_speed": 1.0,
-        "channel_height": 0.4,
-        "startup": {
-          "type": "exponential",
-          "time_constant": 0.2
-        }
-      }
+      "flow_rate": 0.4,
+      "cross_section_area": 0.4,
+      "startup_time": 0.5
     },
     {
       "body_name": "WaterBody",
@@ -176,11 +169,29 @@
       ]
     }
   ],
+  "reduced_quantity_recording": [
+    {
+      "name": "InletVelocity",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "Inlet",
+      "quantity": "AverageVecd",
+      "variable": "Velocity"
+    },
+    {
+      "name": "OutletVelocity",
+      "body": "WaterBody",
+      "target": "cell_region",
+      "oriented_box": "Outlet",
+      "quantity": "AverageVecd",
+      "variable": "Velocity"
+    }
+  ],
   "extra_state_recording": [
     {
       "name": "WaterBody",
       "variables": [
-        { "real_type": ["Density", "Pressure"], "int_type": ["BufferIndicator", "Indicator"] }
+        { "real_type": ["Density", "Pressure", "Compression", "CompressionRate"], "int_type": ["BufferIndicator", "Indicator"] }
       ]
     },
     {
@@ -190,9 +201,10 @@
   ],
 
   "solver_parameters": {
-    "end_time": 10.0,
-    "output_interval": 0.1,
+    "end_time": 0.5,
+    "output_interval": 1e-6,
     "screen_interval": 100,
+    "observation_interval": 20,
     "fluid_dynamics": {
       "acoustic_cfl": 0.6,
       "advection_cfl": 0.25,

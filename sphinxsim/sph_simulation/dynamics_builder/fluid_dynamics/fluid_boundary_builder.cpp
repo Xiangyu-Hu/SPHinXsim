@@ -11,6 +11,7 @@
 #include "general_assignment.hpp"
 #include "general_constraint_ck.hpp"
 #include "general_reduce_ck.hpp"
+#include "io_observation.h"
 #include "kernel_correction_ck.hpp"
 #include "material_builder.h"
 #include "near_wall_boundary_ck.hpp"
@@ -171,7 +172,7 @@ void FluidDynamicsBuilder::addBoundaryCondition(
                 auto &contact_relation = sph_system.getRelationByName<
                     Contact<Relation<FluidBody, SolidBody>>>(relation_name);
                 bounding.add(&main_methods.template addInteractionDynamicsOneLevel<
-                                    BoundingFromWallCK>(contact_relation));
+                              BoundingFromWallCK>(contact_relation));
             }
 
             if (!bounding.hasDynamics())
@@ -262,7 +263,7 @@ void FluidDynamicsBuilder::addBoundaryCondition(
 
         auto &oriented_box_by_cell = fluid_body.addBodyPart<OrientedBoxByCell>(oriented_box);
         auto &bi_directional_bd = createBiDirectionBoundary(
-            oriented_box_by_cell, config_manager, main_methods, config);
+            sim, oriented_box_by_cell, main_methods, config);
 
         auto &supplementary_conditions = main_methods.addParticleDynamicsGroup();
         assignSupplementaryConditions(
@@ -376,15 +377,10 @@ void FluidDynamicsBuilder::addBoundaryCondition(
 }
 //=================================================================================================//
 AbstractBidirectionalBoundary &FluidDynamicsBuilder::createBiDirectionBoundary(
-    OrientedBoxByCell &oriented_box_by_cell, EntityManager &config_manager,
+    SPHSimulation &sim, OrientedBoxByCell &oriented_box_by_cell,
     MainMethods &main_methods, const json &config)
 {
-    if (config.contains("pressure") && config.contains("velocity"))
-    {
-        throw std::runtime_error(
-            "Specify either pressure or velocity for a bidirectional boundary.");
-    }
-
+    EntityManager &config_manager = sim.getConfigManager();
     auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
     if (config.contains("pressure"))
     {
@@ -409,7 +405,57 @@ AbstractBidirectionalBoundary &FluidDynamicsBuilder::createBiDirectionBoundary(
 
     if (config.contains("velocity"))
     {
+        StagePipeline<SimulationHookPoint> &simulation_pipeline = sim.getSimulationPipeline();
+        auto &measure_average_pressure = main_methods.addReduceDynamics<
+            BufferAxisAverageCK<Real>>(oriented_box_by_cell, "Pressure");
+
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::PrepareBoundaryCondition, [&]()
+            { measure_average_pressure.exec(); });
+
+        // record the averages as measured for the boundary condition at the latest acoustic step
+        SPHSystem &sph_system = sim.getSPHSystem();
+        SingleVariable<Real> *sv_average_pressure = measure_average_pressure.svSingleVariable();
+        sv_average_pressure->setScalingRef(scaling_config.getScalingRef("Pressure"));
+        auto &average_pressure_recording = *config_manager.emplaceEntity<SingleVariableRecording<Real>>(
+            sv_average_pressure->Name() + "Recording", sph_system, sv_average_pressure);
+
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::Observation, [&]()
+            { average_pressure_recording.writeToFile(); });
+
         return createVelocityBiDirectionBoundary(
+            oriented_box_by_cell, config_manager, main_methods, config);
+    }
+
+    if (config.contains("flow_rate"))
+    {
+        StagePipeline<SimulationHookPoint> &simulation_pipeline = sim.getSimulationPipeline();
+        auto &measure_average_velocity = main_methods.addReduceDynamics<
+            BufferAxisAverageCK<Vecd>>(oriented_box_by_cell, "Velocity");
+        auto &measure_average_pressure = main_methods.addReduceDynamics<
+            BufferAxisAverageCK<Real>>(oriented_box_by_cell, "Pressure");
+
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::PrepareBoundaryCondition, [&]()
+            { measure_average_velocity.exec(); measure_average_pressure.exec(); });
+
+        // record the averages as measured for the boundary condition at the latest acoustic step
+        SPHSystem &sph_system = sim.getSPHSystem();
+        SingleVariable<Real> *sv_average_velocity = measure_average_velocity.svSingleVariable();
+        SingleVariable<Real> *sv_average_pressure = measure_average_pressure.svSingleVariable();
+        sv_average_velocity->setScalingRef(scaling_config.getScalingRef("Velocity"));
+        sv_average_pressure->setScalingRef(scaling_config.getScalingRef("Pressure"));
+        auto &average_velocity_recording = *config_manager.emplaceEntity<SingleVariableRecording<Real>>(
+            sv_average_velocity->Name() + "Recording", sph_system, sv_average_velocity);
+        auto &average_pressure_recording = *config_manager.emplaceEntity<SingleVariableRecording<Real>>(
+            sv_average_pressure->Name() + "Recording", sph_system, sv_average_pressure);
+
+        simulation_pipeline.insert_hook(
+            SimulationHookPoint::Observation, [&]()
+            { average_velocity_recording.writeToFile(); average_pressure_recording.writeToFile(); });
+
+        return createFlowRateBiDirectionBoundary(
             oriented_box_by_cell, config_manager, main_methods, config);
     }
 
@@ -424,11 +470,13 @@ class ParabolicInflowVelocityPrescribed
 
   public:
     ParabolicInflowVelocityPrescribed(
-        BaseParticles *particles,
+        BaseParticles *particles, OrientedBoxByCell &oriented_box_by_cell,
         Real channel_height, Real max_speed, Real startup_time, Real relaxation_rate)
         : BaseCondition(particles),
           channel_height_(channel_height),
           max_speed_(max_speed),
+          sv_buffer_pressure_average_(particles->getSingleVariableByName<Real>(
+              "BufferAxisPressureAverage" + oriented_box_by_cell.PartIDName())),
           startup_time_(startup_time),
           relaxation_rate_(relaxation_rate)
     {
@@ -443,9 +491,16 @@ class ParabolicInflowVelocityPrescribed
             : BaseCondition::ComputingKernel(ex_policy, encloser),
               channel_height_(encloser.channel_height_),
               max_speed_(encloser.max_speed_),
+              buffer_pressure_average_(
+                  encloser.sv_buffer_pressure_average_->DelegatedData(ex_policy)),
               startup_time_(encloser.startup_time_),
               relaxation_rate_(encloser.relaxation_rate_)
         {
+        }
+
+        Real getPressure(const Real &input_pressure, Real time)
+        {
+            return *buffer_pressure_average_;
         }
 
         Real getAxisVelocity(
@@ -470,6 +525,7 @@ class ParabolicInflowVelocityPrescribed
       private:
         Real channel_height_;
         Real max_speed_;
+        Real *buffer_pressure_average_;
         Real startup_time_;
         Real relaxation_rate_;
     };
@@ -477,6 +533,7 @@ class ParabolicInflowVelocityPrescribed
   private:
     Real channel_height_;
     Real max_speed_;
+    SingleVariable<Real> *sv_buffer_pressure_average_;
     Real startup_time_;
     Real relaxation_rate_;
 };
@@ -544,6 +601,144 @@ FluidDynamicsBuilder::createVelocityBiDirectionBoundary(
         oriented_box_by_cell, channel_height, max_speed, startup_time, relaxation_rate);
 
     return boundary;
+}
+//=================================================================================================//
+template <class FluidType>
+class AverageVelocityPrescribed
+    : public VelocityPrescribed<FluidType>
+{
+    using BaseCondition = VelocityPrescribed<FluidType>;
+
+  public:
+    AverageVelocityPrescribed(
+        BaseParticles *particles, OrientedBoxByCell &oriented_box_by_cell,
+        Real target_average_velocity, Real startup_time, Real relaxation_rate)
+        : BaseCondition(particles),
+          target_average_velocity_(target_average_velocity),
+          sv_buffer_axis_velocity_average_(particles->getSingleVariableByName<Real>(
+              "BufferAxisVelocityAverage" + oriented_box_by_cell.PartIDName())),
+          sv_buffer_pressure_average_(particles->getSingleVariableByName<Real>(
+              "BufferAxisPressureAverage" + oriented_box_by_cell.PartIDName())),
+          startup_time_(startup_time),
+          relaxation_rate_(relaxation_rate)
+    {
+    }
+
+    class ComputingKernel : public BaseCondition::ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy>
+        ComputingKernel(const ExecutionPolicy &ex_policy,
+                        AverageVelocityPrescribed &encloser)
+            : BaseCondition::ComputingKernel(ex_policy, encloser),
+              target_average_velocity_(encloser.target_average_velocity_),
+              buffer_axis_velocity_average_(
+                  encloser.sv_buffer_axis_velocity_average_->DelegatedData(ex_policy)),
+              buffer_pressure_average_(
+                  encloser.sv_buffer_pressure_average_->DelegatedData(ex_policy)),
+              startup_time_(encloser.startup_time_),
+              relaxation_rate_(encloser.relaxation_rate_)
+        {
+        }
+
+        Real getPressure(const Real &input_pressure, Real time)
+        {
+            return *buffer_pressure_average_;
+        }
+
+        Real getAxisVelocity(
+            const Vecd &input_position,
+            const Real &input_axis_velocity,
+            Real time)
+        {
+            Real startup_factor =
+                (startup_time_ > Real(0) && time < startup_time_)
+                    ? 0.5 * (1.0 - math::cos(Pi * time / startup_time_))
+                    : Real(1);
+            Real target_average_velocity_startup = target_average_velocity_ * startup_factor;
+            Real difference = (target_average_velocity_startup - *buffer_axis_velocity_average_);
+            Real minimum_increment = target_average_velocity_ * 0.01;
+            return input_axis_velocity +
+                   SGN(difference) * SMAX(ABS(difference * relaxation_rate_), minimum_increment);
+        }
+
+      private:
+        Real target_average_velocity_;
+        Real *buffer_axis_velocity_average_;
+        Real *buffer_pressure_average_;
+        Real startup_time_;
+        Real relaxation_rate_;
+    };
+
+  private:
+    Real target_average_velocity_;
+    SingleVariable<Real> *sv_buffer_axis_velocity_average_;
+    SingleVariable<Real> *sv_buffer_pressure_average_;
+    Real startup_time_;
+    Real relaxation_rate_;
+};
+//=================================================================================================//
+AbstractBidirectionalBoundary &
+FluidDynamicsBuilder::createFlowRateBiDirectionBoundary(
+    OrientedBoxByCell &oriented_box_by_cell,
+    EntityManager &config_manager,
+    MainMethods &main_methods,
+    const json &config)
+{
+    auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
+    SPHBody &sph_body = oriented_box_by_cell.getSPHBody();
+    std::string body_name = sph_body.Name();
+    std::string oriented_box_name = config.at("oriented_box").get<std::string>();
+    Real flow_rate = scaling_config.jsonToReal(config.at("flow_rate"), "VolumetricFlowRate");
+    if (!config.contains("cross_section_area"))
+    {
+        throw std::runtime_error(
+            "FluidDynamicsBuilder::createFlowRateBiDirectionBoundary: flow_rate at OrientedBox '" +
+            oriented_box_name + "' requires cross_section_area.");
+    }
+    Real cross_section_area = scaling_config.jsonToReal(config.at("cross_section_area"), "Area");
+    if (cross_section_area <= Real(0))
+    {
+        throw std::runtime_error(
+            "FluidDynamicsBuilder::createFlowRateBiDirectionBoundary: cross_section_area at OrientedBox '" +
+            oriented_box_name + "' must be positive.");
+    }
+    Real target_average_velocity = flow_rate / cross_section_area;
+    Real startup_time = Real(0);
+    if (config.contains("startup_time"))
+    {
+        startup_time = scaling_config.jsonToReal(config.at("startup_time"), "Time");
+        if (!(startup_time > Real(0)))
+        {
+            throw std::runtime_error(
+                "FluidDynamicsBuilder::createFlowRateBiDirectionBoundary: startup_time at OrientedBox '" +
+                oriented_box_name + "' must be positive.");
+        }
+    }
+
+    if (config_manager.hasEntity<WeaklyCompressibleFluid>(body_name + "WeaklyCompressibleFluid"))
+    {
+        auto &boundary = main_methods.template addGeneralDynamics<
+            BidirectionalBoundaryCK,
+            LinearCorrectionCK,
+            AverageVelocityPrescribed<WeaklyCompressibleFluid>>(
+            oriented_box_by_cell, target_average_velocity, startup_time, 0.001);
+        return boundary;
+    }
+
+    if (sph_body.isMatterMaterial<WeaklyCompressibleMixture>())
+    {
+        auto &boundary = main_methods.template addGeneralDynamics<
+            BidirectionalBoundaryCK,
+            LinearCorrectionCK,
+            AverageVelocityPrescribed<WeaklyCompressibleMixture>>(
+            oriented_box_by_cell, target_average_velocity, startup_time, 0.001);
+        return boundary;
+    }
+
+    throw std::runtime_error(
+        "FluidDynamicsBuilder::createFlowRateBiDirectionBoundary: flow_rate at OrientedBox '" +
+        oriented_box_name + "' requires a weakly compressible fluid or mixture material.");
 }
 //=================================================================================================//
 } // namespace SPH

@@ -1054,6 +1054,9 @@ class FluidBoundaryConditionConfig(BaseModel):
     temperature: Optional[float] = None
     pressure: Optional[float] = None
     velocity: Optional[ParabolicVelocityConfig] = None
+    flow_rate: Optional[float] = None
+    cross_section_area: Optional[float] = Field(default=None, gt=0)
+    startup_time: Optional[float] = Field(default=None, gt=0)
     mass_fractions: Optional[List[float]] = None
     multi_species_phases: Optional[List[MultiSpeciesPhaseBoundaryConfig]] = None
     volume_fractions: Optional[List[float]] = None
@@ -1077,10 +1080,20 @@ class FluidBoundaryConditionConfig(BaseModel):
         if self.type == FluidBoundaryConditionType.EMITTER and self.inflow_speed is None:
             raise ValueError("emitter boundary condition requires inflow_speed")
         if self.type == FluidBoundaryConditionType.BI_DIRECTIONAL:
-            if (self.pressure is None) == (self.velocity is None):
-                raise ValueError("bi_directional boundary condition requires exactly one of pressure or velocity")
+            n_given = (self.pressure is not None) + (self.velocity is not None) + (self.flow_rate is not None)
+            if n_given != 1:
+                raise ValueError(
+                    "bi_directional boundary condition requires exactly one of pressure, velocity or flow_rate"
+                )
         elif self.velocity is not None:
             raise ValueError("velocity is only supported for bi_directional boundary conditions")
+        elif self.flow_rate is not None:
+            raise ValueError("flow_rate is only supported for bi_directional boundary conditions")
+        if self.flow_rate is not None:
+            if self.cross_section_area is None:
+                raise ValueError("flow_rate requires cross_section_area")
+        elif self.cross_section_area is not None or self.startup_time is not None:
+            raise ValueError("cross_section_area and startup_time are only supported together with flow_rate")
         if self.mass_fractions is not None:
             if self.type != FluidBoundaryConditionType.BI_DIRECTIONAL:
                 raise ValueError("mass_fractions are only supported for bi_directional boundary conditions")

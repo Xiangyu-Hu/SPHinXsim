@@ -266,3 +266,25 @@ def test_viewport_legend_gravity_observer_and_domain_follow_theme():
     plotter.remove_legend.assert_called()
     assert plotter.add_point_labels.call_count == 2
 
+
+def test_apply_window_icon_and_menubar_logo():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    qt_core = pytest.importorskip("qtpy.QtCore")
+    qt_widgets = pytest.importorskip("qtpy.QtWidgets")
+
+    app = qt_widgets.QApplication.instance() or qt_widgets.QApplication([])
+    window = qt_widgets.QMainWindow()
+    window.menuBar().addMenu("Simulation")
+    icon = theme_mod.apply_window_icon(window)
+    assert icon is not None
+    assert not icon.isNull()
+    assert not window.windowIcon().isNull()
+    assert not app.windowIcon().isNull()
+
+    assert theme_mod.install_menubar_logo(window, icon, force=True) is True
+    corner = window.menuBar().cornerWidget(qt_core.Qt.Corner.TopLeftCorner)
+    assert corner is not None
+    assert corner.objectName() == "sphinxsim-menubar-logo"
+    assert [a.text() for a in window.menuBar().actions()] == ["Simulation"]
+    window.close()
+

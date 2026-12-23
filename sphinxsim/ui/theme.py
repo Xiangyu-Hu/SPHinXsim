@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import sys
 from typing import Any, Literal, cast
 
@@ -694,6 +695,101 @@ def workbench_sidebar_stylesheet(theme: str | ThemeTokens | None = None) -> str:
         f"QTabBar::tab:selected {{ background: {t.surface}; color: {t.fg}; border-bottom: 2px solid {t.accent}; }}"
         f"QTabBar::tab:hover:!selected {{ background: {t.header_bg}; color: {t.fg_secondary}; }}"
     )
+
+
+def _logo_asset_paths() -> list[Path]:
+    """Return available SPHinXsys logo files ordered from smallest to largest."""
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = (
+        repo_root / "assets" / "images" / "logo-16x16.ico",
+        repo_root / "assets" / "images" / "logo-32x32.ico",
+        repo_root / "assets" / "images" / "logo.png",
+        repo_root / "docs" / "images" / "logo.png",
+    )
+    return [path for path in candidates if path.is_file()]
+
+
+def load_app_icon() -> Any:
+    """Load the multi-resolution SPHinXsys ``QIcon`` from repository assets."""
+    from qtpy import QtGui
+
+    icon = QtGui.QIcon()
+    for path in _logo_asset_paths():
+        added = QtGui.QIcon(str(path))
+        if added.isNull():
+            continue
+        if path.suffix.lower() == ".png":
+            pixmap = QtGui.QPixmap(str(path))
+            if not pixmap.isNull():
+                icon.addPixmap(pixmap)
+                continue
+        for size in added.availableSizes():
+            pixmap = added.pixmap(size)
+            if not pixmap.isNull():
+                icon.addPixmap(pixmap)
+    return icon
+
+
+def install_menubar_logo(window: Any, icon: Any = None, *, force: bool = False) -> bool:
+    """Place the SPHinXsys logo at the left end of *window*'s menu bar.
+
+    Windows displays ``windowIcon`` natively on the left end of the title bar;
+    Linux desktop environments such as GNOME often hide title-bar icons, so a
+    compact top-left corner widget keeps the logo visible in-window.
+    """
+    if window is None or (not force and sys.platform == "win32"):
+        return False
+    menu_bar_fn = getattr(window, "menuBar", None)
+    if not callable(menu_bar_fn):
+        return False
+    try:
+        from qtpy import QtCore, QtWidgets
+
+        menu_bar = menu_bar_fn()
+        if not isinstance(menu_bar, QtWidgets.QMenuBar):
+            return False
+        existing = menu_bar.cornerWidget(QtCore.Qt.Corner.TopLeftCorner)
+        if existing is not None and existing.objectName() == "sphinxsim-menubar-logo":
+            return True
+        resolved_icon = icon if icon is not None else load_app_icon()
+        if resolved_icon is None or resolved_icon.isNull():
+            return False
+        pixmap = resolved_icon.pixmap(18, 18)
+        if pixmap.isNull():
+            return False
+        label = QtWidgets.QLabel(menu_bar)
+        label.setObjectName("sphinxsim-menubar-logo")
+        label.setPixmap(pixmap)
+        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        label.setContentsMargins(8, 0, 6, 0)
+        label.setToolTip("SPHinXsys / SPHinXsim")
+        label.setStyleSheet("QLabel#sphinxsim-menubar-logo { background: transparent; }")
+        menu_bar.setCornerWidget(label, QtCore.Qt.Corner.TopLeftCorner)
+        return True
+    except Exception:
+        return False
+
+
+def apply_window_icon(window: Any) -> Any:
+    """Apply the SPHinXsys icon to *window*, ``QApplication``, and non-Windows menu bar."""
+    if window is None:
+        return None
+    try:
+        from qtpy import QtWidgets
+
+        icon = load_app_icon()
+        if icon.isNull():
+            return None
+        set_icon = getattr(window, "setWindowIcon", None)
+        if callable(set_icon):
+            set_icon(icon)
+        app = QtWidgets.QApplication.instance()
+        if app is not None and hasattr(app, "setWindowIcon"):
+            app.setWindowIcon(icon)
+        install_menubar_logo(window, icon)
+        return icon
+    except Exception:
+        return None
 
 
 def apply_qt_theme(window: Any, theme: str | ThemeTokens | None = None) -> ThemeTokens:

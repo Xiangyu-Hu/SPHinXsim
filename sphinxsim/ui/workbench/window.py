@@ -21,6 +21,7 @@ from sphinxsim.ui.chatbot.application import _chainlit_command, build_chainlit_c
 from sphinxsim.ui.theme import (
     apply_qt_theme,
     apply_viewport_theme,
+    apply_window_icon,
     get_theme,
     get_theme_name,
     normalize_theme,
@@ -130,6 +131,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.chat_loaded = False
         self._closing = False
         self.setWindowTitle("SPHinXsim Workbench")
+        apply_window_icon(self)
         available = self.screen().availableGeometry()
         self.resize(min(1560, int(available.width() * 0.94)), min(1000, int(available.height() * 0.92)))
         self._build_ui()

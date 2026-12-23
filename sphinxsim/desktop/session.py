@@ -272,6 +272,9 @@ def serve(root, entry, reference_file, *, locale="en", theme="dark"):
     )
     runtime.write_config = session.save
     runtime.plotter = BackgroundPlotter(title="SPHinXsim", show=True, window_size=(1400, 900), auto_update=False)
+    from ..ui.theme import apply_window_icon
+
+    apply_window_icon(runtime.plotter.app_window)
     runtime.plotter.app_window.showMaximized()
     runtime._using_background_plotter = True
     runtime._install_json_editor(SimulationConfig.model_validate_json(session.entry.read_text()), config_path=session.entry, with_particles=False)

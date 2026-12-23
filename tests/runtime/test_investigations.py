@@ -1,0 +1,191 @@
+import hashlib
+import json
+import shutil
+import time
+import uuid
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from sphinxsim.desktop.investigations import InvestigationStore
+from sphinxsim.desktop.investigation_ui import InvestigationController
+from sphinxsim.operations import Operations
+from sphinxsim.runtime.jobs import JobStore
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_investigation_run_freezes_case_and_records_job_reference(tmp_path, monkeypatch):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    submission = {}
+
+    def submit(self, entry, **kwargs):
+        submission.update(entry=entry, **kwargs)
+        return {
+            "state": "queued",
+            "reference": {
+                "job_id": "00000000-0000-0000-0000-000000000001",
+                "request_sha256": "a" * 64,
+            },
+        }
+
+    monkeypatch.setattr(JobStore, "submit", submit)
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+
+    frozen_case = store.config_path(investigation["investigation_id"], run["run_id"])
+    assert frozen_case.is_file()
+    frozen_config = json.loads(frozen_case.read_text())
+    mesh_paths = [
+        item["file_name"]
+        for item in frozen_config["geometries"]["shapes"]
+        if item.get("file_name")
+    ]
+    assert mesh_paths and all(path.startswith("assets/") for path in mesh_paths)
+    assert run["frozen_config_sha256"]
+    assert submission["entry"] == run["case_file"]
+    assert submission["expected_project"] == run["project"]
+    assert submission["kind"] == "run"
+    assert json.loads(
+        (store.output_directory(investigation["investigation_id"], run["run_id"]) / "job-reference.json").read_text()
+    )["reference"] == run["reference"]
+    assert store.runs(investigation["investigation_id"], refresh=False) == [run]
+
+    original_config = json.loads((tmp_path / "config.json").read_text())
+    original_config["solver_parameters"]["end_time"] = 99
+    (tmp_path / "config.json").write_text(json.dumps(original_config))
+    assert json.loads(frozen_case.read_text())["solver_parameters"]["end_time"] != 99
+
+    job_id = run["reference"]["job_id"]
+    job_directory = store.jobs.directory / job_id
+    raw_output = job_directory / "solver" / "output"
+    raw_output.mkdir(parents=True)
+    (raw_output / "observer.dat").write_text("run_time Pressure\n0 1\n")
+    original_call = Operations.call
+
+    def operation(self, name, arguments):
+        if name == "job_status":
+            return {"state": "succeeded"}
+        if name == "results_inspect":
+            return {"job": {"id": job_id}, "available": False}
+        return original_call(self, name, arguments)
+
+    monkeypatch.setattr(Operations, "call", operation)
+    archive_path = store.export(
+        investigation["investigation_id"], tmp_path / "run-bundle.zip"
+    )
+    with zipfile.ZipFile(archive_path) as bundle:
+        assert (
+            f"{investigation['investigation_id']}/raw/{run['run_id']}/output/observer.dat"
+            in bundle.namelist()
+        )
+
+
+def test_investigation_export_contains_cases_and_run_metadata(tmp_path, monkeypatch):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Empty study")
+    archive_path = store.export(
+        investigation["investigation_id"], tmp_path / "portable.zip"
+    )
+    with zipfile.ZipFile(archive_path) as bundle:
+        names = set(bundle.namelist())
+    prefix = investigation["investigation_id"]
+    assert f"{prefix}/investigation.json" in names
+    assert f"{prefix}/archive.json" in names
+    assert not list((tmp_path / ".sphinxsim" / "investigations" / prefix).glob("*.tmp"))
+    with pytest.raises(ValueError, match="outside its store"):
+        store.export(
+            investigation["investigation_id"],
+            store._investigation_dir(investigation["investigation_id"]) / "nested.zip",
+        )
+
+
+def test_investigation_controller_publishes_current_status(tmp_path):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    controller = InvestigationController(
+        session=None,
+        store=store,
+    )
+    messages = []
+    controller.status_callback = messages.append
+
+    controller.current_id = investigation["investigation_id"]
+    controller._notify_status()
+
+    assert messages == ["Investigation: Hull sensitivity | 0 runs"]
+
+
+def test_investigation_export_includes_verified_published_assets(tmp_path):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Published results")
+    investigation_id = investigation["investigation_id"]
+    run_id = "run_001"
+    job_id = str(uuid.uuid4())
+    job_directory = store.jobs.directory / job_id
+    result_directory = job_directory / "result"
+    result_directory.mkdir(parents=True)
+
+    request_path = job_directory / "request.json"
+    request_path.write_text("{}")
+    (job_directory / "job.json").write_text(json.dumps({
+        "id": job_id,
+        "kind": "run",
+        "state": "succeeded",
+        "heartbeat": time.time(),
+    }))
+    source = b"verified particle frame"
+    source_hash = hashlib.sha256(source).hexdigest()
+    source_name = f"source-{source_hash}.vtp"
+    (result_directory / source_name).write_bytes(source)
+    positions = b"verified positions"
+    positions_hash = hashlib.sha256(positions).hexdigest()
+    (result_directory / "positions.bin").write_bytes(positions)
+    manifest_name = "manifest-r00000001.json"
+    manifest = {
+        "geometry": [{
+            "source": source_name,
+            "positions": {
+                "file": "positions.bin",
+                "bytes": len(positions),
+                "sha256": positions_hash,
+            },
+        }],
+        "bodies": {},
+    }
+    (result_directory / manifest_name).write_text(json.dumps(manifest))
+    (job_directory / "published.json").write_text(
+        json.dumps({"snapshot": manifest_name})
+    )
+    reference = store.jobs.reference(job_id)
+
+    run_directory = (
+        store._investigation_dir(investigation_id) / "runs" / run_id
+    )
+    run_directory.mkdir()
+    (run_directory / "run.json").write_text(json.dumps({
+        "run_id": run_id,
+        "status": "succeeded",
+        "reference": reference,
+    }))
+    metadata = store.get(investigation_id)
+    metadata["run_ids"].append(run_id)
+    (store._metadata_path(investigation_id)).write_text(json.dumps(metadata))
+
+    archive_path = store.export(investigation_id, tmp_path / "published.zip")
+    with zipfile.ZipFile(archive_path) as bundle:
+        names = set(bundle.namelist())
+        prefix = f"{investigation_id}/results/{run_id}/"
+        assert prefix + manifest_name in names
+        assert prefix + source_name in names
+        assert prefix + "positions.bin" in names
+        assert bundle.read(prefix + source_name) == source
+
+
+def test_investigation_identifiers_are_validated(tmp_path):
+    store = InvestigationStore(tmp_path)
+    with pytest.raises(ValueError, match="Invalid investigation ID"):
+        store.get("../outside")

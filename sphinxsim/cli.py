@@ -490,9 +490,6 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     assert validated_config_path is not None
     try:
-        sim = sph.SPHSimulation(str(validated_config_path))
-        print(f"Preview runtime config written to: {validated_config_path}")
-
         # Preserve the legacy shared root unless an isolated run directory is requested.
         requested_output_dir = getattr(args, "output_dir", None)
         output_dir = (
@@ -501,7 +498,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             else PROJECT_ROOT / ".build-temp" / "test_simulation"
         )
         output_dir.mkdir(exist_ok=True, parents=True)
-        sim.resetOutputRoot(str(output_dir))
+        sim = sph.SPHSimulation(str(validated_config_path), str(output_dir), False)
+        print(f"Preview runtime config written to: {validated_config_path}")
         print(f"📁 Now, the output folder is changed to: {output_dir}")
 
         sim.buildGeometries()
@@ -1308,6 +1306,57 @@ def cmd_shell(args: argparse.Namespace) -> int:
     shell_rl_env: Any = None
     shell_rl_episode = 0
     preview_runtime = _ShellPreviewRuntime()
+    investigation_context: dict[str, Any] = {}
+
+    def _run_shell_investigation_action(action_key: str) -> None:
+        if config_path is None:
+            from qtpy import QtWidgets
+            QtWidgets.QMessageBox.information(
+                preview_runtime.plotter.app_window,
+                "Investigation",
+                "Load a configuration before using investigations.",
+            )
+            return
+
+        from .desktop.investigation_ui import InvestigationController
+        from .desktop.investigations import InvestigationStore
+        from .desktop.session import Session
+
+        config_file = config_path.resolve()
+        workspace_root = _workspace_root_for(config_file, explicit_root)
+        try:
+            relative_entry = config_file.relative_to(workspace_root).as_posix()
+        except ValueError:
+            from qtpy import QtWidgets
+            QtWidgets.QMessageBox.warning(
+                preview_runtime.plotter.app_window,
+                "Investigation",
+                "The active configuration must be inside the selected workspace "
+                "to create an isolated investigation run.",
+            )
+            return
+
+        key = str(workspace_root)
+        controller = investigation_context.get(key)
+        if controller is None:
+            store = InvestigationStore(workspace_root)
+            session = Session(workspace_root, relative_entry, preview_runtime)
+            controller = InvestigationController(session, store)
+            investigation_context[key] = controller
+        elif controller.session.entry != workspace_root / relative_entry:
+            controller.session = Session(workspace_root, relative_entry, preview_runtime)
+        controller.status_callback = lambda message: preview_runtime.set_workspace_status(
+            "investigation", message
+        )
+
+        callbacks = {
+            action_id: callback
+            for action_id, _zh, _en, callback in controller.menu_actions()
+        }
+        callback = callbacks.get(action_key)
+        if callback is None:
+            raise ValueError(f"Unknown Investigation menu action: {action_key}")
+        callback()
 
     def _sync_shell_config(new_path: Path) -> None:
         nonlocal active_output_dir, config_path, shell_sim
@@ -1318,6 +1367,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
         shell_sim = None
 
     preview_runtime._on_config_opened = _sync_shell_config
+    preview_runtime._shell_investigation_action_callback = _run_shell_investigation_action
 
     def _can_open_interactive_workspace() -> bool:
         if not sys.stdin.isatty():

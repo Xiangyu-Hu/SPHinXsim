@@ -827,9 +827,20 @@ def test_desktop_result_keeps_annotation_without_editor_visibility_toggle(
     (result / "manifest.json").write_text(json.dumps({"geometry": [], "bodies": {}}))
     session.reference = {"job_id": "job"}
     session.jobs = SimpleNamespace(
+        root=tmp_path,
         resolve=lambda reference: reference["job_id"],
         job_path=lambda job_id: work,
         results=lambda job_id: {"available": True, "manifest": "manifest.json"},
+    )
+    from sphinxsim.operations import Operations
+
+    monkeypatch.setattr(
+        Operations,
+        "call",
+        lambda self, name, arguments: {
+            "available": True,
+            "manifest": "manifest.json",
+        },
     )
 
     class Actor:
@@ -1394,13 +1405,54 @@ def test_stopping_an_automation_does_not_cancel_jobs_or_prevent_human_editing(ed
     assert json.loads(path.read_text())["geometries"]["global_resolution"]["particle_spacing"] != .08
 
 
+def test_native_run_uses_shared_project_and_submit_operations(editor, monkeypatch):
+    _, _, session, _ = editor
+    from sphinxsim.operations import Operations
+
+    calls = []
+    reference = {
+        "job_id": str(uuid.uuid4()),
+        "request_sha256": "b" * 64,
+    }
+
+    def call(self, name, arguments):
+        calls.append((name, arguments))
+        if name == "project_inspect":
+            return {"entry_file": "config.json", "files": []}
+        return {"state": "queued", "reference": reference}
+
+    monkeypatch.setattr(Operations, "call", call)
+    state = session.status()
+    result = session.handle({
+        "operation": "run",
+        "instance_id": state["instance_id"],
+        "version": state["version"],
+        "expected_hash": state["saved_hash"],
+        "automation_id": "native-human",
+        "submission_id": str(uuid.uuid4()),
+    })
+
+    assert [name for name, _ in calls] == ["project_inspect", "submit"]
+    assert calls[1][1]["kind"] == "run"
+    assert calls[0][1]["config_file"] == "config.json"
+    assert calls[1][1]["project"] == {"entry_file": "config.json", "files": []}
+    assert result["job"]["reference"] == reference
+    assert session.reference == reference
+
+
 def test_translated_native_menus_keep_field_paths_and_trigger_original_actions(editor, tmp_path):
     app, runtime, _, _ = editor
     QtCore.QSettings.setPath(QtCore.QSettings.Format.NativeFormat, QtCore.QSettings.Scope.UserScope, str(tmp_path))
     intents = []
     action = runtime.plotter.app_window.addAction("Particles")
     action.triggered.connect(lambda: intents.append("particles"))
-    adapter = Presentation(runtime, [("particles", "生成粒子", "Particles", action)])
+    adapter = Presentation(
+        runtime,
+        [("particles", "生成粒子", "Particles", action)],
+        investigation_actions=[
+            ("new", "新建调查…", "New investigation…", lambda: intents.append("new")),
+        ],
+    )
     adapter.apply("zh", "light")
     app.processEvents()
     context_actions = runtime._json_editor["context_actions"]
@@ -1408,7 +1460,21 @@ def test_translated_native_menus_keep_field_paths_and_trigger_original_actions(e
     assert context_actions["add"].text() == "添加"
     assert settings_actions["expand"].text() == "展开"
     assert settings_actions["reload"].text() == "重新载入"
-    assert [a.text() for a in runtime.plotter.app_window.menuBar().actions()] == ["文件", "编辑", "视图", "仿真", "帮助"]
+    assert [a.text() for a in runtime.plotter.app_window.menuBar().actions()] == ["仿真", "调查", "帮助"]
+    menus = {
+        obj.objectName(): obj
+        for obj, _, _ in adapter.labels
+        if isinstance(obj, QtWidgets.QMenu)
+    }
+    assert menus["sphinxsim-menu-configuration"].title() == "配置"
+    assert menus["sphinxsim-menu-view"].title() == "视图"
+    assert menus["sphinxsim-menu-investigation"].title() == "调查"
+    investigation_action = menus["sphinxsim-menu-investigation"].actions()[0]
+    assert investigation_action.objectName() == "sphinxsim-action-new"
+    assert investigation_action.isEnabled()
+    investigation_action.trigger()
+    assert intents == ["new"]
+    intents.clear()
     assert not runtime._json_editor["is_dirty"]()
     item = next(item for item in adapter.items() if item.data(0, QtCore.Qt.ItemDataRole.UserRole) == "geometries.global_resolution.particle_spacing")
     assert item.text(0) == "粒子间距 [m]"
@@ -1418,6 +1484,11 @@ def test_translated_native_menus_keep_field_paths_and_trigger_original_actions(e
     QtTest.QTest.mouseClick(menu, QtCore.Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
     assert intents == ["particles"]
     adapter.apply("en", "dark")
+    assert [a.text() for a in runtime.plotter.app_window.menuBar().actions()] == ["Simulation", "Investigation", "Help"]
+    assert menus["sphinxsim-menu-configuration"].title() == "Configuration"
+    assert menus["sphinxsim-menu-view"].title() == "View"
+    assert menus["sphinxsim-menu-investigation"].title() == "Investigation"
+    assert investigation_action.text() == "New investigation…"
     assert context_actions["add"].text() == "Add"
     assert settings_actions["expand"].text() == "Expand"
     assert settings_actions["reload"].text() == "Reload"

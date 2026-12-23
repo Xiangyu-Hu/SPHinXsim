@@ -42,7 +42,13 @@ EDITOR_ACTIONS = {
 
 
 class Presentation(QtCore.QObject):
-    def __init__(self, runtime, simulation_actions):
+    def __init__(
+        self,
+        runtime,
+        simulation_actions,
+        investigation_actions=(),
+        configuration_actions=(),
+    ):
         self.window = runtime.plotter.app_window
         super().__init__(self.window)
         self.runtime = runtime
@@ -89,27 +95,53 @@ class Presentation(QtCore.QObject):
             value.triggered.connect(lambda _checked=False: callback())
             self.labels.append((value, zh, en))
             return value
-        files = menu("file", "文件", "File")
-        action(files, "save", "保存配置", "Save configuration", self.editor["shortcut"].activated.emit)
-        action(files, "reload", "重新载入", "Reload", self.settings_actions["reload"].trigger)
-        action(files, "screenshot", "保存窗口截图…", "Save window screenshot…", self.screenshot)
-        edit = menu("edit", "编辑", "Edit")
-        action(edit, "undo", "撤销", "Undo", self.editor["undo_shortcut"].activated.emit)
-        action(edit, "revert", "恢复", "Revert", self.settings_actions["revert"].trigger)
-        view = menu("view", "视图", "View")
-        view.addAction(self.dock.toggleViewAction())
-        action(view, "fit", "适应模型", "Fit model", runtime.plotter.reset_camera)
-        action(view, "expand", "展开", "Expand", self.settings_actions["expand"].trigger)
-        action(view, "collapse", "折叠", "Collapse", self.settings_actions["collapse"].trigger)
-        advanced = view.addMenu("Native view tools")
-        self.labels.append((advanced, "原生视图工具", "Native view tools"))
-        for original_action in original:
-            advanced.addAction(original_action)
         simulation = menu("simulation", "仿真", "Simulation")
         for key, zh, en, existing in simulation_actions:
             existing.setObjectName("sphinxsim-action-" + key)
             self.labels.append((existing, zh, en))
             simulation.addAction(existing)  # Exactly the durable queue intent QAction.
+
+        configuration = simulation.addMenu("Configuration")
+        configuration.setObjectName("sphinxsim-menu-configuration")
+        self.labels.append((configuration, "配置", "Configuration"))
+        action(configuration, "save", "保存配置", "Save configuration", self.editor["shortcut"].activated.emit)
+        action(configuration, "reload", "重新载入", "Reload", self.settings_actions["reload"].trigger)
+        action(configuration, "undo", "撤销", "Undo", self.editor["undo_shortcut"].activated.emit)
+        action(configuration, "revert", "恢复", "Revert", self.settings_actions["revert"].trigger)
+        if configuration_actions:
+            configuration.addSeparator()
+            for key, zh, en, callback in configuration_actions:
+                action(configuration, key, zh, en, callback)
+
+        view = simulation.addMenu("View")
+        view.setObjectName("sphinxsim-menu-view")
+        self.labels.append((view, "视图", "View"))
+        view.addAction(self.dock.toggleViewAction())
+        action(view, "fit", "适应模型", "Fit model", runtime.plotter.reset_camera)
+        action(view, "expand", "展开", "Expand", self.settings_actions["expand"].trigger)
+        action(view, "collapse", "折叠", "Collapse", self.settings_actions["collapse"].trigger)
+        action(view, "screenshot", "保存窗口截图…", "Save window screenshot…", self.screenshot)
+        advanced = view.addMenu("Native view tools")
+        self.labels.append((advanced, "原生视图工具", "Native view tools"))
+        for original_action in original:
+            advanced.addAction(original_action)
+
+        investigation = menu("investigation", "调查", "Investigation")
+        if investigation_actions:
+            for key, zh, en, callback in investigation_actions:
+                action(investigation, key, zh, en, callback)
+        else:
+            unavailable = investigation.addAction(
+                "Investigation management is not available yet"
+            )
+            unavailable.setObjectName("sphinxsim-action-investigation-unavailable")
+            unavailable.setEnabled(False)
+            self.labels.append((
+                unavailable,
+                "调查管理尚不可用",
+                "Investigation management is not available yet",
+            ))
+
         help_menu = menu("help", "帮助", "Help")
         action(help_menu, "help", "快捷键与版本", "Shortcuts and version", self.help)
         tree = self.editor["tree"]

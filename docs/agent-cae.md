@@ -242,10 +242,10 @@ workspace/
   execution/<workflow-id>/worker.json   # Active/last worker supervision record
   execution/<workflow-id>/preview.log   # Detached preview diagnostics
   execution/<workflow-id>/attempts/<attempt-id>/
-    attempt.json, stdout.log, stderr.log, job-reference.json
+    attempt.json, stdout.log, stderr.log
   store/workflows/<workflow-id>/workflow.json
   store/workflows/<workflow-id>/cases/
-  store/tasks/<task-id>/
+  store/<task-id>/                      # runs/run_001/job-reference.json -> <mcp_root>/.sphinxsim/jobs/<job-id>/
   extractors.json                       # Persisted declarative extractors + fingerprints
   reports/<workflow-id>.json            # Final auditable report
 ```

@@ -33,8 +33,7 @@ def test_circle_primitive_builds_referenced_native_geometry(tmp_path):
     config, _ = check_config(json.loads(source.read_text()))
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
-    builder = core.GeometryBuilder(str(path))
-    builder.resetInOutputRoot(str(tmp_path / "output"))
+    builder = core.GeometryBuilder(str(path), str(tmp_path / "output"))
     builder.buildGeometries()
 
     lower, upper = builder.getShapeBounds()["Cylinder"]
@@ -190,10 +189,9 @@ def test_j2_damage_reaches_the_real_native_material_builder(tmp_path):
     config["solver_parameters"].update(end_time=.02, output_interval=.001)
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
-    simulation = core.SPHSimulation(str(path))
     output = tmp_path / "output"
     output.mkdir()
-    simulation.resetOutputRoot(str(output), True)
+    simulation = core.SPHSimulation(str(path), str(output), True)
     simulation.buildGeometries()
     simulation.generateParticles()
     simulation.buildSimulation()
@@ -229,8 +227,7 @@ def test_native_particle_frames_include_known_scaling_references(tmp_path, scale
     path.write_text(json.dumps(config))
     output = tmp_path / "output"
     output.mkdir()
-    simulation = core.SPHSimulation(str(path))
-    simulation.resetOutputRoot(str(output), True)
+    simulation = core.SPHSimulation(str(path), str(output), True)
     simulation.buildGeometries()
     simulation.generateParticles()
     catalog = ResultCatalog()
@@ -303,8 +300,7 @@ try:
 except ImportError as exc:
     print(exc, file=sys.stderr)
     sys.exit(77)
-simulation = core.SPHSimulation(sys.argv[1])
-simulation.resetOutputRoot(sys.argv[2], True)
+simulation = core.SPHSimulation(sys.argv[1], sys.argv[2], True)
 simulation.buildGeometries()
 simulation.generateParticles()
 simulation.buildSimulation()

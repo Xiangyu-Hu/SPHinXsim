@@ -1011,8 +1011,9 @@ class ConfigVisualizer:
                         else None
                     )
                 else:
-                    builder = sph.GeometryBuilder(str(runtime_config_path))
-                    builder.resetInOutputRoot(str(vtp_output_dir))
+                    builder = sph.GeometryBuilder(
+                        str(runtime_config_path), str(vtp_output_dir)
+                    )
                     builder.buildGeometries()
 
                     try:
@@ -1041,8 +1042,9 @@ class ConfigVisualizer:
                     self._particle_simulation = sim_proxy
                     self._particle_runtime_config_path = runtime_config_path
                 else:
-                    sim = sph.SPHSimulation(str(runtime_config_path))
-                    sim.resetOutputRoot(str(vtp_output_dir))
+                    sim = sph.SPHSimulation(
+                        str(runtime_config_path), str(vtp_output_dir), False
+                    )
                     sim.buildGeometries()
                     sim.generateParticles()
 

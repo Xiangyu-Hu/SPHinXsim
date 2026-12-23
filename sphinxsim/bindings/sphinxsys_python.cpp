@@ -8,6 +8,7 @@
 
 // Include SPHinXsim high-level API headers before pybind11 STL helpers
 #include "geometry_builder.h" // For geometry construction
+#include "io_environment.h"  // For releasing the process-global file logger
 #include "sph_simulation.h"   // High-level user API
 
 // Include pybind11 headers AFTER SPHinXsim headers to avoid type conflicts
@@ -26,14 +27,19 @@ using namespace SPH;
 PYBIND11_MODULE(MODULE_NAME, m)
 {
     m.doc() = "SPHinXsys Python bindings - High-level simulation API";
+    m.def("releaseFileLogger", [] { IO::resetLogger({}, false); },
+          "Release the process-global file logger sink");
 
     // Note: Eigen types (Vec2d/Vec3d) are automatically converted to/from numpy
     // arrays by pybind11/eigen.h, so no manual binding needed for vectors
 
     // Bind the main SPHSimulation class (module_local allows importing 2D and 3D in the same process)
     py::class_<SPHSimulation>(m, "SPHSimulation", py::module_local())
-        .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
-             "Initialize SPHSimulation with path to JSON config file")
+        .def(py::init<const std::filesystem::path &, const std::filesystem::path &, bool>(),
+             py::arg("config_path"),
+             py::arg("output_root"),
+             py::arg("keep_existing") = true,
+             "Initialize SPHSimulation with path to JSON config file and output root")
         .def("resetOutputRoot", &SPHSimulation::resetOutputRoot, py::arg("output_root"), py::arg("keep_existing") = false,
              "Override output/restart/reload root folder. Call before building simulation.")
         .def("buildGeometries", &SPHSimulation::buildGeometries,
@@ -70,8 +76,10 @@ PYBIND11_MODULE(MODULE_NAME, m)
 
     // Bind geometry builder utilities
     py::class_<GeometryBuilder>(m, "GeometryBuilder", py::module_local())
-        .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
-             "Initialize GeometryBuilder with path to JSON config file")
+        .def(py::init<const std::filesystem::path &, const std::filesystem::path &>(),
+             py::arg("config_path"),
+             py::arg("output_root"),
+             "Initialize GeometryBuilder with path to JSON config file and output root")
         .def("resetInOutputRoot", &GeometryBuilder::resetInOutputRoot, py::arg("output_root"),
              "Override output/restart/reload root folder. Call before building geometries.")
         .def("buildGeometries", &GeometryBuilder::buildGeometries,

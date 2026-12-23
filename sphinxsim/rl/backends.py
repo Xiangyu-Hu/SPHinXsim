@@ -76,8 +76,9 @@ class NativeSPHStepBackend:
         payload["log_level"] = "error"
         prep_cfg_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
-        sim = self._sph.SPHSimulation(str(prep_cfg_path))
-        sim.resetOutputRoot(str(self._cached_reload_root), False)
+        sim = self._sph.SPHSimulation(
+            str(prep_cfg_path), str(self._cached_reload_root), False
+        )
         sim.buildGeometries()
         sim.generateParticles(False)
         del sim
@@ -92,6 +93,7 @@ class NativeSPHStepBackend:
         del seed
         self.prepare_once()
         self._sim = None
+        self._sph.releaseFileLogger()
         self._episode_counter += 1
 
         recording = record_output_dir is not None
@@ -121,8 +123,7 @@ class NativeSPHStepBackend:
         cfg_file = ep_root / "episode_config.json"
         cfg_file.write_text(json.dumps(ep_cfg, indent=2), encoding="utf-8")
 
-        sim = self._sph.SPHSimulation(str(cfg_file))
-        sim.resetOutputRoot(str(ep_root), True)
+        sim = self._sph.SPHSimulation(str(cfg_file), str(ep_root), True)
         sim.buildGeometries()
         sim.generateParticles(src_reload.is_dir())
         sim.buildSimulation()
@@ -148,6 +149,7 @@ class NativeSPHStepBackend:
 
     def close(self) -> None:
         self._sim = None
+        self._sph.releaseFileLogger()
 
 
 class DeterministicWaveTankMockBackend:

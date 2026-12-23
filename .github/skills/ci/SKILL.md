@@ -81,6 +81,9 @@ equivalent to the Linux native desktop and screenshot coverage.
   objects, not `str(Path(...))` against POSIX literals: Windows normalizes
   separators differently. Clear relevant environment overrides in discovery
   tests so the intended lookup branch is exercised.
+- On Windows, release native process-global file logger sinks before deleting
+  their output directories; destroying a simulation object alone does not close
+  the logger's file handle.
 - Preserve unrelated platform coverage when editing the workflow, and report
   clearly which jobs and platforms execute the changed tests.
 

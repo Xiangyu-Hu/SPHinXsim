@@ -61,12 +61,14 @@ class TemporaryConfig
 };
 
 inline void runSimulation(const fs::path &config, const fs::path &input_dir,
-                          const fs::path &output_root, bool reset_output)
+                          const fs::path &output_root, bool reset_output,
+                          const std::string &output_subdir = "output")
 {
-    SPH::SPHSimulation sim(config);
-    SPH::IO::getEnvironment().resetInputFolder(input_dir.string(), true);
-    if (reset_output)
-        sim.resetOutputRoot(output_root);
+    SPH::SPHSimulation sim(config, output_root, !reset_output);
+    auto &io = SPH::IO::getEnvironment();
+    io.resetInputFolder(input_dir.string(), true);
+    if (output_subdir != "output")
+        io.resetOutputFolder((output_root / output_subdir).string(), true);
     sim.buildGeometries();
     sim.generateParticles();
     sim.buildSimulation();
@@ -121,12 +123,12 @@ inline void runJsonSimulation(const fs::path &config)
         ASSERT_TRUE(fs::exists(checkpointPath(output_root, restore_step)))
             << "Missing restart checkpoint: " << checkpointPath(output_root, restore_step);
 
-        auto &io = SPH::IO::initEnvironment();
+        auto &io = SPH::IO::initEnvironment(output_root, true);
         io.resetOutputFolder((output_root / "restart_output").string(), true);
         io.resetRestartFolder((output_root / "restart").string(), true);
         io.resetReloadFolder((output_root / "reload").string(), true);
         std::cout << "Running restart simulation from step " << restore_step << ": " << config << std::endl;
-        runSimulation(config, input_dir, output_root, false);
+        runSimulation(config, input_dir, output_root, false, "restart_output");
         return;
     }
 
@@ -141,9 +143,8 @@ inline void runJsonSimulation(const fs::path &config)
 
     restart["restore_step"] = save_interval;
     temporary_config.write(settings);
-    SPH::IO::getEnvironment().resetOutputFolder((output_root / "restart_output").string(), true);
     std::cout << "Running restart simulation from step " << save_interval << ": " << config << std::endl;
-    runSimulation(temporary_config.path(), input_dir, output_root, false);
+    runSimulation(temporary_config.path(), input_dir, output_root, false, "restart_output");
 }
 } // namespace simulation_test
 

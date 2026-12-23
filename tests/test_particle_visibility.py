@@ -792,8 +792,7 @@ def test_native_initialized_particle_colouring_persists_into_replay(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     output = tmp_path / "run"
     output.mkdir()
-    simulation = core.SPHSimulation(str(path))
-    simulation.resetOutputRoot(str(output), True)
+    simulation = core.SPHSimulation(str(path), str(output), True)
     simulation.buildGeometries()
     simulation.generateParticles()
     config = SimulationConfig.model_validate(data)

@@ -124,7 +124,7 @@ TOOLS = {
         "operation": {"enum": ["status", "propose", "observe"]}, "revision": {"type": "string"},
         "configuration": OBJECT, "instruction": {"type": "string"}, "workflow_id": {"type": "string"}}, ["operation"])),
     "desktop": ("Operate the explicitly enabled native application using an observed instance and version. No remote input driver is included.", schema({
-        "operation": {"enum": ["status", "apply", "save", "preview", "particles", "continue", "cancel", "result", "edit", "screenshot", "stop"]},
+        "operation": {"enum": ["status", "apply", "save", "preview", "particles", "run", "render", "continue", "cancel", "result", "edit", "screenshot", "stop"]},
         "instance_id": {"type": "string"}, "version": {"type": "integer", "minimum": 0},
         "configuration": OBJECT, "submission_id": {"type": "string", "format": "uuid"}, "expected_hash": {"type": "string"}, "reference": REFERENCE,
         "automation_id": {"type": "string", "minLength": 1, "maxLength": 128}}, ["operation"])),

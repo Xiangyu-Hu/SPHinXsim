@@ -355,6 +355,84 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._time_series_tabs.setCurrentIndex(current_tab_index)
         self._attach_time_series_tabs(self._time_series_tabs)
 
+    def show_time_series_comparison(self, series_files: Any) -> None:
+        """Display multiple saved runs' series in the persistent full-size tab."""
+        try:
+            from qtpy import QtWidgets
+        except ImportError as exc:
+            from sphinxsim.results import AnalysisError
+            raise AnalysisError(
+                "Interactive time-series plots require the visualization extra and Qt."
+            ) from exc
+
+        if self.plotter is None:
+            try:
+                from pyvistaqt import BackgroundPlotter
+            except ImportError as exc:
+                from sphinxsim.results import AnalysisError
+                raise AnalysisError(
+                    "Interactive time-series plots require pyvistaqt; install sphinxsim[visualization]."
+                ) from exc
+            self._create_workspace_plotter(BackgroundPlotter)
+        if not self._using_background_plotter:
+            from sphinxsim.results import AnalysisError
+            raise AnalysisError(
+                "Interactive time-series plots require the Qt-backed persistent preview."
+            )
+
+        app_window = getattr(self.plotter, "app_window", None)
+        if not isinstance(app_window, QtWidgets.QMainWindow):
+            from sphinxsim.results import AnalysisError
+            raise AnalysisError("The persistent preview window cannot host a time-series tab.")
+
+        from sphinxsim.visualization.time_series import show_time_series_tab
+
+        self._time_series_tabs = show_time_series_tab(
+            app_window,
+            series_files,
+            self._time_series_tabs,
+            toolbar_before=getattr(self.plotter, "default_camera_tool_bar", None),
+            tab_title="Time Series Comparison",
+        )
+        self._attach_time_series_tabs(self._time_series_tabs)
+
+    def replay_saved_run(self, config_path: str | Path, output_dir: str | Path) -> int:
+        """Load and play snapshots from one completed, isolated investigation run."""
+        from sphinxsim.visualization.preview import _body_colour, proxy_observer_names
+
+        config_path = Path(config_path).resolve(strict=True)
+        output_dir = Path(output_dir).resolve(strict=True)
+        config = SimulationConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+        body_names = {
+            body.name
+            for body in (
+                *config.fluid_bodies,
+                *config.solid_bodies,
+                *config.continuum_bodies,
+            )
+        }
+        proxy_names = proxy_observer_names(config)
+        names = body_names | proxy_names
+        if not names:
+            raise ValueError("The selected configuration defines no particle bodies.")
+        if not any(output_dir.glob("*.vtp")):
+            raise ValueError("The selected run has no saved VTP frames to animate.")
+
+        self._stop_live_refresh()
+        self._animation_output_dir = output_dir
+        self._animation_particle_body_names = names
+        self._animation_proxy_body_names = set(proxy_names)
+        self._animation_particle_colours = {
+            name: _body_colour(name, config) for name in names
+        }
+        self._animation_config = config
+        self._animation_config_path = config_path
+        self._animation_run_completed = True
+        self._animation_run_succeeded = True
+        self._last_config = config
+        self._last_config_path = config_path
+        return self.replay_animation()
+
     def _remove_time_series_tab(self) -> None:
         tabs = self._time_series_tabs
         if tabs is None:
@@ -364,7 +442,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             (
                 index
                 for index in range(tabs.count())
-                if tabs.tabText(index) == "Time Series"
+                if tabs.tabText(index) in ("Time Series", "Time Series Comparison")
             ),
             -1,
         )

@@ -38,6 +38,7 @@ def show_time_series_tab(
     series_files: Sequence[TimeSeriesFile],
     tabs: Any | None = None,
     toolbar_before: Any | None = None,
+    tab_title: str = "Time Series",
 ) -> Any:
     """Create or refresh a full-size time-series tab beside the spatial preview."""
     try:
@@ -112,15 +113,23 @@ def show_time_series_tab(
         else:
             parent.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
         layout.addWidget(canvas, 1)
-        tabs.addTab(container, "Time Series")
+        tabs.addTab(container, tab_title)
         tabs._sphinxsim_figure = figure
         tabs._sphinxsim_canvas = canvas
         tabs._sphinxsim_toolbar = toolbar
     else:
         figure = tabs._sphinxsim_figure
         canvas = tabs._sphinxsim_canvas
+        for index in range(tabs.count()):
+            if tabs.tabText(index) in ("Time Series", "Time Series Comparison"):
+                tabs.setTabText(index, tab_title)
+                break
 
     draw_dat_series(figure, series_files)
     canvas.draw_idle()
-    tabs.setCurrentIndex(1)
+    tab_index = next(
+        (index for index in range(tabs.count()) if tabs.tabText(index) == tab_title),
+        0,
+    )
+    tabs.setCurrentIndex(tab_index)
     return tabs

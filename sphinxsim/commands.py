@@ -236,7 +236,7 @@ def register(subparsers):
     serve.add_argument("--locale", choices=("en", "zh"), default="en")
     serve.add_argument("--theme", choices=("light", "dark"), default="dark")
     structured(serve)
-    for name in ("status", "apply", "save", "preview", "particles", "continue", "cancel", "result", "edit", "screenshot", "stop"):
+    for name in ("status", "apply", "save", "preview", "particles", "run", "render", "continue", "cancel", "result", "edit", "screenshot", "stop"):
         parser = actions.add_parser(name)
         parser.add_argument("request_file")
         parser.add_argument("--desktop-reference", required=True)

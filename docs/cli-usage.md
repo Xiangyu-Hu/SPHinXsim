@@ -137,10 +137,21 @@ See [Visualization & Cycles](visualization.md) for full GUI and rendering detail
 | --- | --- |
 | `sphinxsim workbench [FILE] [--workspace DIR]` | Launch the desktop PySide6 window (PyVista Preview + JSON Editor + Chainlit Chat). See [AI Workbench](workbench.md). |
 | `sphinxsim desktop serve FILE --reference-file REF [--locale {en,zh}] [--theme {light,dark}]` | Start the authenticated loopback native desktop server for external automation. |
-| `sphinxsim desktop <status\|apply\|save\|preview\|particles\|continue\|cancel\|result\|edit\|screenshot\|stop> REQ --desktop-reference REF [--json]` | Send an observed-version command to a running native desktop instance. |
+| `sphinxsim desktop <status\|apply\|save\|preview\|particles\|run\|render\|continue\|cancel\|result\|edit\|screenshot\|stop> REQ --desktop-reference REF [--json]` | Send an observed-version command to a running native desktop instance. |
 | `sphinxsim mcp --root DIR [--desktop-reference REF]` | Run the official stdio MCP server over `sphinxsim.operations.TOOLS`. See [MCP Server & Tool Reference](mcp.md). |
 | `sphinxsim agent [--workspace DIR] <start\|status\|approve\|resume\|cancel\|report\|promote\|events\|execution\|results\|extractor> ...` | Manage durable AgentCAE calibration, optimization, sweep, and RL workflows. See [AgentCAE](agent-cae.md). |
 | `sphinxsim rl <check-env\|rollout> ...` | Validate `GymEnvSpec` contracts (`check-env`) and replay promoted RL policy bundles (`rollout`). See [Gymnasium RL Workflows](agent-rl.md). |
+
+The native desktop window has three top-level menus: **Simulation**, **Investigation**,
+and **Help**. **Simulation** contains Preview, Run Simulation, Render, particle
+generation/continuation, configuration actions, and view controls. **Investigation**
+provides New/Open, adding the saved current case as an isolated run, run status and
+selection, result comparison, animation, time-series comparison, and ZIP export.
+Investigation data is stored in `.sphinxsim/investigations/` beneath the desktop
+workspace; each run freezes its case and submits through the shared job operations.
+The export contains frozen cases, run records, solver output, and available
+verified published results so it can be inspected without access to the original
+workspace.
 
 ---
 

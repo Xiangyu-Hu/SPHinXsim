@@ -5385,6 +5385,40 @@ def test_time_series_refresh_keeps_figure_sized_to_preview_canvas(monkeypatch):
     window.close()
 
 
+def test_time_series_comparison_uses_and_restores_the_shared_full_size_tab(monkeypatch):
+    pytest.importorskip("qtpy")
+    pytest.importorskip("matplotlib")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+
+    from qtpy import QtWidgets
+    from sphinxsim.results import TimeSeriesFile
+    from sphinxsim.visualization.time_series import (
+        create_preview_tabs,
+        show_time_series_tab,
+    )
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QMainWindow()
+    tabs = create_preview_tabs(window)
+    tabs.addTab(QtWidgets.QWidget(), "3D Preview")
+    window.setCentralWidget(tabs)
+    comparison = TimeSeriesFile(
+        "run_001 / Observer.dat",
+        [0.0, 1.0],
+        [("Pressure", [1.0, 2.0])],
+    )
+    show_time_series_tab(
+        window,
+        [comparison],
+        tabs,
+        tab_title="Time Series Comparison",
+    )
+    assert tabs.tabText(1) == "Time Series Comparison"
+    show_time_series_tab(window, [comparison], tabs)
+    assert tabs.tabText(1) == "Time Series"
+    window.close()
+
+
 def test_shell_runtime_can_add_time_series_tab_without_activating_it(
     tmp_path, monkeypatch
 ):

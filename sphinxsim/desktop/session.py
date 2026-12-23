@@ -107,7 +107,11 @@ class Session:
             if operation == "result":
                 if editor["is_dirty"]():
                     raise ValueError("Unsaved edits are preserved; save before opening historical results")
-                if not self.jobs.results(job_id).get("available"):
+                from ..operations import Operations
+                publication = Operations(self.jobs.root).call(
+                    "results_inspect", {"reference": reference}
+                )
+                if not publication.get("available"):
                     raise ValueError("No verified output is available for this job")
                 self.reference, self.manifest, self.read_only = reference, None, True
                 self.version += 1
@@ -135,14 +139,30 @@ class Session:
             self.save(self.entry, model)
             editor["refresh"](model, self.entry, False)
             return self.status()
-        if operation in ("preview", "particles"):
+        if operation == "render":
+            if self.reference is None:
+                raise ValueError("No simulation result is selected for rendering")
+            return self.handle({
+                **command,
+                "operation": "result",
+                "reference": self.reference,
+            })
+        if operation in ("preview", "particles", "run"):
             if self.read_only or command.get("expected_hash") != state["saved_hash"]:
                 raise ValueError("Configuration changed or is read-only")
             if not command.get("submission_id"):
                 raise ValueError("Provide a submission_id UUID to make retries idempotent")
             relative = self.entry.relative_to(self.jobs.root).as_posix()
-            project = self.jobs.inspect_project(relative)
-            job = self.jobs.submit(relative, expected_project=project, submission_id=command["submission_id"], kind="geometry" if operation == "preview" else "particles")
+            from ..operations import Operations
+            operations = Operations(self.jobs.root)
+            project = operations.call("project_inspect", {"config_file": relative})
+            kind = {"preview": "geometry", "particles": "particles", "run": "run"}[operation]
+            job = operations.call("submit", {
+                "config_file": relative,
+                "project": project,
+                "submission_id": command["submission_id"],
+                "kind": kind,
+            })
             self.reference = job["reference"]
             self.manifest = None
             self.version += 1
@@ -157,7 +177,10 @@ class Session:
         pointer = self.jobs.job_path(job_id) / "published.json"
         if not pointer.exists() or json.loads(pointer.read_text()).get("snapshot") == self.manifest:
             return
-        result = self.jobs.results(job_id)
+        from ..operations import Operations
+        result = Operations(self.jobs.root).call(
+            "results_inspect", {"reference": self.reference}
+        )
         if not result.get("available") or self.manifest == result["manifest"]:
             return
         import numpy as np
@@ -226,6 +249,8 @@ def serve(root, entry, reference_file, *, locale="en", theme="dark"):
     from pyvistaqt import BackgroundPlotter
     from ..cli import _ShellPreviewRuntime
     from ..config.schemas import SimulationConfig
+    from .investigations import InvestigationStore
+    from .investigation_ui import InvestigationController
 
     class AdmittedConfig(SimulationConfig):
         @model_validator(mode="before")
@@ -239,6 +264,12 @@ def serve(root, entry, reference_file, *, locale="en", theme="dark"):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     runtime = _ShellPreviewRuntime(config_type=AdmittedConfig)
     session = Session(root, entry, runtime)
+    investigation_store = InvestigationStore(root)
+    investigation_controller = InvestigationController(
+        session,
+        investigation_store,
+        locale=locale,
+    )
     runtime.write_config = session.save
     runtime.plotter = BackgroundPlotter(title="SPHinXsim", show=True, window_size=(1400, 900), auto_update=False)
     runtime.plotter.app_window.showMaximized()
@@ -311,19 +342,64 @@ def serve(root, entry, reference_file, *, locale="en", theme="dark"):
 
     toolbar = runtime.plotter.app_window.addToolBar("Simulation")
     actions = []
-    for operation in ("preview", "particles", "continue", "cancel"):
+    for operation in ("preview", "run", "render", "particles", "continue", "cancel"):
         def trigger(_checked=False, action=operation):
             state = session.status()
             try:
-                session.handle({"operation": action, "instance_id": state["instance_id"], "version": state["version"],
-                    "expected_hash": state["saved_hash"], "reference": session.reference, "automation_id": "native-human", "submission_id": str(uuid.uuid4())})
+                result = session.handle({
+                    "operation": action,
+                    "instance_id": state["instance_id"],
+                    "version": state["version"],
+                    "expected_hash": state["saved_hash"],
+                    "reference": session.reference,
+                    "automation_id": "native-human",
+                    "submission_id": str(uuid.uuid4()),
+                })
+                if action == "render":
+                    session.refresh_result()
+                elif action == "run":
+                    job = result["job"]
+                    runtime._json_editor["status"].setText(
+                        f"Run submitted: {job['id']} • {job['state']}"
+                    )
             except Exception as exc:
                 runtime._json_editor["status"].setText(str(exc))
         action = toolbar.addAction(operation.title())
         action.triggered.connect(trigger)
-        actions.append((operation, {"preview": "刷新预览", "particles": "生成粒子", "continue": "继续仿真", "cancel": "取消计算"}[operation], operation.title(), action))
+        actions.append((operation, {
+            "preview": "预览",
+            "run": "运行仿真",
+            "render": "渲染结果",
+            "particles": "生成粒子",
+            "continue": "继续仿真",
+            "cancel": "取消计算",
+        }[operation], {
+            "preview": "Preview",
+            "run": "Run Simulation",
+            "render": "Render",
+            "particles": "Generate Particles",
+            "continue": "Continue Simulation",
+            "cancel": "Cancel",
+        }[operation], action))
     from .presentation import Presentation
-    presentation = Presentation(runtime, actions)
+    def return_to_case():
+        state = session.status()
+        session.handle({
+            "operation": "edit",
+            "instance_id": state["instance_id"],
+            "version": state["version"],
+            "expected_hash": state["saved_hash"],
+            "automation_id": "native-human",
+        })
+
+    presentation = Presentation(
+        runtime,
+        actions,
+        investigation_actions=investigation_controller.menu_actions(),
+        configuration_actions=[
+            ("edit-current-case", "返回当前配置", "Return to current configuration", return_to_case),
+        ],
+    )
     presentation.apply(locale, theme)
     for _, _, _, action in actions:
         toolbar.removeAction(action)

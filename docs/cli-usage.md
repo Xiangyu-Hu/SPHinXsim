@@ -159,7 +159,10 @@ Investigation actions after loading a config with `sphinxsim shell FILE` or the
 the config must be inside the selected workspace (the current directory by
 default, or the directory passed with `--root`). Investigation data is stored in
 `.sphinxsim/investigations/` beneath that workspace. Each run freezes its case and
-submits through the shared job operations. The export contains frozen cases, run
+submits through the shared job operations unless a successful tracked run with an
+exactly matching project snapshot and verified results already exists, in which
+case the investigation reuses its job reference. Reusing an existing result does
+not move or delete the original job. The export contains frozen cases, run
 records, solver output, and available verified published results so it can be
 inspected without access to the original workspace.
 The shell workspace's bottom status bar keeps a one-line summary of the loaded

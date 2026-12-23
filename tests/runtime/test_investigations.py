@@ -16,6 +16,28 @@ from sphinxsim.runtime.jobs import JobStore
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+def _write_completed_job(store, project):
+    job_id = str(uuid.uuid4())
+    directory = store.jobs.directory / job_id
+    directory.mkdir()
+    (directory / "request.json").write_text(json.dumps({
+        "version": 1,
+        "kind": "run",
+        "attempt": job_id,
+        "project": project,
+    }))
+    (directory / "job.json").write_text(json.dumps({
+        "version": 1,
+        "id": job_id,
+        "kind": "run",
+        "state": "succeeded",
+        "created_at": time.time(),
+        "heartbeat": time.time(),
+        "wall_seconds": 3600,
+    }))
+    return job_id
+
+
 def test_investigation_run_freezes_case_and_records_job_reference(tmp_path, monkeypatch):
     shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
     shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
@@ -82,6 +104,97 @@ def test_investigation_run_freezes_case_and_records_job_reference(tmp_path, monk
             f"{investigation['investigation_id']}/raw/{run['run_id']}/output/observer.dat"
             in bundle.namelist()
         )
+
+
+@pytest.mark.parametrize("already_frozen", [False, True])
+def test_investigation_reuses_matching_verified_completed_job(
+    tmp_path, monkeypatch, already_frozen
+):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    if already_frozen:
+        store._operation(
+            "case_prepare",
+            {"config_file": "config.json", "output": "candidate/case.json"},
+        )
+        matching_project = store.jobs.inspect_project("candidate/case.json")
+    else:
+        matching_project = store.jobs.inspect_project("config.json")
+    job_id = _write_completed_job(store, matching_project)
+    reused_reference = store.jobs.reference(job_id)
+    inspected = []
+
+    def results(self, candidate_id):
+        inspected.append(candidate_id)
+        return {
+            "available": True,
+            "job": {"id": candidate_id, "kind": "run", "state": "succeeded"},
+        }
+
+    def unexpected_submit(*_args, **_kwargs):
+        raise AssertionError("A matching completed job should be reused")
+
+    monkeypatch.setattr(JobStore, "results", results)
+    monkeypatch.setattr(JobStore, "submit", unexpected_submit)
+
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+
+    assert run["status"] == "succeeded"
+    assert run["reference"] == reused_reference
+    assert run["reused_from_job"] == job_id
+    assert inspected == [job_id]
+    assert json.loads(
+        (store.output_directory(investigation["investigation_id"], run["run_id"]) / "job-reference.json").read_text()
+    )["reference"] == reused_reference
+
+
+@pytest.mark.parametrize(
+    ("project_matches", "results_available"),
+    [(False, True), (True, False)],
+)
+def test_investigation_submits_when_no_matching_verified_result_exists(
+    tmp_path, monkeypatch, project_matches, results_available
+):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    source_project = store.jobs.inspect_project("config.json")
+    candidate_project = (
+        source_project
+        if project_matches
+        else {**source_project, "entry_file": "different.json"}
+    )
+    job_id = _write_completed_job(store, candidate_project)
+    inspected = []
+    submitted = []
+    new_reference = {
+        "job_id": str(uuid.uuid4()),
+        "request_sha256": "b" * 64,
+    }
+
+    def results(self, candidate_id):
+        inspected.append(candidate_id)
+        return {
+            "available": results_available,
+            "job": {"id": candidate_id, "kind": "run", "state": "succeeded"},
+        }
+
+    def submit(self, entry, **kwargs):
+        submitted.append((entry, kwargs))
+        return {"state": "queued", "reference": new_reference}
+
+    monkeypatch.setattr(JobStore, "results", results)
+    monkeypatch.setattr(JobStore, "submit", submit)
+
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+
+    assert run["status"] == "queued"
+    assert run["reference"] == new_reference
+    assert len(submitted) == 1
+    assert inspected == ([job_id] if project_matches else [])
 
 
 def test_investigation_export_contains_cases_and_run_metadata(tmp_path, monkeypatch):

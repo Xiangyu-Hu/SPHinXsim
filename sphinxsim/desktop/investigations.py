@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import uuid
@@ -14,6 +15,7 @@ from ..runtime.export_vtp import atomic_json, hash_file
 from ..runtime.jobs import JobStore
 
 _RUN_ID = re.compile(r"run_[0-9]{3,}")
+_LOGGER = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -148,6 +150,9 @@ class InvestigationStore:
         else:
             source = self.jobs.path(str(candidate))
         source_relative = source.relative_to(self.root).as_posix()
+        source_project = self._operation(
+            "project_inspect", {"config_file": source_relative}
+        )
         run_number = max(
             (int(run_id[4:]) for run_id in metadata["run_ids"]),
             default=0,
@@ -164,7 +169,14 @@ class InvestigationStore:
         )
         frozen_hash = hash_file(case_path)
         project = self._operation("project_inspect", {"config_file": case_relative})
-        submission_id = str(uuid.uuid4())
+        reused_reference = self._find_matching_completed_run(
+            source_project, project
+        )
+        submission_id = (
+            reused_reference["job_id"]
+            if reused_reference is not None
+            else str(uuid.uuid4())
+        )
         run = {
             "version": 1,
             "investigation_id": investigation_id,
@@ -179,33 +191,96 @@ class InvestigationStore:
             "project": project,
             "submission_id": submission_id,
         }
+        if reused_reference is not None:
+            run.update(
+                status="succeeded",
+                reference=reused_reference,
+                reused_from_job=reused_reference["job_id"],
+            )
         atomic_json(run_directory / "run.json", run)
         metadata["run_ids"].append(run_id)
         metadata["updated_at"] = _now()
         atomic_json(self._metadata_path(investigation_id), metadata)
-        try:
-            submitted = self._operation("submit", {
-                "config_file": case_relative,
-                "project": project,
-                "submission_id": submission_id,
-                "kind": "run",
-            })
-        except Exception as exc:
-            run.update(status="failed", error=str(exc)[:1000], updated_at=_now())
-            atomic_json(run_directory / "run.json", run)
-            raise
+        if reused_reference is None:
+            try:
+                submitted = self._operation("submit", {
+                    "config_file": case_relative,
+                    "project": project,
+                    "submission_id": submission_id,
+                    "kind": "run",
+                })
+            except Exception as exc:
+                run.update(status="failed", error=str(exc)[:1000], updated_at=_now())
+                atomic_json(run_directory / "run.json", run)
+                raise
 
-        run.update(
-            status=submitted["state"],
-            reference=submitted["reference"],
-            updated_at=_now(),
-        )
+            run.update(
+                status=submitted["state"],
+                reference=submitted["reference"],
+                updated_at=_now(),
+            )
+            reference = submitted["reference"]
+        else:
+            reference = reused_reference
         atomic_json(run_directory / "run.json", run)
         atomic_json(
             run_directory / "job-reference.json",
-            {"workspace": str(self.root), "reference": submitted["reference"]},
+            {"workspace": str(self.root), "reference": reference},
         )
         return run
+
+    def _find_matching_completed_run(
+        self, *project_snapshots: dict
+    ) -> dict | None:
+        candidates = []
+        for directory in self.jobs.directory.iterdir():
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            try:
+                job_id = str(uuid.UUID(directory.name))
+            except ValueError:
+                continue
+            if job_id != directory.name:
+                continue
+
+            request_path = directory / "request.json"
+            state_path = directory / "job.json"
+            if (
+                request_path.is_symlink()
+                or state_path.is_symlink()
+                or not request_path.is_file()
+                or not state_path.is_file()
+            ):
+                continue
+            request = self._read_json(request_path)
+            if (
+                request.get("kind") != "run"
+                or request.get("project") not in project_snapshots
+            ):
+                continue
+            state = self.jobs.status(job_id)
+            if state.get("kind") != "run" or state.get("state") != "succeeded":
+                continue
+            candidates.append((float(state.get("created_at", 0)), job_id))
+
+        for _, job_id in sorted(candidates, reverse=True):
+            try:
+                publication = self.jobs.results(job_id)
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                _LOGGER.warning(
+                    "Could not verify completed matching job %s for investigation reuse: %s",
+                    job_id,
+                    exc,
+                )
+                continue
+            published_job = publication.get("job", {})
+            if (
+                publication.get("available")
+                and published_job.get("kind") == "run"
+                and published_job.get("state") == "succeeded"
+            ):
+                return self.jobs.reference(job_id)
+        return None
 
     def config_path(self, investigation_id: str, run_id: str) -> Path:
         run = self.get_run(investigation_id, run_id)

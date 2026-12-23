@@ -155,8 +155,13 @@ run, run status and selection, result comparison, animation, time-series
 comparison, and ZIP export. In **Manage runs**, selecting **Overlay matching
 variables on shared axes** before **Time series** overlays same-named variables
 from the selected runs; leave it unchecked for separate per-file plots. In the
-interactive shell, **Return to current configuration** restores the editable
-case after viewing a frozen run. Use
+run list, **Rename / alias** changes a run's display name in the run list,
+comparisons, time-series legends, and archive manifest while preserving its ID.
+**Delete selected** removes finished runs' frozen cases and investigation-local
+results while retaining shared job data. Active runs must finish before
+deletion; return to the current configuration first if viewing a historical
+result. In the interactive shell, **Return to current
+configuration** restores the editable case after viewing a frozen run. Use
 Investigation actions after loading a config with `sphinxsim shell FILE` or the
 `load FILE` command;
 the config must be inside the selected workspace (the current directory by

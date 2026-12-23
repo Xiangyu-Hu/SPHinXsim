@@ -26,11 +26,19 @@ class InvestigationController:
         summary = f"Investigation: {metadata['name']} | {len(runs)} runs"
         if runs:
             latest = runs[-1]
-            summary += f" | latest: {latest['run_id']} {latest['status']}"
+            summary += (
+                f" | latest: {self._run_display_name(latest)} {latest['status']}"
+            )
         self.status_callback(summary)
 
     def _text(self, english: str, chinese: str) -> str:
         return chinese if self.locale == "zh" else english
+
+    @staticmethod
+    def _run_display_name(run: dict) -> str:
+        run_id = run["run_id"]
+        label = run.get("label") or run_id
+        return f"{label} ({run_id})" if label != run_id else run_id
 
     def menu_actions(self, *, include_return_to_case: bool = False):
         actions = [
@@ -190,6 +198,19 @@ class InvestigationController:
         table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(table)
+        run_actions = QtWidgets.QHBoxLayout()
+        rename_button = QtWidgets.QPushButton(
+            self._text("Rename / alias", "重命名 / 别名"),
+            dialog,
+        )
+        delete_button = QtWidgets.QPushButton(
+            self._text("Delete selected", "删除所选运行"),
+            dialog,
+        )
+        run_actions.addWidget(rename_button)
+        run_actions.addWidget(delete_button)
+        run_actions.addStretch(1)
+        layout.addLayout(run_actions)
         overlay_series = QtWidgets.QCheckBox(
             self._text(
                 "Overlay matching variables on shared axes",
@@ -205,7 +226,7 @@ class InvestigationController:
             table.setRowCount(len(runs))
             for row, run in enumerate(runs):
                 values = (
-                    run["run_id"],
+                    self._run_display_name(run),
                     run["status"],
                     run.get("frozen_config_sha256", ""),
                     run["created_at"],
@@ -220,14 +241,26 @@ class InvestigationController:
             rows = sorted({index.row() for index in table.selectionModel().selectedRows()})
             return [table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole) for row in rows]
 
-        def execute(action: str):
+        def execute(action: str, value: str | None = None):
             ids = selected_runs()
             try:
                 if action in ("show", "animate") and len(ids) != 1:
                     raise ValueError("Select exactly one run.")
                 if action in ("compare", "series") and len(ids) < 2:
                     raise ValueError("Select at least two runs.")
-                if action == "show":
+                if action == "rename":
+                    if len(ids) != 1:
+                        raise ValueError("Select exactly one run to rename.")
+                    if value is None:
+                        raise ValueError("Enter a run alias.")
+                    self.store.rename_run(investigation_id, ids[0], value)
+                    refresh()
+                elif action == "delete":
+                    if not ids:
+                        raise ValueError("Select at least one run to delete.")
+                    self.store.remove_runs(investigation_id, ids)
+                    refresh()
+                elif action == "show":
                     self.show_run(investigation_id, ids[0])
                 elif action == "animate":
                     self.animate_run(investigation_id, ids[0])
@@ -242,6 +275,78 @@ class InvestigationController:
             except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 self._message("Investigation", str(exc), error=True)
 
+        def rename_selected():
+            ids = selected_runs()
+            if len(ids) != 1:
+                self._message(
+                    self._text("Investigation", "调查"),
+                    self._text(
+                        "Select exactly one run to rename.",
+                        "请选择一个运行进行重命名。",
+                    ),
+                    error=True,
+                )
+                return
+            try:
+                run = self.store.get_run(investigation_id, ids[0])
+                label, accepted = QtWidgets.QInputDialog.getText(
+                    dialog,
+                    self._text("Rename run", "重命名运行"),
+                    self._text("Run alias:", "运行别名："),
+                    text=run.get("label", run["run_id"]),
+                )
+                if accepted:
+                    execute("rename", label)
+            except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                self._message("Investigation", str(exc), error=True)
+
+        def delete_selected():
+            ids = selected_runs()
+            if not ids:
+                self._message(
+                    self._text("Investigation", "调查"),
+                    self._text(
+                        "Select at least one run to delete.",
+                        "请至少选择一个运行进行删除。",
+                    ),
+                    error=True,
+                )
+                return
+            try:
+                if self.session.status()["read_only"]:
+                    raise ValueError(
+                        "Return to the current configuration before deleting runs."
+                    )
+                names = [
+                    self._run_display_name(self.store.get_run(investigation_id, run_id))
+                    for run_id in ids
+                ]
+            except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                self._message("Investigation", str(exc), error=True)
+                return
+            message = self._text(
+                "Delete the selected run(s) from this investigation?\n\n"
+                "Their frozen cases and investigation-local results will be removed. "
+                "Shared job data will be kept.",
+                "从此调查中删除所选运行？\n\n"
+                "将删除冻结案例和调查本地结果，但保留共享作业数据。",
+            )
+            buttons = (
+                QtWidgets.QMessageBox.StandardButton.Yes
+                | QtWidgets.QMessageBox.StandardButton.No
+            )
+            answer = QtWidgets.QMessageBox.question(
+                dialog,
+                self._text("Delete runs", "删除运行"),
+                message + "\n\n" + ", ".join(names),
+                buttons,
+                QtWidgets.QMessageBox.StandardButton.No,
+            )
+            if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+                execute("delete")
+
+        rename_button.clicked.connect(rename_selected)
+        delete_button.clicked.connect(delete_selected)
         buttons = QtWidgets.QHBoxLayout()
         for label, callback in (
             (self._text("Refresh", "刷新"), refresh),
@@ -288,7 +393,10 @@ class InvestigationController:
     def animate_run(self, investigation_id: str, run_id: str) -> None:
         run = self._show_run(investigation_id, run_id)
         if run["status"] != "succeeded":
-            raise ValueError(f"Animation requires a succeeded run; {run_id} is {run['status']}.")
+            raise ValueError(
+                f"Animation requires a succeeded run; "
+                f"{self._run_display_name(run)} is {run['status']}."
+            )
         config_path = self.store.config_path(investigation_id, run_id)
         if run.get("reference"):
             job_id = self.store.jobs.resolve(run["reference"])
@@ -296,7 +404,7 @@ class InvestigationController:
         elif run.get("result_output"):
             output = self.store.jobs.path(run["result_output"])
         else:
-            raise ValueError(f"{run_id} has no available output.")
+            raise ValueError(f"{self._run_display_name(run)} has no available output.")
         result = self.session.runtime.replay_saved_run(config_path, output)
         if result != 0:
             raise ValueError("Could not start animation; see the desktop status message.")
@@ -311,7 +419,10 @@ class InvestigationController:
                 if item["run_id"] == run_id
             )
             if run.get("status") != "succeeded":
-                raise ValueError(f"Comparison requires succeeded runs; {run_id} is {run.get('status')}.")
+                raise ValueError(
+                    f"Comparison requires succeeded runs; "
+                    f"{self._run_display_name(run)} is {run.get('status')}."
+                )
             summaries.append((
                 run,
                 summarize_run_results(
@@ -332,7 +443,7 @@ class InvestigationController:
         for run, summary in summaries:
             for body, values in summary["bodies"].items():
                 rows.append((
-                    run["run_id"],
+                    self._run_display_name(run),
                     body,
                     values.get("last_time", ""),
                     values.get("solver_frames", 0),
@@ -376,11 +487,14 @@ class InvestigationController:
                 if item["run_id"] == run_id
             )
             if run.get("status") != "succeeded":
-                raise ValueError(f"Time-series comparison requires succeeded runs; {run_id} is {run.get('status')}.")
+                raise ValueError(
+                    f"Time-series comparison requires succeeded runs; "
+                    f"{self._run_display_name(run)} is {run.get('status')}."
+                )
             data_dir = resolve_run_data_dir(self.store.output_directory(investigation_id, run_id))
             for series in read_dat_series(data_dir):
                 combined.append(TimeSeriesFile(
-                    name=f"{run_id} / {series.name}",
+                    name=f"{self._run_display_name(run)} / {series.name}",
                     times=series.times,
                     columns=series.columns,
                 ))

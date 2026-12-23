@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..runtime.export_vtp import atomic_json, hash_file
-from ..runtime.jobs import JobStore
+from ..runtime.jobs import TERMINAL, JobStore
 
 _RUN_ID = re.compile(r"run_[0-9]{3,}")
 _LOGGER = logging.getLogger(__name__)
@@ -92,6 +92,7 @@ class InvestigationStore:
             "created_at": _now(),
             "updated_at": _now(),
             "run_ids": [],
+            "last_run_number": 0,
         }
         atomic_json(directory / "investigation.json", record)
         (directory / "cases").mkdir()
@@ -121,6 +122,91 @@ class InvestigationStore:
 
     def get_run(self, investigation_id: str, run_id: str) -> dict:
         return self._read_json(self._run_directory(investigation_id, run_id) / "run.json")
+
+    @staticmethod
+    def _last_run_number(metadata: dict) -> int:
+        active_numbers = [
+            int(run_id[4:])
+            for run_id in metadata["run_ids"]
+        ]
+        recorded = metadata.get("last_run_number", 0)
+        if type(recorded) is not int or recorded < 0:
+            raise ValueError("Invalid investigation run sequence")
+        return max(recorded, max(active_numbers, default=0))
+
+    def rename_run(self, investigation_id: str, run_id: str, label: str) -> dict:
+        if not isinstance(label, str):
+            raise ValueError("Run alias must be text.")
+        label = label.strip()
+        if not label or len(label) > 100 or any(ord(char) < 32 for char in label):
+            raise ValueError("Run alias must be 1-100 characters without control characters.")
+        run = self.get_run(investigation_id, run_id)
+        run["label"] = label
+        run["updated_at"] = _now()
+        atomic_json(self._run_directory(investigation_id, run_id) / "run.json", run)
+        metadata = self.get(investigation_id)
+        metadata["updated_at"] = _now()
+        atomic_json(self._metadata_path(investigation_id), metadata)
+        return run
+
+    def remove_runs(self, investigation_id: str, run_ids: list[str]) -> None:
+        if not run_ids:
+            raise ValueError("Select at least one run to delete.")
+        if len(set(run_ids)) != len(run_ids):
+            raise ValueError("A run was selected more than once.")
+
+        metadata = self.get(investigation_id)
+        if any(run_id not in metadata["run_ids"] for run_id in run_ids):
+            raise ValueError("Investigation run not found.")
+        current_runs = {
+            run["run_id"]: run
+            for run in self.runs(investigation_id)
+        }
+        active = [
+            run_id
+            for run_id in run_ids
+            if current_runs[run_id].get("status") not in TERMINAL
+        ]
+        if active:
+            raise ValueError(
+                "Wait for selected runs to finish before deleting them: "
+                + ", ".join(active)
+            )
+
+        investigation_dir = self._investigation_dir(investigation_id)
+        runs_dir = investigation_dir / "runs"
+        cases_dir = investigation_dir / "cases"
+        if any(
+            directory.is_symlink() or not directory.is_dir()
+            for directory in (runs_dir, cases_dir)
+        ):
+            raise ValueError("Investigation run storage is unsafe.")
+
+        run_directories = [
+            self._run_directory(investigation_id, run_id)
+            for run_id in run_ids
+        ]
+        case_directories = [cases_dir / run_id for run_id in run_ids]
+        if any(
+            path.is_symlink() or (path.exists() and not path.is_dir())
+            for path in case_directories
+        ):
+            raise ValueError("Investigation case storage is unsafe.")
+
+        for directory in run_directories + [
+            path for path in case_directories if path.is_dir()
+        ]:
+            shutil.rmtree(directory)
+
+        metadata["run_ids"] = [
+            run_id for run_id in metadata["run_ids"] if run_id not in run_ids
+        ]
+        metadata["last_run_number"] = max(
+            self._last_run_number(metadata),
+            max(int(run_id[4:]) for run_id in run_ids),
+        )
+        metadata["updated_at"] = _now()
+        atomic_json(self._metadata_path(investigation_id), metadata)
 
     def runs(self, investigation_id: str, *, refresh: bool = True) -> list[dict]:
         metadata = self.get(investigation_id)
@@ -183,10 +269,7 @@ class InvestigationStore:
                 trial_store,
                 trial,
             )
-        run_number = max(
-            (int(run_id[4:]) for run_id in metadata["run_ids"]),
-            default=0,
-        ) + 1
+        run_number = self._last_run_number(metadata) + 1
         run_id = f"run_{run_number:03d}"
         run_directory = self._investigation_dir(investigation_id) / "runs" / run_id
         run_directory.mkdir(mode=0o700)
@@ -229,6 +312,7 @@ class InvestigationStore:
             )
         atomic_json(run_directory / "run.json", run)
         metadata["run_ids"].append(run_id)
+        metadata["last_run_number"] = run_number
         metadata["updated_at"] = _now()
         atomic_json(self._metadata_path(investigation_id), metadata)
         if reused_reference is None:
@@ -267,10 +351,7 @@ class InvestigationStore:
         trial_store,
         trial: dict,
     ) -> dict:
-        run_number = max(
-            (int(run_id[4:]) for run_id in metadata["run_ids"]),
-            default=0,
-        ) + 1
+        run_number = self._last_run_number(metadata) + 1
         investigation_dir = self._investigation_dir(metadata["investigation_id"])
         while True:
             run_id = f"run_{run_number:03d}"
@@ -353,6 +434,7 @@ class InvestigationStore:
                         run["log_file"] = target_log.relative_to(self.root).as_posix()
                     atomic_json(run_directory / "run.json", run)
                     metadata["run_ids"].append(run_id)
+                    metadata["last_run_number"] = run_number
                     metadata["updated_at"] = _now()
                     atomic_json(
                         self._metadata_path(metadata["investigation_id"]),
@@ -479,7 +561,11 @@ class InvestigationStore:
                     "runs": [],
                 }
                 for run in self.runs(investigation_id):
-                    archived_run = {"run_id": run["run_id"], "status": run["status"]}
+                    archived_run = {
+                        "run_id": run["run_id"],
+                        "label": run.get("label") or run["run_id"],
+                        "status": run["status"],
+                    }
                     reference = run.get("reference")
                     if reference:
                         publication = self._operation(

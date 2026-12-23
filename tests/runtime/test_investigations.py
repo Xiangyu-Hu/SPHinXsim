@@ -107,6 +107,113 @@ def test_investigation_run_freezes_case_and_records_job_reference(tmp_path, monk
         )
 
 
+def test_investigation_run_alias_is_preserved_in_export(tmp_path):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Aliases")
+    investigation_id = investigation["investigation_id"]
+    run_id = "run_001"
+    run_directory = store._investigation_dir(investigation_id) / "runs" / run_id
+    run_directory.mkdir()
+    (run_directory / "run.json").write_text(json.dumps({
+        "run_id": run_id,
+        "label": run_id,
+        "status": "succeeded",
+    }))
+    metadata = store.get(investigation_id)
+    metadata["run_ids"].append(run_id)
+    metadata["last_run_number"] = 1
+    store._metadata_path(investigation_id).write_text(json.dumps(metadata))
+
+    renamed = store.rename_run(investigation_id, run_id, "  Baseline  ")
+
+    assert renamed["run_id"] == run_id
+    assert renamed["label"] == "Baseline"
+    with pytest.raises(ValueError, match="Run alias"):
+        store.rename_run(investigation_id, run_id, " ")
+
+    archive_path = store.export(investigation_id, tmp_path / "aliases.zip")
+    with zipfile.ZipFile(archive_path) as bundle:
+        archive = json.loads(
+            bundle.read(f"{investigation_id}/archive.json").decode("utf-8")
+        )
+    assert archive["runs"] == [
+        {"run_id": run_id, "label": "Baseline", "status": "succeeded"}
+    ]
+
+
+def test_investigation_deleting_run_keeps_shared_job_and_does_not_reuse_id(
+    tmp_path, monkeypatch
+):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Delete run")
+    investigation_id = investigation["investigation_id"]
+    job_id = str(uuid.uuid4())
+    job_directory = store.jobs.directory / job_id
+    job_directory.mkdir()
+    shared_output = job_directory / "solver" / "output"
+    shared_output.mkdir(parents=True)
+    (shared_output / "result.dat").write_text("shared result")
+
+    def submit(self, _entry, **_kwargs):
+        return {
+            "state": "queued",
+            "reference": {
+                "job_id": job_id,
+                "request_sha256": "a" * 64,
+            },
+        }
+
+    monkeypatch.setattr(JobStore, "submit", submit)
+    run = store.add_run(investigation_id, tmp_path / "config.json")
+    original_operation = store._operation
+
+    def operation(name, arguments):
+        if name == "job_status":
+            return {"state": "succeeded"}
+        return original_operation(name, arguments)
+
+    monkeypatch.setattr(store, "_operation", operation)
+
+    store.remove_runs(investigation_id, [run["run_id"]])
+
+    assert store.get(investigation_id)["run_ids"] == []
+    assert store.get(investigation_id)["last_run_number"] == 1
+    investigation_dir = store._investigation_dir(investigation_id)
+    assert not (investigation_dir / "runs" / run["run_id"]).exists()
+    assert not (investigation_dir / "cases" / run["run_id"]).exists()
+    assert (shared_output / "result.dat").read_text() == "shared result"
+
+    next_run = store.add_run(investigation_id, tmp_path / "config.json")
+    assert next_run["run_id"] == "run_002"
+
+
+def test_investigation_cannot_delete_active_run(tmp_path):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Active run")
+    investigation_id = investigation["investigation_id"]
+    runs_dir = store._investigation_dir(investigation_id) / "runs"
+    for run_id, status in (("run_001", "preparing"), ("run_002", "succeeded")):
+        run_directory = runs_dir / run_id
+        run_directory.mkdir()
+        (run_directory / "run.json").write_text(json.dumps({
+            "run_id": run_id,
+            "status": status,
+        }))
+    metadata = store.get(investigation_id)
+    metadata["run_ids"].extend(("run_001", "run_002"))
+    metadata["last_run_number"] = 2
+    store._metadata_path(investigation_id).write_text(json.dumps(metadata))
+
+    with pytest.raises(ValueError, match="Wait for selected runs to finish"):
+        store.remove_runs(investigation_id, ["run_002", "run_001"])
+
+    assert store.get(investigation_id)["run_ids"] == ["run_001", "run_002"]
+    assert (runs_dir / "run_001").is_dir()
+    assert (runs_dir / "run_002").is_dir()
+
+
 def test_investigation_adopts_matching_successful_staged_trial(tmp_path):
     shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
     shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
@@ -268,7 +375,14 @@ def test_investigation_time_series_comparison_passes_overlay_option(tmp_path):
 
     class _Store:
         def runs(self, _investigation_id):
-            return [{"run_id": run_id, "status": "succeeded"} for run_id in run_ids]
+            return [
+                {
+                    "run_id": run_id,
+                    "label": f"case-{index}",
+                    "status": "succeeded",
+                }
+                for index, run_id in enumerate(run_ids, start=1)
+            ]
 
         def output_directory(self, _investigation_id, run_id):
             return tmp_path / run_id
@@ -290,8 +404,8 @@ def test_investigation_time_series_comparison_passes_overlay_option(tmp_path):
 
     assert _Session.runtime.overlay_by_variable is True
     assert [series.name for series in _Session.runtime.series_files] == [
-        "run-1 / Observer.dat",
-        "run-2 / Observer.dat",
+        "case-1 (run-1) / Observer.dat",
+        "case-2 (run-2) / Observer.dat",
     ]
 
 

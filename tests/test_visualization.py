@@ -5727,7 +5727,7 @@ class TestAnnotationSettingsContextHelpers:
         assert viz.preview_pick_paths[actors["Observer: VelocityProbe"].GetAddressAsString("")] == "observers.0"
 
 
-def test_shell_workspace_replaces_pyvista_menus_with_file_menu(monkeypatch, tmp_path):
+def test_shell_workspace_installs_simulation_investigation_and_help_menus(monkeypatch, tmp_path):
     pytest.importorskip("qtpy")
     pytest.importorskip("pyvistaqt")
     pytest.importorskip("pyvista")
@@ -5761,6 +5761,8 @@ def test_shell_workspace_replaces_pyvista_menus_with_file_menu(monkeypatch, tmp_
 
     cfg_a = SimulationConfig(**payload_a)
     runtime = _ShellPreviewRuntime()
+    investigation_actions: list[str] = []
+    runtime._shell_investigation_action_callback = investigation_actions.append
     opened_paths: list[Path] = []
     runtime._on_config_opened = opened_paths.append
     monkeypatch.setattr(
@@ -5786,26 +5788,52 @@ def test_shell_workspace_replaces_pyvista_menus_with_file_menu(monkeypatch, tmp_
         app.processEvents()
         window = runtime.plotter.app_window
         assert window.windowTitle() == "SPHinXsim - Simulation Workspace"
+        status_text = window.statusBar().currentMessage()
+        assert "Configuration: config.json" in status_text
+        assert "Simulation: preview ready" in status_text
+        assert "No investigation selected" in status_text
 
         top_menus = [action.text() for action in window.menuBar().actions()]
-        assert top_menus == ["File"]
+        assert top_menus == ["Simulation", "Investigation", "Help"]
 
-        file_menu = window.menuBar().actions()[0].menu()
-        assert file_menu is not None
-        file_labels = [
-            action.text() for action in file_menu.actions() if not action.isSeparator()
+        simulation_menu = window.menuBar().actions()[0].menu()
+        assert simulation_menu is not None
+        simulation_actions = simulation_menu.actions()
+        assert simulation_actions[-1].text() == "Exit"
+        simulation_submenus = {
+            action.text(): action.menu()
+            for action in simulation_actions
+            if action.menu() is not None
+        }
+        assert {"Project", "Preview", "Run Simulation", "Render", "Configuration", "View"} <= set(simulation_submenus)
+        project_labels = [
+            action.text() for action in simulation_submenus["Project"].actions()
         ]
-        assert file_labels == [
+        assert project_labels == [
             "Open Project Folder…",
             "Open Configuration…",
+        ]
+        assert [
+            action.text() for action in simulation_submenus["Configuration"].actions()
+        ] == [
             "Save Configuration",
             "Reload Configuration",
-            "Save Screenshot…",
-            "Exit",
         ]
+        assert [
+            action.text() for action in simulation_submenus["View"].actions()
+        ] == ["Properties", "Fit Model", "Save Screenshot…"]
+        investigation_menu = window.menuBar().actions()[1].menu()
+        assert investigation_menu is not None
+        investigation_menu.actions()[0].trigger()
+        assert investigation_actions == ["new"]
+        runtime.set_workspace_status(
+            "investigation", "Investigation: Hull sensitivity | 0 runs"
+        )
+        assert "Investigation: Hull sensitivity | 0 runs" in window.statusBar().currentMessage()
         assert runtime._workspace_menu_actions["save"].isEnabled()
         assert runtime._workspace_menu_actions["reload"].isEnabled()
         assert runtime._workspace_menu_actions["screenshot"].isEnabled()
+        assert runtime._workspace_menu_actions["run"].isEnabled()
 
         # Simulation-specific menus remain in the Simulation Properties dock.
         assert window.findChild(QtWidgets.QToolButton, "sphinxsim-preview-menu-button") is not None
@@ -5877,7 +5905,7 @@ def test_shell_workspace_replaces_pyvista_menus_with_file_menu(monkeypatch, tmp_
         runtime.close()
 
 
-def test_shell_workspace_time_series_host_updates_file_menu_state(monkeypatch, tmp_path):
+def test_shell_workspace_time_series_host_updates_menu_action_state(monkeypatch, tmp_path):
     pytest.importorskip("qtpy")
     pytest.importorskip("matplotlib")
     pytest.importorskip("pyvistaqt")
@@ -5913,7 +5941,9 @@ def test_shell_workspace_time_series_host_updates_file_menu_state(monkeypatch, t
         runtime.show_time_series(out_dir)
         app.processEvents()
         window = runtime.plotter.app_window
-        assert [a.text() for a in window.menuBar().actions()] == ["File"]
+        assert [a.text() for a in window.menuBar().actions()] == [
+            "Simulation", "Investigation", "Help"
+        ]
         assert not runtime._workspace_menu_actions["save"].isEnabled()
         assert not runtime._workspace_menu_actions["reload"].isEnabled()
 
@@ -6011,7 +6041,9 @@ def test_bare_shell_opens_visualization_workspace_and_loads_via_file_menu(
             rt = created_runtimes[0]
             window = rt.plotter.app_window
             assert window.windowTitle() == "SPHinXsim - Simulation Workspace"
-            assert [a.text() for a in window.menuBar().actions()] == ["File"]
+            assert [a.text() for a in window.menuBar().actions()] == [
+                "Simulation", "Investigation", "Help"
+            ]
             assert not rt._workspace_menu_actions["save"].isEnabled()
             assert rt._json_editor is None
             assert rt._open_project_folder_dialog() == 0

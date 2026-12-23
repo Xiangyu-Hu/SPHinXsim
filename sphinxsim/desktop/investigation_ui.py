@@ -13,6 +13,21 @@ class InvestigationController:
         self.store = store
         self.locale = "zh" if locale.startswith("zh") else "en"
         self.current_id: str | None = None
+        self.status_callback = None
+
+    def _notify_status(self) -> None:
+        if self.status_callback is None:
+            return
+        if self.current_id is None:
+            self.status_callback("No investigation selected")
+            return
+        metadata = self.store.get(self.current_id)
+        runs = self.store.runs(self.current_id, refresh=False)
+        summary = f"Investigation: {metadata['name']} | {len(runs)} runs"
+        if runs:
+            latest = runs[-1]
+            summary += f" | latest: {latest['run_id']} {latest['status']}"
+        self.status_callback(summary)
 
     def _text(self, english: str, chinese: str) -> str:
         return chinese if self.locale == "zh" else english
@@ -59,10 +74,7 @@ class InvestigationController:
             return
         record = self.store.create(name)
         self.current_id = record["investigation_id"]
-        self._message(
-            self._text("Investigation", "调查"),
-            self._text(f"Created {record['name']}.", f"已创建 {record['name']}。"),
-        )
+        self._notify_status()
 
     def _choose_investigation(self, title: str) -> str | None:
         _, QtWidgets = self._qt()
@@ -92,6 +104,7 @@ class InvestigationController:
                 )
             return
         self.current_id = selected
+        self._notify_status()
         self.manage_runs()
 
     def _ensure_current(self) -> str | None:
@@ -110,6 +123,7 @@ class InvestigationController:
                 )
             return None
         self.current_id = selected
+        self._notify_status()
         return selected
 
     def add_run(self) -> None:
@@ -121,16 +135,8 @@ class InvestigationController:
             raise ValueError("Save the current configuration before adding it to an investigation.")
         if state["read_only"]:
             raise ValueError("Switch back to an editable configuration before adding a run.")
-        run = self.store.add_run(investigation_id, self.session.entry)
-        self._message(
-            self._text("Investigation run submitted", "调查运行已提交"),
-            self._text(
-                f"{run['run_id']} submitted (state: {run['status']}).\n"
-                "Its frozen case and output are isolated from other runs.",
-                f"{run['run_id']} 已提交（状态：{run['status']}）。\n"
-                "此运行使用独立的冻结配置和输出目录。",
-            ),
-        )
+        self.store.add_run(investigation_id, self.session.entry)
+        self._notify_status()
 
     def manage_runs(self, initial_action: str | None = None) -> None:
         investigation_id = self._ensure_current()
@@ -163,6 +169,7 @@ class InvestigationController:
 
         def refresh():
             runs = self.store.runs(investigation_id)
+            self._notify_status()
             table.setRowCount(len(runs))
             for row, run in enumerate(runs):
                 values = (

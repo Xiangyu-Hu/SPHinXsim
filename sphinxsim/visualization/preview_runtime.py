@@ -185,10 +185,21 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._project_dir: Path | None = None
         self._on_config_opened: Callable[[Path], None] | None = None
         self._workspace_menu_actions: dict[str, Any] = {}
+        self._shell_investigation_action_callback: Callable[[str], None] | None = None
+        self._workspace_status_parts = {
+            "configuration": "No configuration loaded",
+            "simulation": "Simulation: idle",
+            "investigation": "No investigation selected",
+        }
+        self._workspace_simulation_state = "Simulation: idle"
+        self._workspace_status_timer: Any | None = None
+        self._last_workspace_status_message: str | None = None
         self._shell_exit_requested = False
 
     def _reset_preview_state(self) -> None:
         """Forget all state associated with a closed preview window."""
+        if self._workspace_status_timer is not None:
+            self._workspace_status_timer.stop()
         self._remove_hover_observer()
         self.stop_file_watch()
         self._stop_live_refresh()
@@ -225,6 +236,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._last_config_path = None
         self._preview_refresh_cancelled = False
         self._workspace_menu_actions = {}
+        self._workspace_status_timer = None
+        self._last_workspace_status_message = None
+        self._workspace_status_parts = {
+            "configuration": "No configuration loaded",
+            "simulation": "Simulation: idle",
+            "investigation": "No investigation selected",
+        }
+        self._workspace_simulation_state = "Simulation: idle"
         self._annotation_ui_state.clear()
         self._annotation_ui_state_path = None
 
@@ -1378,10 +1397,14 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             print("✅ Simulation initialized")
         except Exception as exc:
             self.discard_pending_simulation()
+            self._workspace_simulation_state = "Simulation: initialization failed"
+            self._sync_workspace_simulation_status()
             print(f"❌ Simulation initialization failed: {exc}", file=sys.stderr)
             return 1
 
         self._pending_initialized = True
+        self._workspace_simulation_state = "Simulation: initialized"
+        self._sync_workspace_simulation_status()
         if self.plotter is not None:
             try:
                 self._show_initialized_particles()
@@ -1444,6 +1467,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._pending_runtime_config_path = None
         self._pending_initialized = False
         self._animation_run_succeeded = False
+        self._workspace_simulation_state = "Simulation: running"
+        self._sync_workspace_simulation_status()
         previous_thread = self._live_run_thread
         run_thread: Thread | None = None
         run_started = False
@@ -1457,8 +1482,10 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 try:
                     simulation.run()
                     self._animation_run_succeeded = True
+                    self._workspace_simulation_state = "Simulation: completed"
                     print("✅ Simulation completed successfully!")
                 except Exception as exc:
+                    self._workspace_simulation_state = "Simulation: failed"
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
                 finally:
                     self._animation_run_completed = True
@@ -2305,7 +2332,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._animation_run_succeeded = False
             if callable(self._on_config_opened):
                 self._on_config_opened(resolved_path)
-            self._update_workspace_file_menu()
+            self._update_workspace_menu_actions()
         return rc
 
     def _open_project_folder_dialog(self) -> int:
@@ -2387,7 +2414,32 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             QtWidgets.QMessageBox.warning(parent, "Save Screenshot Error", str(exc))
             return 1
 
-    def _update_workspace_file_menu(self) -> None:
+    def _toggle_properties_dock(self) -> None:
+        editor = self._json_editor if isinstance(self._json_editor, dict) else None
+        dock = editor.get("dock") if editor is not None else None
+        if dock is not None:
+            dock.setVisible(not dock.isVisible())
+
+    def set_workspace_status(self, section: str, message: str) -> None:
+        """Update one persistent status segment in the shell workspace status bar."""
+        if section not in self._workspace_status_parts:
+            raise ValueError(f"Unknown workspace status section: {section}")
+        self._workspace_status_parts[section] = message
+        combined = "   |   ".join(self._workspace_status_parts.values())
+        if combined == self._last_workspace_status_message:
+            return
+        self._last_workspace_status_message = combined
+        app_window = getattr(self.plotter, "app_window", None)
+        if app_window is None:
+            return
+        status_bar = getattr(app_window, "statusBar", None)
+        if callable(status_bar):
+            status_bar().showMessage(combined)
+
+    def _sync_workspace_simulation_status(self) -> None:
+        self.set_workspace_status("simulation", self._workspace_simulation_state)
+
+    def _update_workspace_menu_actions(self) -> None:
         editor = self._json_editor if isinstance(self._json_editor, dict) else None
         has_editor = editor is not None
         settings_actions = editor.get("settings_actions", {}) if editor is not None else {}
@@ -2397,6 +2449,21 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._workspace_menu_actions["reload"].setEnabled("reload" in settings_actions)
         if "screenshot" in self._workspace_menu_actions:
             self._workspace_menu_actions["screenshot"].setEnabled(self.plotter is not None)
+        for key in ("preview", "particles", "run", "initialize"):
+            action = self._workspace_menu_actions.get(key)
+            if action is None:
+                continue
+            enabled = self._workspace_menu_actions.get(f"{key}_enabled")
+            action.setEnabled(bool(enabled()) if callable(enabled) else has_editor)
+        for key in ("render", "fluid-render", "vtk-animation", "cycles-animation", "cycles-bundle"):
+            action = self._workspace_menu_actions.get(key)
+            if action is None:
+                continue
+            enabled = self._workspace_menu_actions.get(f"{key}_enabled")
+            action.setEnabled(bool(enabled()) if callable(enabled) else has_editor)
+        properties_action = self._workspace_menu_actions.get("properties")
+        if properties_action is not None:
+            properties_action.setEnabled(has_editor)
 
     def _install_workspace_menu_bar(self) -> None:
         app_window = getattr(self.plotter, "app_window", None)
@@ -2412,34 +2479,86 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         if not isinstance(menu_bar, QtWidgets.QMenuBar):
             return
         if (
-            menu_bar.findChild(QtWidgets.QMenu, "sphinxsim-menu-file") is not None
-            and len(menu_bar.actions()) == 1
+            menu_bar.findChild(QtWidgets.QMenu, "sphinxsim-menu-simulation") is not None
+            and len(menu_bar.actions()) == 3
         ):
-            self._update_workspace_file_menu()
+            self._update_workspace_menu_actions()
             return
 
         menu_bar.clear()
-        file_menu = menu_bar.addMenu("File")
-        file_menu.setObjectName("sphinxsim-menu-file")
-        open_project_action = file_menu.addAction("Open Project Folder…")
+        menu_state: dict[str, Any] = {}
+        simulation_menu = menu_bar.addMenu("Simulation")
+        simulation_menu.setObjectName("sphinxsim-menu-simulation")
+        project_menu = simulation_menu.addMenu("Project")
+        project_menu.setObjectName("sphinxsim-menu-project")
+        open_project_action = project_menu.addAction("Open Project Folder…")
         open_project_action.setObjectName("sphinxsim-action-open-project")
         open_project_action.triggered.connect(lambda _checked=False: self._open_project_folder_dialog())
-        open_config_action = file_menu.addAction("Open Configuration…")
+        open_config_action = project_menu.addAction("Open Configuration…")
         open_config_action.setObjectName("sphinxsim-action-open-config")
         open_config_action.triggered.connect(lambda _checked=False: self._open_config_dialog())
-        file_menu.addSeparator()
-        save_action = file_menu.addAction("Save Configuration")
+
+        preview_menu = simulation_menu.addMenu("Preview")
+        preview_menu.setObjectName("sphinxsim-menu-preview")
+        preview_actions = {}
+        for key, label, callback, enabled in self._preview_menu_actions():
+            action = preview_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-action-{key}")
+            action.triggered.connect(lambda _checked=False, fn=callback: fn())
+            preview_actions[key] = action
+            menu_state[f"{'preview' if key == 'with-geometry' else 'particles'}_enabled"] = enabled
+
+        run_menu = simulation_menu.addMenu("Run Simulation")
+        run_menu.setObjectName("sphinxsim-menu-run")
+        run_actions = {}
+        for key, label, callback, enabled in self._simulation_properties_actions():
+            action = run_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-action-{key}")
+            action.triggered.connect(lambda _checked=False, fn=callback: fn())
+            run_actions[key] = action
+            action_key = "run" if key == "run" else "initialize"
+            menu_state[f"{action_key}_enabled"] = enabled
+
+        render_menu = simulation_menu.addMenu("Render")
+        render_menu.setObjectName("sphinxsim-menu-render")
+        render_actions = {}
+        render_key_mapping = {
+            "cycles-render": "render",
+            "cycles-fluid-surface": "fluid-render",
+            "vtk-animation": "vtk-animation",
+            "cycles-animation": "cycles-animation",
+            "cycles-export-bundle": "cycles-bundle",
+        }
+        for key, label, callback, enabled in self._render_menu_actions():
+            action = render_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-action-{key}")
+            action.triggered.connect(lambda _checked=False, fn=callback: fn())
+            render_actions[key] = action
+            menu_state[f"{render_key_mapping[key]}_enabled"] = enabled
+
+        configuration_menu = simulation_menu.addMenu("Configuration")
+        configuration_menu.setObjectName("sphinxsim-menu-configuration")
+        save_action = configuration_menu.addAction("Save Configuration")
         save_action.setObjectName("sphinxsim-action-save")
         save_action.triggered.connect(lambda _checked=False: self._save_configuration_from_menu())
-        reload_action = file_menu.addAction("Reload Configuration")
+        reload_action = configuration_menu.addAction("Reload Configuration")
         reload_action.setObjectName("sphinxsim-action-reload")
         reload_action.triggered.connect(lambda _checked=False: self._reload_configuration_from_menu())
-        file_menu.addSeparator()
-        screenshot_action = file_menu.addAction("Save Screenshot…")
+
+        view_menu = simulation_menu.addMenu("View")
+        view_menu.setObjectName("sphinxsim-menu-view")
+        properties_action = view_menu.addAction("Properties")
+        properties_action.setObjectName("sphinxsim-action-properties")
+        properties_action.triggered.connect(
+            lambda _checked=False: self._toggle_properties_dock()
+        )
+        fit_action = view_menu.addAction("Fit Model")
+        fit_action.setObjectName("sphinxsim-action-fit")
+        fit_action.triggered.connect(lambda _checked=False: self.plotter.reset_camera())
+        screenshot_action = view_menu.addAction("Save Screenshot…")
         screenshot_action.setObjectName("sphinxsim-action-screenshot")
         screenshot_action.triggered.connect(lambda _checked=False: self._save_screenshot_from_menu())
-        file_menu.addSeparator()
-        exit_action = file_menu.addAction("Exit")
+        exit_action = simulation_menu.addAction("Exit")
         exit_action.setObjectName("sphinxsim-action-exit")
 
         def exit_workspace(_checked: bool = False) -> None:
@@ -2448,6 +2567,43 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         exit_action.triggered.connect(exit_workspace)
 
+        investigation_menu = menu_bar.addMenu("Investigation")
+        investigation_menu.setObjectName("sphinxsim-menu-investigation")
+        investigation_labels = (
+            ("new", "New investigation…"),
+            ("open", "Open investigation…"),
+            ("add-run", "Add current configuration as run"),
+            ("manage-runs", "Manage runs…"),
+            ("compare-runs", "Compare runs…"),
+            ("animate-run", "Animate run…"),
+            ("compare-series", "Compare time series…"),
+            ("export", "Export investigation…"),
+        )
+        investigation_actions = {}
+        for key, label in investigation_labels:
+            action = investigation_menu.addAction(label)
+            action.setObjectName(f"sphinxsim-action-investigation-{key}")
+            action.triggered.connect(
+                lambda _checked=False, action_key=key: (
+                    self._shell_investigation_action_callback(action_key)
+                    if self._shell_investigation_action_callback is not None
+                    else None
+                )
+            )
+            investigation_actions[key] = action
+
+        help_menu = menu_bar.addMenu("Help")
+        help_menu.setObjectName("sphinxsim-menu-help")
+        help_action = help_menu.addAction("About SPHinXsim")
+        help_action.setObjectName("sphinxsim-action-help")
+        help_action.triggered.connect(
+            lambda _checked=False: QtWidgets.QMessageBox.about(
+                app_window,
+                "About SPHinXsim",
+                "SPHinXsim interactive simulation workspace.",
+            )
+        )
+
         self._workspace_menu_actions = {
             "open_project": open_project_action,
             "open_config": open_config_action,
@@ -2455,9 +2611,35 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             "reload": reload_action,
             "screenshot": screenshot_action,
             "exit": exit_action,
+            "preview": preview_actions.get("with-geometry"),
+            "particles": preview_actions.get("with-particles"),
+            "run": run_actions.get("run"),
+            "initialize": run_actions.get("initialize-only"),
+            "render": render_actions.get("cycles-render"),
+            "fluid-render": render_actions.get("cycles-fluid-surface"),
+            "vtk-animation": render_actions.get("vtk-animation"),
+            "cycles-animation": render_actions.get("cycles-animation"),
+            "cycles-bundle": render_actions.get("cycles-export-bundle"),
+            "investigation": investigation_actions,
+            "properties": properties_action,
+            **menu_state,
         }
-        file_menu.aboutToShow.connect(self._update_workspace_file_menu)
-        self._update_workspace_file_menu()
+        for menu in (
+            simulation_menu, preview_menu, run_menu, render_menu,
+            configuration_menu, view_menu, investigation_menu,
+        ):
+            menu.aboutToShow.connect(self._update_workspace_menu_actions)
+        if self._workspace_status_timer is None:
+            from qtpy import QtCore
+
+            self._workspace_status_timer = QtCore.QTimer(app_window)
+            self._workspace_status_timer.setInterval(500)
+            self._workspace_status_timer.timeout.connect(
+                self._sync_workspace_simulation_status
+            )
+            self._workspace_status_timer.start()
+        self._update_workspace_menu_actions()
+        self._sync_workspace_simulation_status()
 
     def _create_workspace_plotter(self, background_plotter_cls: Any) -> Any:
         self.plotter = background_plotter_cls(
@@ -2514,7 +2696,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         if callable(status_bar_fn):
             try:
                 status_bar_fn().showMessage(
-                    "No configuration loaded. Use File → Open Project Folder… or Open Configuration…."
+                    "No configuration loaded. Use Simulation → Project to open a project or configuration."
                 )
             except Exception:
                 pass
@@ -3077,7 +3259,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._preview_refresh_cancelled = True
                 print("Preview canceled; unapplied editor changes were preserved.")
                 return 0
-            self._update_workspace_file_menu()
+            self._update_workspace_menu_actions()
         unchanged = self._is_unchanged(
             config,
             resolved_config_path=resolved_config_path,
@@ -3085,6 +3267,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         )
         if not force and unchanged:
             print("ℹ️ Preview unchanged; keeping existing window.")
+            self.set_workspace_status(
+                "configuration", f"Configuration: {resolved_config_path.name}"
+            )
             return 0
 
         from sphinxsim.visualization.preview import ConfigVisualizer
@@ -3177,7 +3362,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     simulation_actions=self._simulation_properties_actions(),
                     render_actions=self._render_menu_actions(),
                 )
-                self._update_workspace_file_menu()
+                self._update_workspace_menu_actions()
             if self._using_background_plotter and self._particle_visibility is None:
                 try:
                     from qtpy import QtWidgets
@@ -3302,6 +3487,15 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._preview_spatial_dim = ndim
             if with_particles and self._pending_simulation is not None:
                 self.replay_animation(relaxation=True, _automatic=True)
+            self.set_workspace_status(
+                "configuration", f"Configuration: {resolved_config_path.name}"
+            )
+            self._workspace_simulation_state = (
+                "Simulation: particles ready"
+                if with_particles and self._pending_simulation is not None
+                else "Simulation: preview ready"
+            )
+            self._sync_workspace_simulation_status()
             return 0
         except ImportError as exc:
             self.last_signature = None

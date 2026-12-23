@@ -142,16 +142,28 @@ See [Visualization & Cycles](visualization.md) for full GUI and rendering detail
 | `sphinxsim agent [--workspace DIR] <start\|status\|approve\|resume\|cancel\|report\|promote\|events\|execution\|results\|extractor> ...` | Manage durable AgentCAE calibration, optimization, sweep, and RL workflows. See [AgentCAE](agent-cae.md). |
 | `sphinxsim rl <check-env\|rollout> ...` | Validate `GymEnvSpec` contracts (`check-env`) and replay promoted RL policy bundles (`rollout`). See [Gymnasium RL Workflows](agent-rl.md). |
 
-The native desktop window has three top-level menus: **Simulation**, **Investigation**,
-and **Help**. **Simulation** contains Preview, Run Simulation, Render, particle
-generation/continuation, configuration actions, and view controls. **Investigation**
-provides New/Open, adding the saved current case as an isolated run, run status and
-selection, result comparison, animation, time-series comparison, and ZIP export.
-Investigation data is stored in `.sphinxsim/investigations/` beneath the desktop
-workspace; each run freezes its case and submits through the shared job operations.
-The export contains frozen cases, run records, solver output, and available
-verified published results so it can be inspected without access to the original
-workspace.
+Both the `sphinxsim shell` preview workspace and the separate native desktop
+window started by `sphinxsim desktop serve` have three top-level menus:
+**Simulation**, **Investigation**, and **Help**. In the shell workspace,
+**Simulation** contains project/configuration open actions, Preview, Run
+Simulation, Render, and view controls. In the native desktop window, it contains
+the current editor's Preview, Run Simulation, Render, configuration, and view
+actions.
+
+**Investigation** provides New/Open, adding the saved current case as an isolated
+run, run status and selection, result comparison, animation, time-series
+comparison, and ZIP export. In the interactive shell, use Investigation actions
+after loading a config with `sphinxsim shell FILE` or the `load FILE` command;
+the config must be inside the selected workspace (the current directory by
+default, or the directory passed with `--root`). Investigation data is stored in
+`.sphinxsim/investigations/` beneath that workspace. Each run freezes its case and
+submits through the shared job operations. The export contains frozen cases, run
+records, solver output, and available verified published results so it can be
+inspected without access to the original workspace.
+The shell workspace's bottom status bar keeps a one-line summary of the loaded
+configuration, preview/simulation state, and selected investigation. Creating or
+opening an investigation updates its name and run count there; adding a run also
+shows the newest run ID and its current submission state.
 
 ---
 
@@ -173,9 +185,9 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |
 | `help` / `exit` | List commands or exit the shell. |
 
-In the shell workspace, **File → Exit** or closing the workspace window exits
-the shell and interrupts a foreground simulation. Detached jobs are not cancelled,
-and the parent terminal's virtual environment remains active.
+In the shell workspace, **Simulation → View → Exit** or closing the workspace
+window exits the shell and interrupts a foreground simulation. Detached jobs are
+not cancelled, and the parent terminal's virtual environment remains active.
 
 !!! note "Live animation & replay requirements"
     Persistent shell preview, live 75 ms snapshot updates (`continue-to-run`), and `replay` require the `visualization` extra (`pyvistaqt`) alongside base `PySide6`. If Qt playback is unavailable, simulations still run to completion with a warning.

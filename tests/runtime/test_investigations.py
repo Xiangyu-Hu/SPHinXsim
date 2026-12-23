@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from sphinxsim.desktop.investigations import InvestigationStore
+from sphinxsim.desktop.investigation_ui import InvestigationController
 from sphinxsim.operations import Operations
 from sphinxsim.runtime.jobs import JobStore
 
@@ -100,6 +101,22 @@ def test_investigation_export_contains_cases_and_run_metadata(tmp_path, monkeypa
             investigation["investigation_id"],
             store._investigation_dir(investigation["investigation_id"]) / "nested.zip",
         )
+
+
+def test_investigation_controller_publishes_current_status(tmp_path):
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    controller = InvestigationController(
+        session=None,
+        store=store,
+    )
+    messages = []
+    controller.status_callback = messages.append
+
+    controller.current_id = investigation["investigation_id"]
+    controller._notify_status()
+
+    assert messages == ["Investigation: Hull sensitivity | 0 runs"]
 
 
 def test_investigation_export_includes_verified_published_assets(tmp_path):

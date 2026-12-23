@@ -152,8 +152,10 @@ actions.
 
 **Investigation** provides New/Open, adding the saved current case as an isolated
 run, run status and selection, result comparison, animation, time-series
-comparison, and ZIP export. In the interactive shell, use Investigation actions
-after loading a config with `sphinxsim shell FILE` or the `load FILE` command;
+comparison, and ZIP export. In the interactive shell, **Return to current
+configuration** restores the editable case after viewing a frozen run. Use
+Investigation actions after loading a config with `sphinxsim shell FILE` or the
+`load FILE` command;
 the config must be inside the selected workspace (the current directory by
 default, or the directory passed with `--root`). Investigation data is stored in
 `.sphinxsim/investigations/` beneath that workspace. Each run freezes its case and

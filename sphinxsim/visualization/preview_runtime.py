@@ -2572,6 +2572,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         investigation_labels = (
             ("new", "New investigation…"),
             ("open", "Open investigation…"),
+            ("return-to-case", "Return to current configuration"),
             ("add-run", "Add current configuration as run"),
             ("manage-runs", "Manage runs…"),
             ("compare-runs", "Compare runs…"),

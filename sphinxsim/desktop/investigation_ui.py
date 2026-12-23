@@ -32,8 +32,8 @@ class InvestigationController:
     def _text(self, english: str, chinese: str) -> str:
         return chinese if self.locale == "zh" else english
 
-    def menu_actions(self):
-        return [
+    def menu_actions(self, *, include_return_to_case: bool = False):
+        actions = [
             ("new", "新建调查…", "New investigation…", self._guard("Investigation", self.new_investigation)),
             ("open", "打开调查…", "Open investigation…", self._guard("Investigation", self.open_investigation)),
             ("add-run", "将当前配置添加为运行", "Add current configuration as run", self._guard("Investigation", self.add_run)),
@@ -43,6 +43,30 @@ class InvestigationController:
             ("compare-series", "比较时间序列…", "Compare time series…", self._guard("Investigation", lambda: self.manage_runs("series"))),
             ("export", "导出调查…", "Export investigation…", self._guard("Investigation", self.export_investigation)),
         ]
+        if include_return_to_case:
+            actions.insert(
+                2,
+                (
+                    "return-to-case",
+                    "返回当前配置",
+                    "Return to current configuration",
+                    self._guard("Investigation", self.return_to_case),
+                ),
+            )
+        return actions
+
+    def return_to_case(self) -> None:
+        state = self.session.status()
+        if not state["read_only"]:
+            return
+        self.session.handle({
+            "operation": "edit",
+            "instance_id": state["instance_id"],
+            "version": state["version"],
+            "expected_hash": state["saved_hash"],
+            "automation_id": "investigation-return-to-case",
+        })
+        self._notify_status()
 
     def _guard(self, title: str, callback):
         return lambda: self._run_action(title, callback)

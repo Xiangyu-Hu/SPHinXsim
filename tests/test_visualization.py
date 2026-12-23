@@ -5824,8 +5824,15 @@ def test_shell_workspace_installs_simulation_investigation_and_help_menus(monkey
         ] == ["Properties", "Fit Model", "Save Screenshot…"]
         investigation_menu = window.menuBar().actions()[1].menu()
         assert investigation_menu is not None
+        return_to_case = next(
+            action
+            for action in investigation_menu.actions()
+            if action.objectName() == "sphinxsim-action-investigation-return-to-case"
+        )
+        return_to_case.trigger()
+        assert investigation_actions == ["return-to-case"]
         investigation_menu.actions()[0].trigger()
-        assert investigation_actions == ["new"]
+        assert investigation_actions == ["return-to-case", "new"]
         runtime.set_workspace_status(
             "investigation", "Investigation: Hull sensitivity | 0 runs"
         )

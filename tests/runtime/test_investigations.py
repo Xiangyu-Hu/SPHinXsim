@@ -119,6 +119,38 @@ def test_investigation_controller_publishes_current_status(tmp_path):
     assert messages == ["Investigation: Hull sensitivity | 0 runs"]
 
 
+def test_investigation_menu_returns_to_editable_current_case(tmp_path):
+    class _Session:
+        def __init__(self):
+            self.command = None
+
+        def status(self):
+            return {
+                "read_only": True,
+                "instance_id": "desktop-instance",
+                "version": 4,
+                "saved_hash": "config-hash",
+            }
+
+        def handle(self, command):
+            self.command = command
+
+    session = _Session()
+    controller = InvestigationController(session, InvestigationStore(tmp_path))
+    actions = controller.menu_actions(include_return_to_case=True)
+    restore = next(action[3] for action in actions if action[0] == "return-to-case")
+
+    restore()
+
+    assert session.command == {
+        "operation": "edit",
+        "instance_id": "desktop-instance",
+        "version": 4,
+        "expected_hash": "config-hash",
+        "automation_id": "investigation-return-to-case",
+    }
+
+
 def test_investigation_export_includes_verified_published_assets(tmp_path):
     store = InvestigationStore(tmp_path)
     investigation = store.create("Published results")

@@ -1351,7 +1351,9 @@ def cmd_shell(args: argparse.Namespace) -> int:
 
         callbacks = {
             action_id: callback
-            for action_id, _zh, _en, callback in controller.menu_actions()
+            for action_id, _zh, _en, callback in controller.menu_actions(
+                include_return_to_case=True
+            )
         }
         callback = callbacks.get(action_key)
         if callback is None:

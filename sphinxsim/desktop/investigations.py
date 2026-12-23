@@ -245,30 +245,32 @@ class InvestigationStore:
         trial_store = TrialStore(self.root)
         trial = trial_store.candidate(source)
         if trial is not None:
-            if trial.get("state") != "succeeded":
+            trial_matches = bool(
+                trial.get("source_matches")
+                and trial.get("config_matches")
+                and trial.get("project_matches")
+            )
+            trial_state = trial.get("state")
+            if trial_state == "running" and trial_matches:
                 raise ValueError(
-                    "The staged trial must finish successfully before it can be added "
-                    "to an investigation."
+                    "The staged trial for the current configuration is still running. "
+                    "Wait for it to finish before adding it to an investigation."
                 )
             if (
-                not trial.get("source_matches")
-                or not trial.get("config_matches")
-                or not trial.get("project_matches")
+                trial_state == "succeeded"
+                and trial_matches
+                and trial.get("output_dir") is not None
             ):
-                raise ValueError(
-                    "The saved configuration or project assets differ from the "
-                    "successful staged trial. Run the current configuration before "
-                    "adding it to the investigation."
+                return self._add_staged_run(
+                    metadata,
+                    source,
+                    source_relative,
+                    trial_store,
+                    trial,
                 )
-            if trial.get("output_dir") is None:
-                raise ValueError("The successful staged trial output is unavailable.")
-            return self._add_staged_run(
-                metadata,
-                source,
-                source_relative,
-                trial_store,
-                trial,
-            )
+            # Otherwise (preview-only 'prepared', failed, adopted, abandoned, or a
+            # staged trial for a different/older configuration), fall through and
+            # freeze/submit the current saved configuration as an isolated job.
         run_number = self._last_run_number(metadata) + 1
         run_id = f"run_{run_number:03d}"
         run_directory = self._investigation_dir(investigation_id) / "runs" / run_id

@@ -257,7 +257,9 @@ def test_investigation_adopts_matching_successful_staged_trial(tmp_path):
     )
 
 
-def test_investigation_rejects_staged_trial_after_project_changes(tmp_path):
+def test_investigation_submits_new_job_when_staged_trial_differs_from_project(
+    tmp_path, monkeypatch
+):
     shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
     shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
     store = InvestigationStore(tmp_path)
@@ -273,24 +275,68 @@ def test_investigation_rejects_staged_trial_after_project_changes(tmp_path):
     config["solver_parameters"]["end_time"] = 99
     (tmp_path / "config.json").write_text(json.dumps(config))
 
-    with pytest.raises(ValueError, match="differ from the successful staged trial"):
-        store.add_run(investigation["investigation_id"], tmp_path / "config.json")
-    assert store.get(investigation["investigation_id"])["run_ids"] == []
+    submitted = []
+
+    def fake_submit(self, entry, **_kwargs):
+        submitted.append(entry)
+        return {
+            "state": "queued",
+            "reference": {
+                "job_id": str(uuid.uuid4()),
+                "request_sha256": "b" * 64,
+            },
+        }
+
+    monkeypatch.setattr(JobStore, "submit", fake_submit)
+
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+    assert run["status"] == "queued"
+    assert "trial_id" not in run
+    assert len(submitted) == 1
     assert trials.output_directory.is_dir()
     assert trials.record()["state"] == "succeeded"
 
 
-def test_investigation_rejects_unfinished_staged_trial(tmp_path):
+def test_investigation_submits_prepared_or_terminal_staged_trial_as_new_job(
+    tmp_path, monkeypatch
+):
     shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
     shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
     store = InvestigationStore(tmp_path)
     investigation = store.create("Hull sensitivity")
     trials = TrialStore(tmp_path)
-    trials.begin(tmp_path / "config.json")
+    trial = trials.begin(tmp_path / "config.json")
 
-    with pytest.raises(ValueError, match="finish successfully"):
+    submitted = []
+
+    def fake_submit(self, entry, **_kwargs):
+        submitted.append(entry)
+        return {
+            "state": "queued",
+            "reference": {
+                "job_id": str(uuid.uuid4()),
+                "request_sha256": "c" * 64,
+            },
+        }
+
+    monkeypatch.setattr(JobStore, "submit", fake_submit)
+
+    # Preview-only ('prepared') trial should freeze and queue immediately.
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+    assert run["status"] == "queued"
+    assert len(submitted) == 1
+
+    # Running trial matching the current config must still wait instead of double-running.
+    trials.transition(trial["trial_id"], "running")
+    with pytest.raises(ValueError, match="still running"):
         store.add_run(investigation["investigation_id"], tmp_path / "config.json")
-    assert store.get(investigation["investigation_id"])["run_ids"] == []
+    assert len(submitted) == 1
+
+    # Failed trial should also allow freezing and queueing a new isolated run.
+    trials.transition(trial["trial_id"], "failed")
+    next_run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+    assert next_run["status"] == "queued"
+    assert len(submitted) == 2
 
 
 def test_trial_store_clears_mutable_outputs_and_preserves_requested_restart_data(tmp_path):

@@ -2442,11 +2442,41 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             QtWidgets.QMessageBox.warning(parent, "Save Screenshot Error", str(exc))
             return 1
 
-    def _toggle_properties_dock(self) -> None:
+    def _toggle_properties_dock(self, visible: bool | None = None) -> None:
         editor = self._json_editor if isinstance(self._json_editor, dict) else None
         dock = editor.get("dock") if editor is not None else None
         if dock is not None:
-            dock.setVisible(not dock.isVisible())
+            target = (not dock.isVisible()) if visible is None else bool(visible)
+            dock.setVisible(target)
+
+    def _reset_workspace_layout(self) -> None:
+        app_window = getattr(self.plotter, "app_window", None)
+        editor = self._json_editor if isinstance(self._json_editor, dict) else None
+        dock = editor.get("dock") if editor is not None else None
+        if app_window is not None and dock is not None:
+            try:
+                from qtpy import QtCore
+
+                dock.setFloating(False)
+                app_window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
+                dock.setVisible(True)
+                app_window.resizeDocks([dock], [360], QtCore.Qt.Orientation.Horizontal)
+            except Exception:
+                pass
+        reset_camera = getattr(self.plotter, "reset_camera", None)
+        if callable(reset_camera):
+            try:
+                reset_camera()
+            except Exception:
+                pass
+        self._update_workspace_menu_actions()
+
+    def _reset_workspace_settings(self) -> None:
+        from sphinxsim.ui.theme import DEFAULT_THEME, clear_saved_theme_preference
+
+        clear_saved_theme_preference()
+        self.apply_theme(DEFAULT_THEME, persist=False)
+        self._reset_workspace_layout()
 
     def set_workspace_status(self, section: str, message: str) -> None:
         """Update one persistent status segment in the shell workspace status bar."""
@@ -2492,6 +2522,18 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         properties_action = self._workspace_menu_actions.get("properties")
         if properties_action is not None:
             properties_action.setEnabled(has_editor)
+        setting_properties_action = self._workspace_menu_actions.get("setting_properties")
+        if setting_properties_action is not None:
+            dock = editor.get("dock") if editor is not None else None
+            setting_properties_action.setEnabled(dock is not None)
+            setting_properties_action.setChecked(bool(dock is not None and dock.isVisible()))
+        theme_actions = self._workspace_menu_actions.get("theme_actions") or {}
+        if theme_actions:
+            from sphinxsim.ui.theme import get_theme_name
+
+            active_theme = get_theme_name()
+            for theme_key, action in theme_actions.items():
+                action.setChecked(theme_key == active_theme)
 
     def _install_workspace_menu_bar(self) -> None:
         app_window = getattr(self.plotter, "app_window", None)
@@ -2508,7 +2550,8 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return
         if (
             menu_bar.findChild(QtWidgets.QMenu, "sphinxsim-menu-simulation") is not None
-            and len(menu_bar.actions()) == 3
+            and menu_bar.findChild(QtWidgets.QMenu, "sphinxsim-menu-setting") is not None
+            and len(menu_bar.actions()) == 4
         ):
             self._update_workspace_menu_actions()
             return
@@ -2586,30 +2629,6 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         screenshot_action = view_menu.addAction("Save Screenshot…")
         screenshot_action.setObjectName("sphinxsim-action-screenshot")
         screenshot_action.triggered.connect(lambda _checked=False: self._save_screenshot_from_menu())
-        from sphinxsim.ui.theme import get_theme_name
-
-        theme_menu = view_menu.addMenu("Theme")
-        theme_menu.setObjectName("sphinxsim-menu-theme")
-        theme_group = QtWidgets.QActionGroup(theme_menu) if hasattr(QtWidgets, "QActionGroup") else None
-        if theme_group is None:
-            from qtpy import QtGui
-
-            theme_group = QtGui.QActionGroup(theme_menu)
-        theme_group.setExclusive(True)
-        current_theme = get_theme_name()
-        theme_actions = {}
-        for theme_key, label in (("dark", "Dark"), ("light", "Light")):
-            theme_action = theme_menu.addAction(label)
-            theme_action.setObjectName(f"sphinxsim-action-theme-{theme_key}")
-            theme_action.setCheckable(True)
-            theme_action.setChecked(theme_key == current_theme)
-            theme_action.triggered.connect(
-                lambda _checked=False, selected=theme_key: self.apply_theme(
-                    selected, persist=True
-                )
-            )
-            theme_group.addAction(theme_action)
-            theme_actions[theme_key] = theme_action
         exit_action = simulation_menu.addAction("Exit")
         exit_action.setObjectName("sphinxsim-action-exit")
 
@@ -2645,6 +2664,51 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             )
             investigation_actions[key] = action
 
+        setting_menu = menu_bar.addMenu("Setting")
+        setting_menu.setObjectName("sphinxsim-menu-setting")
+        from sphinxsim.ui.theme import get_theme_name
+
+        theme_menu = setting_menu.addMenu("Theme")
+        theme_menu.setObjectName("sphinxsim-menu-theme")
+        theme_group = QtWidgets.QActionGroup(theme_menu) if hasattr(QtWidgets, "QActionGroup") else None
+        if theme_group is None:
+            from qtpy import QtGui
+
+            theme_group = QtGui.QActionGroup(theme_menu)
+        theme_group.setExclusive(True)
+        current_theme = get_theme_name()
+        theme_actions = {}
+        for theme_key, label in (("dark", "Dark"), ("light", "Light")):
+            theme_action = theme_menu.addAction(label)
+            theme_action.setObjectName(f"sphinxsim-action-theme-{theme_key}")
+            theme_action.setCheckable(True)
+            theme_action.setChecked(theme_key == current_theme)
+            theme_action.triggered.connect(
+                lambda _checked=False, selected=theme_key: self.apply_theme(
+                    selected, persist=True
+                )
+            )
+            theme_group.addAction(theme_action)
+            theme_actions[theme_key] = theme_action
+        setting_menu.addSeparator()
+        setting_properties_action = setting_menu.addAction("Properties Panel")
+        setting_properties_action.setObjectName("sphinxsim-action-setting-properties")
+        setting_properties_action.setCheckable(True)
+        setting_properties_action.triggered.connect(
+            lambda checked=False: self._toggle_properties_dock(checked)
+        )
+        reset_layout_action = setting_menu.addAction("Reset Window Layout")
+        reset_layout_action.setObjectName("sphinxsim-action-setting-reset-layout")
+        reset_layout_action.triggered.connect(
+            lambda _checked=False: self._reset_workspace_layout()
+        )
+        setting_menu.addSeparator()
+        reset_settings_action = setting_menu.addAction("Reset Settings to Defaults")
+        reset_settings_action.setObjectName("sphinxsim-action-setting-reset-defaults")
+        reset_settings_action.triggered.connect(
+            lambda _checked=False: self._reset_workspace_settings()
+        )
+
         help_menu = menu_bar.addMenu("Help")
         help_menu.setObjectName("sphinxsim-menu-help")
         help_action = help_menu.addAction("About SPHinXsim")
@@ -2675,12 +2739,16 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             "cycles-bundle": render_actions.get("cycles-export-bundle"),
             "investigation": investigation_actions,
             "properties": properties_action,
+            "setting_properties": setting_properties_action,
+            "reset_layout": reset_layout_action,
+            "reset_settings": reset_settings_action,
             "theme_actions": theme_actions,
             **menu_state,
         }
         for menu in (
             simulation_menu, preview_menu, run_menu, render_menu,
-            configuration_menu, view_menu, investigation_menu,
+            configuration_menu, view_menu, investigation_menu, setting_menu,
+            theme_menu,
         ):
             menu.aboutToShow.connect(self._update_workspace_menu_actions)
         if self._workspace_status_timer is None:
@@ -2754,6 +2822,15 @@ class _ShellPreviewRuntime(JsonEditorMixin):
 
         if sys.platform.startswith("linux"):
             os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+        from sphinxsim.ui.theme import (
+            THEME_ENV_VAR,
+            get_theme_name,
+            load_saved_theme,
+            set_theme,
+        )
+
+        if not os.environ.get(THEME_ENV_VAR, "").strip():
+            set_theme(load_saved_theme(get_theme_name()))
         try:
             import pyvista as _pv  # noqa: F401
             from pyvistaqt import BackgroundPlotter  # type: ignore[import]

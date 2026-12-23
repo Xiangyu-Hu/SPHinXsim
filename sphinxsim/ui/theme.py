@@ -311,6 +311,18 @@ def save_theme_preference(theme: str | ThemeTokens) -> ThemeName:
     return name
 
 
+def clear_saved_theme_preference() -> None:
+    """Remove any persisted UI theme override from ``QSettings``."""
+    try:
+        from qtpy import QtCore
+
+        settings = QtCore.QSettings("SPHinXsim", "ui")
+        settings.remove("theme")
+        settings.sync()
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Qt stylesheet builders
 # ---------------------------------------------------------------------------

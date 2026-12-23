@@ -35,10 +35,22 @@ Rotation getRotationFromXAxis(const Vecd &direction)
 }
 #endif
 //=================================================================================================//
-GeometryBuilder::GeometryBuilder(const fs::path &config_path)
+GeometryBuilder::GeometryBuilder(const fs::path &config_path, const fs::path &output_root)
     : config_path_(config_path)
 {
-    IO::initEnvironment();
+    if (!output_root.empty())
+    {
+        IOEnvironment &io_env = IO::initEnvironment(output_root, true, false);
+        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+        if (!IO::hasLogger())
+        {
+            IO::resetLogger(output_root / "sphinxsys.log", false);
+        }
+    }
+    else
+    {
+        IO::initEnvironment();
+    }
 }
 //=================================================================================================//
 GeometryBuilder::~GeometryBuilder() = default;
@@ -52,6 +64,10 @@ void GeometryBuilder::resetInOutputRoot(const fs::path &output_root)
     }
     io_env.resetOutputFolder((output_root / "output").string(), true);
     io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+    if (!IO::hasLogger())
+    {
+        IO::resetLogger(output_root / "sphinxsys.log", false);
+    }
 }
 //=================================================================================================//
 void GeometryBuilder::buildGeometries()

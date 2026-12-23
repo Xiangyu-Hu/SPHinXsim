@@ -53,7 +53,9 @@ class ParticleGeneration;
 class SPHSimulation
 {
   public:
-    SPHSimulation(const fs::path &config_path);
+    SPHSimulation(const fs::path &config_path,
+                  const fs::path &output_root = {},
+                  bool keep_existing = true);
     ~SPHSimulation();
     void resetOutputRoot(const fs::path &output_root, bool keep_existing = false);
     void buildGeometries();

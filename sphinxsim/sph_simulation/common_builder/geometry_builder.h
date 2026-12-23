@@ -70,7 +70,7 @@ struct CircleConfig
 class GeometryBuilder
 {
   public:
-    GeometryBuilder(const fs::path &config_path);
+    GeometryBuilder(const fs::path &config_path, const fs::path &output_root = {});
     ~GeometryBuilder();
     void resetInOutputRoot(const fs::path &output_root);
     void buildGeometries();

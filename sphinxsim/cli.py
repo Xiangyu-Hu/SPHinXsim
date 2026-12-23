@@ -490,9 +490,6 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     assert validated_config_path is not None
     try:
-        sim = sph.SPHSimulation(str(validated_config_path))
-        print(f"Preview runtime config written to: {validated_config_path}")
-
         # Preserve the legacy shared root unless an isolated run directory is requested.
         requested_output_dir = getattr(args, "output_dir", None)
         output_dir = (
@@ -501,7 +498,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             else PROJECT_ROOT / ".build-temp" / "test_simulation"
         )
         output_dir.mkdir(exist_ok=True, parents=True)
-        sim.resetOutputRoot(str(output_dir))
+        sim = sph.SPHSimulation(str(validated_config_path), str(output_dir), False)
+        print(f"Preview runtime config written to: {validated_config_path}")
         print(f"📁 Now, the output folder is changed to: {output_dir}")
 
         sim.buildGeometries()

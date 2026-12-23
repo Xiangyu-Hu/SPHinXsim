@@ -1,5 +1,7 @@
 # Build and temporary files
 .build-temp/
+sphinxsys.log
+sphinxsys.*.log
 
 # Python build artefacts
 __pycache__/

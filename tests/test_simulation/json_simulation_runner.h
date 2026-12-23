@@ -63,10 +63,8 @@ class TemporaryConfig
 inline void runSimulation(const fs::path &config, const fs::path &input_dir,
                           const fs::path &output_root, bool reset_output)
 {
-    SPH::SPHSimulation sim(config);
+    SPH::SPHSimulation sim(config, reset_output ? output_root : fs::path{});
     SPH::IO::getEnvironment().resetInputFolder(input_dir.string(), true);
-    if (reset_output)
-        sim.resetOutputRoot(output_root);
     sim.buildGeometries();
     sim.generateParticles();
     sim.buildSimulation();

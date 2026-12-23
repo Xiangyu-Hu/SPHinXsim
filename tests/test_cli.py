@@ -147,8 +147,12 @@ def _valid_3d_data() -> dict:
 class _FakeSimulation:
     last_output_dir = None
 
-    def __init__(self, config_path):
+    def __init__(self, config_path, output_root=None, keep_existing=True):
         self.config_path = config_path
+        self.keep_existing = keep_existing
+        if output_root is not None:
+            self.output_dir = output_root
+            type(self).last_output_dir = output_root
 
     def resetOutputRoot(self, output_dir):
         self.output_dir = output_dir

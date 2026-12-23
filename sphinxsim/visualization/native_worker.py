@@ -338,8 +338,9 @@ def _worker_main() -> int:
         try:
             if op == "build_geometries":
                 sph = load_sphinxsys_core_nd(int(cmd["ndim"]))
-                builder = sph.GeometryBuilder(str(cmd["config_path"]))
-                builder.resetInOutputRoot(str(cmd["output_dir"]))
+                builder = sph.GeometryBuilder(
+                    str(cmd["config_path"]), str(cmd["output_dir"])
+                )
                 builder.buildGeometries()
                 try:
                     bounds = _serialize_bounds(builder.getShapeBounds())
@@ -348,8 +349,9 @@ def _worker_main() -> int:
                 _write_atomic_json(response_file, {"ok": True, "bounds": bounds})
             elif op == "generate_particles":
                 sph = load_sphinxsys_core_nd(int(cmd["ndim"]))
-                sim = sph.SPHSimulation(str(cmd["config_path"]))
-                sim.resetOutputRoot(str(cmd["output_dir"]))
+                sim = sph.SPHSimulation(
+                    str(cmd["config_path"]), str(cmd["output_dir"]), False
+                )
                 sim.buildGeometries()
                 sim.generateParticles()
                 try:

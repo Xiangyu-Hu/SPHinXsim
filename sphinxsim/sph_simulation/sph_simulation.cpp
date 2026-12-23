@@ -19,11 +19,46 @@
 namespace SPH
 {
 //=================================================================================================//
-SPHSimulation::SPHSimulation(const fs::path &config_path)
+namespace
+{
+int tryParseLogLevel(const fs::path &config_path)
+{
+    try
+    {
+        std::ifstream file(config_path);
+        if (!file.is_open())
+        {
+            return 2;
+        }
+        json config;
+        file >> config;
+        return SimulationBuilder::parseLoglevel(config);
+    }
+    catch (...)
+    {
+        return 2;
+    }
+}
+} // namespace
+//=================================================================================================//
+SPHSimulation::SPHSimulation(const fs::path &config_path,
+                             const fs::path &output_root,
+                             bool keep_existing)
     : config_path_(config_path)
 {
-    IOEnvironment &io_env = IO::initEnvironment();
-    io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+    if (!output_root.empty())
+    {
+        IOEnvironment &io_env = IO::initEnvironment(output_root, keep_existing);
+        const int log_level = tryParseLogLevel(config_path_);
+        IO::resetLogger(output_root / "sphinxsys.log", log_level != 6);
+        IO::setLogLevel(log_level);
+        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+    }
+    else
+    {
+        IOEnvironment &io_env = IO::initEnvironment();
+        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+    }
 }
 //=================================================================================================//
 SPHSimulation::~SPHSimulation() = default;
@@ -38,6 +73,9 @@ void SPHSimulation::resetOutputRoot(const fs::path &output_root, bool keep_exist
     io_env.resetOutputFolder((output_root / "output").string(), keep_existing);
     io_env.resetRestartFolder((output_root / "restart").string(), keep_existing);
     io_env.resetReloadFolder((output_root / "reload").string(), keep_existing);
+    const int log_level = tryParseLogLevel(config_path_);
+    IO::resetLogger(output_root / "sphinxsys.log", log_level != 6);
+    IO::setLogLevel(log_level);
 }
 //=================================================================================================//
 SPHSystem &SPHSimulation::defineSPHSystem(const json &config)

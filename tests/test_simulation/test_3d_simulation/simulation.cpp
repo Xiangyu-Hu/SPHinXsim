@@ -162,9 +162,10 @@ TEST_P(Json, run)
 
 TEST_P(Json, build_geometries)
 {
-    SPH::SPHSimulation simulation(GetParam());
-    simulation.resetOutputRoot(fs::path("geometry_output") / simulation_test::caseNameFromConfig(GetParam()),
-                               false);
+    SPH::SPHSimulation simulation(
+        GetParam(),
+        fs::path("geometry_output") / simulation_test::caseNameFromConfig(GetParam()),
+        false);
     simulation.buildGeometries();
     EXPECT_FALSE(simulation.getShapeBounds().empty());
 }

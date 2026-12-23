@@ -51,16 +51,14 @@ def execute(request, work, *, publish_json=None):
     event("preparing")
     # A separate geometry builder prevents preview output from changing the retained solver's IO root.
     if kind == "geometry":
-        builder = sph.GeometryBuilder(str(config_path))
-        builder.resetInOutputRoot(str(output))
+        builder = sph.GeometryBuilder(str(config_path), str(output))
         builder.buildGeometries()
         exporter.export_geometry(builder.getShapeBounds())
         name, _ = exporter.publish("geometry")
         publish_json(work / "published.json", {"state": "preview_ready", "snapshot": name})
         event("preview_ready")
         return
-    sim = sph.SPHSimulation(str(config_path))
-    sim.resetOutputRoot(str(output), True)
+    sim = sph.SPHSimulation(str(config_path), str(output), True)
     sim.buildGeometries()
     exporter.export_geometry(sim.getShapeBounds())
     name, _ = exporter.publish("geometry")

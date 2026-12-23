@@ -32,8 +32,11 @@ PYBIND11_MODULE(MODULE_NAME, m)
 
     // Bind the main SPHSimulation class (module_local allows importing 2D and 3D in the same process)
     py::class_<SPHSimulation>(m, "SPHSimulation", py::module_local())
-        .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
-             "Initialize SPHSimulation with path to JSON config file")
+        .def(py::init<const std::filesystem::path &, const std::filesystem::path &, bool>(),
+             py::arg("config_path"),
+             py::arg("output_root") = std::filesystem::path{},
+             py::arg("keep_existing") = true,
+             "Initialize SPHSimulation with path to JSON config file and optional output root")
         .def("resetOutputRoot", &SPHSimulation::resetOutputRoot, py::arg("output_root"), py::arg("keep_existing") = false,
              "Override output/restart/reload root folder. Call before building simulation.")
         .def("buildGeometries", &SPHSimulation::buildGeometries,
@@ -70,8 +73,10 @@ PYBIND11_MODULE(MODULE_NAME, m)
 
     // Bind geometry builder utilities
     py::class_<GeometryBuilder>(m, "GeometryBuilder", py::module_local())
-        .def(py::init<const std::filesystem::path &>(), py::arg("config_path"),
-             "Initialize GeometryBuilder with path to JSON config file")
+        .def(py::init<const std::filesystem::path &, const std::filesystem::path &>(),
+             py::arg("config_path"),
+             py::arg("output_root") = std::filesystem::path{},
+             "Initialize GeometryBuilder with path to JSON config file and optional output root")
         .def("resetInOutputRoot", &GeometryBuilder::resetInOutputRoot, py::arg("output_root"),
              "Override output/restart/reload root folder. Call before building geometries.")
         .def("buildGeometries", &GeometryBuilder::buildGeometries,

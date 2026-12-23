@@ -82,9 +82,14 @@ class ThemeTokens:
     # PyVista / VTK 3D viewport (normalized RGB 0..1)
     viewport_main_bg: tuple[float, float, float]
     viewport_sidebar_bg: tuple[float, float, float]
+    viewport_label_bg: tuple[float, float, float]
     viewport_text_color: tuple[float, float, float]
     viewport_axis_color: tuple[float, float, float]
     viewport_gravity_text_color: tuple[float, float, float]
+    viewport_observer_text_color: tuple[float, float, float]
+    viewport_constraint_text_color: tuple[float, float, float]
+    viewport_box_label_text_color: tuple[float, float, float]
+    viewport_domain_color: tuple[float, float, float]
 
 
 DARK_THEME = ThemeTokens(
@@ -148,9 +153,14 @@ DARK_THEME = ThemeTokens(
     # PyVista / VTK viewport
     viewport_main_bg=(0.09, 0.10, 0.12),
     viewport_sidebar_bg=(0.12, 0.14, 0.17),
+    viewport_label_bg=(0.14, 0.16, 0.19),
     viewport_text_color=(0.90, 0.92, 0.95),
     viewport_axis_color=(0.55, 0.59, 0.64),
     viewport_gravity_text_color=(0.30, 0.82, 0.85),
+    viewport_observer_text_color=(0.95, 0.55, 0.95),
+    viewport_constraint_text_color=(0.98, 0.68, 0.36),
+    viewport_box_label_text_color=(0.96, 0.75, 0.42),
+    viewport_domain_color=(1.0, 1.0, 1.0),
 )
 
 LIGHT_THEME = ThemeTokens(
@@ -214,9 +224,14 @@ LIGHT_THEME = ThemeTokens(
     # PyVista / VTK viewport
     viewport_main_bg=(0.95, 0.96, 0.97),
     viewport_sidebar_bg=(0.90, 0.92, 0.94),
+    viewport_label_bg=(0.96, 0.97, 0.98),
     viewport_text_color=(0.12, 0.14, 0.16),
     viewport_axis_color=(0.35, 0.39, 0.43),
     viewport_gravity_text_color=(0.00, 0.48, 0.50),
+    viewport_observer_text_color=(0.55, 0.00, 0.45),
+    viewport_constraint_text_color=(0.55, 0.20, 0.00),
+    viewport_box_label_text_color=(0.45, 0.25, 0.00),
+    viewport_domain_color=(0.35, 0.39, 0.43),
 )
 
 THEMES: dict[ThemeName, ThemeTokens] = {
@@ -351,8 +366,28 @@ def set_windows_title_bar_theme(
             )
             if result == 0:
                 break
+        # Force Windows to repaint the non-client frame immediately when toggling
+        # an already-visible window between light and dark title bars.
+        swp_flags = 0x0001 | 0x0002 | 0x0004 | 0x0020  # NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, swp_flags)
     except Exception:
         pass
+
+
+def viewport_label_colors(
+    theme: str | ThemeTokens | None,
+    role: str = "body",
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return ``(text_color, background_color)`` RGB tuples for a 3D label *role*."""
+    t = _resolve_tokens(theme)
+    text_by_role = {
+        "gravity": t.viewport_gravity_text_color,
+        "observer": t.viewport_observer_text_color,
+        "constraint": t.viewport_constraint_text_color,
+        "box": t.viewport_box_label_text_color,
+        "body": t.viewport_text_color,
+    }
+    return (text_by_role.get(role, t.viewport_text_color), t.viewport_label_bg)
 
 
 def build_palette(theme: str | ThemeTokens | None = None) -> Any:
@@ -662,10 +697,21 @@ def workbench_sidebar_stylesheet(theme: str | ThemeTokens | None = None) -> str:
 
 
 def apply_qt_theme(window: Any, theme: str | ThemeTokens | None = None) -> ThemeTokens:
-    """Apply palette, title-bar mode, and stylesheet to a Qt window."""
+    """Apply palette, OS color scheme hint, title-bar mode, and stylesheet to a Qt window."""
     tokens = _resolve_tokens(theme)
     if window is None:
         return tokens
+    try:
+        from qtpy import QtCore, QtWidgets
+
+        app = QtWidgets.QApplication.instance()
+        style_hints = app.styleHints() if app is not None else None
+        set_scheme = getattr(style_hints, "setColorScheme", None)
+        color_scheme = getattr(QtCore.Qt, "ColorScheme", None)
+        if callable(set_scheme) and color_scheme is not None:
+            set_scheme(color_scheme.Dark if tokens.is_dark else color_scheme.Light)
+    except Exception:
+        pass
     set_windows_title_bar_theme(window, tokens)
     set_palette = getattr(window, "setPalette", None)
     if callable(set_palette):

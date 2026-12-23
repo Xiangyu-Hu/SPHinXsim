@@ -4749,8 +4749,10 @@ class TestPreviewGravityArrow:
             call for call in plotter.label_calls
             if any("Emitter" in label for label in call["labels"])
         )
+        from sphinxsim.ui.theme import get_theme
+
         assert emitter["fill_shape"]
-        assert emitter["shape_color"] == "grey"
+        assert emitter["shape_color"] == get_theme().viewport_label_bg
         assert emitter["shape_opacity"] == 1.0
         observer = next(
             call for call in plotter.label_calls if call["labels"] == ["Observer 1"]

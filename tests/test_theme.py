@@ -183,3 +183,86 @@ def test_json_editor_and_presentation_switch_themes_without_dark_leaks(tmp_path)
     assert presentation.theme_actions["light"].text() == "浅色"
     assert presentation.theme_actions["dark"].text() == "深色"
     window.close()
+
+
+def test_viewport_legend_gravity_observer_and_domain_follow_theme():
+    from types import SimpleNamespace
+
+    from sphinxsim.visualization.preview import _draw_legend
+    from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+
+    for role in ("gravity", "observer", "constraint", "box", "body"):
+        dark_fg, dark_bg = theme_mod.viewport_label_colors("dark", role)
+        light_fg, light_bg = theme_mod.viewport_label_colors("light", role)
+        assert dark_bg != light_bg
+        assert dark_fg != light_fg
+
+    plotter = MagicMock()
+    plotter.renderers = [MagicMock(), MagicMock()]
+    title_actor = MagicMock()
+    content_actor = MagicMock()
+    plotter.renderers[1].actors = {
+        "preview-sidebar-title": title_actor,
+        "preview-sidebar-content": content_actor,
+    }
+    legend = MagicMock()
+    plotter.add_legend.return_value = legend
+    domain_actor = MagicMock()
+
+    _draw_legend(plotter, [("Water", (0.2, 0.4, 0.8))], theme="light")
+    assert plotter.add_legend.call_args.kwargs["bcolor"] == theme_mod.LIGHT_THEME.viewport_sidebar_bg
+    legend.SetBackgroundColor.assert_called_with(*theme_mod.LIGHT_THEME.viewport_sidebar_bg)
+    legend.GetEntryTextProperty().SetColor.assert_called_with(
+        theme_mod.LIGHT_THEME.viewport_text_color
+    )
+
+    gravity_entry = {
+        "actor": MagicMock(),
+        "font_size": 10,
+        "points": [(0.0, 0.0, 0.0)],
+        "labels": ["g = -9.81"],
+        "text_color": theme_mod.DARK_THEME.viewport_gravity_text_color,
+        "label_options": {
+            "shape_color": theme_mod.DARK_THEME.viewport_label_bg,
+            "background_color": theme_mod.DARK_THEME.viewport_label_bg,
+        },
+        "theme_role": "gravity",
+        "config_path": "gravity",
+    }
+    observer_entry = {
+        "actor": MagicMock(),
+        "font_size": 9,
+        "points": [(1.0, 0.0, 0.0)],
+        "labels": ["O1"],
+        "text_color": theme_mod.DARK_THEME.viewport_observer_text_color,
+        "label_options": {
+            "shape_color": theme_mod.DARK_THEME.viewport_label_bg,
+            "background_color": theme_mod.DARK_THEME.viewport_label_bg,
+        },
+        "theme_role": "observer",
+        "config_path": "observers.0",
+    }
+    runtime = _ShellPreviewRuntime()
+    runtime.plotter = plotter
+    runtime._preview_visualizer = SimpleNamespace(
+        _annotation_label_actors=[gravity_entry, observer_entry],
+        _domain_actor=domain_actor,
+        _legend_entries=[("Water", (0.2, 0.4, 0.8))],
+        legend_actor=legend,
+        replace_visibility_actor=MagicMock(),
+    )
+
+    runtime.apply_theme("light")
+    assert gravity_entry["text_color"] == theme_mod.LIGHT_THEME.viewport_gravity_text_color
+    assert gravity_entry["label_options"]["background_color"] == theme_mod.LIGHT_THEME.viewport_label_bg
+    assert observer_entry["text_color"] == theme_mod.LIGHT_THEME.viewport_observer_text_color
+    assert observer_entry["label_options"]["shape_color"] == theme_mod.LIGHT_THEME.viewport_label_bg
+    domain_actor.GetProperty().SetColor.assert_called_with(*theme_mod.LIGHT_THEME.viewport_domain_color)
+    title_actor.GetTextProperty().SetColor.assert_called_with(*theme_mod.LIGHT_THEME.viewport_text_color)
+    content_actor.GetTextProperty().SetColor.assert_called_with(*theme_mod.LIGHT_THEME.viewport_text_color)
+    plotter.show_grid.assert_called_with(
+        font_size=10, color=theme_mod.LIGHT_THEME.viewport_axis_color, bold=False
+    )
+    plotter.remove_legend.assert_called()
+    assert plotter.add_point_labels.call_count == 2
+

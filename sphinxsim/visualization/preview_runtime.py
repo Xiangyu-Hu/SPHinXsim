@@ -2787,9 +2787,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         """Apply *theme* across the workspace window, editor, replay toolbar, tabs, and viewport."""
         from sphinxsim.ui.theme import (
             apply_viewport_theme,
+            get_theme,
             replay_toolbar_stylesheet,
             save_theme_preference,
             set_theme,
+            viewport_label_colors,
         )
 
         tokens = set_theme(theme) if theme is not None else set_theme("dark")
@@ -2808,6 +2810,86 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             tabs_apply = getattr(central, "_sphinxsim_apply_theme", None)
             if callable(tabs_apply):
                 tabs_apply(tokens.name)
+        visualizer = getattr(self, "_preview_visualizer", None)
+        if visualizer is not None and self.plotter is not None:
+            for entry in getattr(visualizer, "_annotation_label_actors", ()):
+                role = entry.get("theme_role")
+                if role is None:
+                    path = entry.get("config_path") or ""
+                    if path == "gravity":
+                        role = "gravity"
+                    elif path.startswith("observers"):
+                        role = "observer"
+                    elif "constraints" in path:
+                        role = "constraint"
+                    elif "oriented_boxes" in path:
+                        role = "box"
+                    else:
+                        role = "body"
+                text_color, bg_color = viewport_label_colors(tokens, role)
+                entry["text_color"] = text_color
+                options = dict(entry.get("label_options") or {})
+                options["shape_color"] = bg_color
+                options["background_color"] = bg_color
+                entry["label_options"] = options
+                self._rebuild_label_actor(entry, int(entry.get("font_size", 9)))
+            domain_actor = getattr(visualizer, "_domain_actor", None)
+            if domain_actor is not None:
+                try:
+                    domain_actor.GetProperty().SetColor(*tokens.viewport_domain_color)
+                except Exception:
+                    pass
+            renderers = getattr(self.plotter, "renderers", None)
+            if renderers is not None and len(renderers) >= 2:
+                try:
+                    actors_map = getattr(renderers[1], "actors", None) or {}
+                    for actor_name in ("preview-sidebar-title", "preview-sidebar-content"):
+                        text_actor = actors_map.get(actor_name)
+                        if text_actor is not None and hasattr(text_actor, "GetTextProperty"):
+                            text_actor.GetTextProperty().SetColor(*tokens.viewport_text_color)
+                except Exception:
+                    pass
+            visibility = getattr(self, "_particle_visibility", None)
+            legend_entries = getattr(visualizer, "_legend_entries", None)
+            if visibility is not None and getattr(visibility, "bodies", None):
+                try:
+                    visibility._update_legend()
+                    visualizer.legend_actor = visibility.legend
+                except Exception:
+                    pass
+            elif legend_entries:
+                try:
+                    from sphinxsim.visualization.preview import _draw_legend
+
+                    self.plotter.subplot(0, 0)
+                    remove_legend = getattr(self.plotter, "remove_legend", None)
+                    if callable(remove_legend):
+                        remove_legend()
+                    visualizer.legend_actor = _draw_legend(
+                        self.plotter, legend_entries, theme=tokens.name
+                    )
+                except Exception:
+                    pass
+            elif getattr(visualizer, "legend_actor", None) is not None:
+                legend = visualizer.legend_actor
+                try:
+                    legend.SetBackgroundColor(*tokens.viewport_sidebar_bg)
+                except Exception:
+                    pass
+                try:
+                    legend.GetEntryTextProperty().SetColor(*tokens.viewport_text_color)
+                except Exception:
+                    pass
+            try:
+                self.plotter.subplot(0, 0)
+            except Exception:
+                pass
+            try:
+                self.plotter.show_grid(
+                    font_size=10, color=tokens.viewport_axis_color, bold=False
+                )
+            except Exception:
+                pass
         apply_viewport_theme(self.plotter, tokens)
         menu_actions = getattr(self, "_workspace_menu_actions", None) or {}
         for theme_key, action in (menu_actions.get("theme_actions") or {}).items():
@@ -3659,8 +3741,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             visualizer._configure_default_view(self.plotter, ndim)
             if preserve_camera:
                 self._restore_camera_state(camera_state)
+            from sphinxsim.ui.theme import get_theme
+
             self.plotter.add_axes()
-            self.plotter.show_grid(font_size=10, color=(0.25, 0.25, 0.25), bold=False)
+            self.plotter.show_grid(
+                font_size=10, color=get_theme().viewport_axis_color, bold=False
+            )
 
             self._install_annotation_hover(visualizer)
 

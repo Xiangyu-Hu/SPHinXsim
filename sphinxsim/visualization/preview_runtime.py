@@ -38,7 +38,7 @@ _LIVE_REFRESH_INTERVAL_MS = 75
 
 def _shell_preview_window_class() -> type:
     from pyvistaqt.window import MainWindow
-    from sphinxsim.ui.theme import apply_window_icon
+    from sphinxsim.ui.theme import install_integrated_title_bar
     from sphinxsim.visualization.time_series import create_preview_tabs
 
     class ShellPreviewWindow(MainWindow):
@@ -46,7 +46,7 @@ def _shell_preview_window_class() -> type:
             super().__init__(*args, **kwargs)
             self._sphinxsim_preview_tabs = create_preview_tabs(self)
             super().setCentralWidget(self._sphinxsim_preview_tabs)
-            icon = apply_window_icon(self)
+            icon = install_integrated_title_bar(self)
             if icon is None or icon.isNull():
                 warnings.warn(
                     f"Could not load SPHinXsys window icon from {PROJECT_ROOT / 'assets' / 'images'}",
@@ -2554,9 +2554,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return
 
         menu_bar.clear()
-        from sphinxsim.ui.theme import install_menubar_logo
+        from sphinxsim.ui.theme import install_integrated_title_bar
 
-        install_menubar_logo(app_window)
+        install_integrated_title_bar(app_window)
         menu_state: dict[str, Any] = {}
         simulation_menu = menu_bar.addMenu("Simulation")
         simulation_menu.setObjectName("sphinxsim-menu-simulation")

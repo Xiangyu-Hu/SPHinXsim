@@ -288,3 +288,30 @@ def test_apply_window_icon_and_menubar_logo():
     assert [a.text() for a in window.menuBar().actions()] == ["Simulation"]
     window.close()
 
+
+def test_install_integrated_title_bar_layout_and_controls():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    qt_core = pytest.importorskip("qtpy.QtCore")
+    qt_widgets = pytest.importorskip("qtpy.QtWidgets")
+
+    window = qt_widgets.QMainWindow()
+    for label in ("Simulation", "Investigation", "Setting", "Help"):
+        window.menuBar().addMenu(label)
+    icon = theme_mod.install_integrated_title_bar(window)
+    assert icon is not None and not icon.isNull()
+    assert window.windowFlags() & qt_core.Qt.WindowType.FramelessWindowHint
+
+    logo = window.menuBar().cornerWidget(qt_core.Qt.Corner.TopLeftCorner)
+    controls = window.menuBar().cornerWidget(qt_core.Qt.Corner.TopRightCorner)
+    assert logo is not None and logo.objectName() == "sphinxsim-menubar-logo"
+    assert controls is not None and controls.objectName() == "sphinxsim-window-controls"
+    assert controls.findChild(qt_widgets.QToolButton, "sphinxsim-window-min") is not None
+    assert controls.findChild(qt_widgets.QToolButton, "sphinxsim-window-max") is not None
+    assert controls.findChild(qt_widgets.QToolButton, "sphinxsim-window-close") is not None
+    assert [a.text() for a in window.menuBar().actions()] == [
+        "Simulation", "Investigation", "Setting", "Help"
+    ]
+    assert "#sphinxsim-window-close:hover" in theme_mod.workspace_window_stylesheet("dark")
+    assert "#sphinxsim-window-close:hover" in theme_mod.workspace_window_stylesheet("light")
+    window.close()
+

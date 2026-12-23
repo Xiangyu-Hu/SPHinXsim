@@ -429,9 +429,16 @@ def workspace_window_stylesheet(theme: str | ThemeTokens | None = None) -> str:
     t = _resolve_tokens(theme)
     return (
         f"QMainWindow {{ background: {t.bg}; color: {t.fg}; }}"
-        f"QMenuBar {{ background: {t.surface}; color: {t.fg}; border-bottom: 1px solid {t.border_subtle}; }}"
-        "QMenuBar::item { padding: 5px 9px; background: transparent; }"
+        f"QMenuBar {{ background: {t.surface}; color: {t.fg}; border-bottom: 1px solid {t.border_subtle}; min-height: 30px; }}"
+        "QMenuBar::item { padding: 6px 10px; background: transparent; }"
         f"QMenuBar::item:selected {{ background: {t.hover_bg}; color: {t.fg_strong}; }}"
+        "QWidget#sphinxsim-window-controls { background: transparent; }"
+        "QToolButton#sphinxsim-window-min, QToolButton#sphinxsim-window-max, QToolButton#sphinxsim-window-close { "
+        f"background: transparent; color: {t.fg}; border: 0; border-radius: 0; "
+        "min-width: 42px; min-height: 30px; padding: 0; font-size: 13px; }"
+        f"QToolButton#sphinxsim-window-min:hover, QToolButton#sphinxsim-window-max:hover {{ background: {t.hover_bg}; color: {t.fg_strong}; }}"
+        "QToolButton#sphinxsim-window-close:hover { background: #e81123; color: #ffffff; }"
+        "QLabel#sphinxsim-menubar-logo { background: transparent; }"
         f"QMenu {{ background: {t.surface_raised}; color: {t.fg}; border: 1px solid {t.border}; }}"
         "QMenu::item { padding: 5px 24px 5px 10px; }"
         f"QMenu::item:selected {{ background: {t.accent_bg}; color: {t.on_accent}; }}"
@@ -770,8 +777,8 @@ def install_menubar_logo(window: Any, icon: Any = None, *, force: bool = False) 
         return False
 
 
-def apply_window_icon(window: Any) -> Any:
-    """Apply the SPHinXsys icon to *window*, ``QApplication``, and non-Windows menu bar."""
+def apply_window_icon(window: Any, *, menubar_logo: bool = True) -> Any:
+    """Apply the SPHinXsys icon to *window*, ``QApplication``, and optionally menu bar."""
     if window is None:
         return None
     try:
@@ -786,8 +793,251 @@ def apply_window_icon(window: Any) -> Any:
         app = QtWidgets.QApplication.instance()
         if app is not None and hasattr(app, "setWindowIcon"):
             app.setWindowIcon(icon)
-        install_menubar_logo(window, icon)
+        if menubar_logo:
+            install_menubar_logo(window, icon)
         return icon
+    except Exception:
+        return None
+
+
+def _build_titlebar_filter_class() -> type:
+    from qtpy import QtCore
+
+    class _TitleBarEventFilter(QtCore.QObject):
+        """Enable dragging, double-click maximize, and edge resizing on frameless windows."""
+
+        _RESIZE_MARGIN = 6
+
+        def __init__(self, window: Any, menu_bar: Any, max_button: Any) -> None:
+            super().__init__(window)
+            self._window = window
+            self._menu_bar = menu_bar
+            self._max_button = max_button
+            self._drag_offset: Any = None
+            self._active_cursor: Any = None
+            self._in_filter = False
+            self._sync_max_button()
+
+        def _sync_max_button(self) -> None:
+            if self._max_button is None:
+                return
+            maximized = bool(self._window.isMaximized())
+            glyph = "❐" if maximized else "□"
+            if self._max_button.text() != glyph:
+                self._max_button.setText(glyph)
+                self._max_button.setToolTip("Restore" if maximized else "Maximize")
+
+        def _toggle_maximize(self) -> None:
+            if self._window.isMaximized():
+                self._window.showNormal()
+            else:
+                self._window.showMaximized()
+            self._sync_max_button()
+
+        def _is_drag_surface(self, watched: Any, event: Any) -> bool:
+            if watched is self._menu_bar:
+                return self._menu_bar.actionAt(event.position().toPoint()) is None
+            return getattr(watched, "objectName", lambda: "")() == "sphinxsim-menubar-logo"
+
+        def _resize_edges(self, pos: Any) -> Any:
+            if self._window.isMaximized() or self._window.isFullScreen():
+                return QtCore.Qt.Edge(0)
+            margin = self._RESIZE_MARGIN
+            w, h = self._window.width(), self._window.height()
+            x, y = pos.x(), pos.y()
+            edges = QtCore.Qt.Edge(0)
+            if x <= margin:
+                edges |= QtCore.Qt.Edge.LeftEdge
+            elif x >= w - margin:
+                edges |= QtCore.Qt.Edge.RightEdge
+            if y <= margin:
+                edges |= QtCore.Qt.Edge.TopEdge
+            elif y >= h - margin:
+                edges |= QtCore.Qt.Edge.BottomEdge
+            return edges
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:
+            if self._in_filter:
+                return False
+            self._in_filter = True
+            try:
+                etype = event.type()
+                if watched is self._window:
+                    if etype == QtCore.QEvent.Type.WindowStateChange:
+                        self._sync_max_button()
+                    elif etype == QtCore.QEvent.Type.HoverMove:
+                        edges = self._resize_edges(event.position().toPoint())
+                        if edges in (
+                            QtCore.Qt.Edge.LeftEdge | QtCore.Qt.Edge.TopEdge,
+                            QtCore.Qt.Edge.RightEdge | QtCore.Qt.Edge.BottomEdge,
+                        ):
+                            desired = QtCore.Qt.CursorShape.SizeFDiagCursor
+                        elif edges in (
+                            QtCore.Qt.Edge.RightEdge | QtCore.Qt.Edge.TopEdge,
+                            QtCore.Qt.Edge.LeftEdge | QtCore.Qt.Edge.BottomEdge,
+                        ):
+                            desired = QtCore.Qt.CursorShape.SizeBDiagCursor
+                        elif edges in (QtCore.Qt.Edge.LeftEdge, QtCore.Qt.Edge.RightEdge):
+                            desired = QtCore.Qt.CursorShape.SizeHorCursor
+                        elif edges in (QtCore.Qt.Edge.TopEdge, QtCore.Qt.Edge.BottomEdge):
+                            desired = QtCore.Qt.CursorShape.SizeVerCursor
+                        else:
+                            desired = None
+                        if desired != self._active_cursor:
+                            self._active_cursor = desired
+                            if desired is None:
+                                self._window.unsetCursor()
+                            else:
+                                self._window.setCursor(desired)
+                    elif (
+                        etype == QtCore.QEvent.Type.MouseButtonPress
+                        and event.button() == QtCore.Qt.MouseButton.LeftButton
+                    ):
+                        edges = self._resize_edges(event.position().toPoint())
+                        if edges:
+                            handle = self._window.windowHandle()
+                            if handle is not None and hasattr(handle, "startSystemResize"):
+                                if handle.startSystemResize(edges):
+                                    return True
+                    return False
+
+                if etype not in (
+                    QtCore.QEvent.Type.MouseButtonDblClick,
+                    QtCore.QEvent.Type.MouseButtonPress,
+                    QtCore.QEvent.Type.MouseMove,
+                    QtCore.QEvent.Type.MouseButtonRelease,
+                ):
+                    return False
+
+                if etype == QtCore.QEvent.Type.MouseButtonRelease:
+                    self._drag_offset = None
+                    return False
+
+                if etype == QtCore.QEvent.Type.MouseMove:
+                    if self._drag_offset is not None and (
+                        event.buttons() & QtCore.Qt.MouseButton.LeftButton
+                    ):
+                        self._window.move(event.globalPosition().toPoint() - self._drag_offset)
+                        return True
+                    return False
+
+                if not self._is_drag_surface(watched, event):
+                    return False
+
+                if etype == QtCore.QEvent.Type.MouseButtonDblClick:
+                    if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                        self._toggle_maximize()
+                        return True
+                elif etype == QtCore.QEvent.Type.MouseButtonPress:
+                    if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                        # Prefer native OS move (Wayland/X11/Windows/macOS); fall back to manual move.
+                        handle = self._window.windowHandle()
+                        if handle is not None and hasattr(handle, "startSystemMove"):
+                            if handle.startSystemMove():
+                                return True
+                        self._drag_offset = (
+                            event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
+                        )
+                        return True
+                return False
+            finally:
+                self._in_filter = False
+
+    return _TitleBarEventFilter
+
+
+def install_integrated_title_bar(window: Any, *, icon: Any = None) -> Any:
+    """Merge the SPHinXsys logo, top-level menus, and window buttons into one top bar.
+
+    Uses a frameless window with ``QMenuBar`` corner widgets so ``window.menuBar()``
+    and its ``actions()`` remain native and completely intact (VS Code-style header).
+    """
+    if window is None:
+        return None
+    try:
+        from qtpy import QtCore, QtWidgets
+
+        menu_bar_fn = getattr(window, "menuBar", None)
+        if not callable(menu_bar_fn):
+            return None
+        menu_bar = menu_bar_fn()
+        if not isinstance(menu_bar, QtWidgets.QMenuBar):
+            return None
+
+        resolved_icon = icon if icon is not None else apply_window_icon(window, menubar_logo=False)
+
+        # Configure frameless window while retaining system minimize/maximize/close flags.
+        flags = window.windowFlags()
+        if not (flags & QtCore.Qt.WindowType.FramelessWindowHint):
+            was_visible = window.isVisible()
+            window.setWindowFlags(
+                flags
+                | QtCore.Qt.WindowType.FramelessWindowHint
+                | QtCore.Qt.WindowType.WindowSystemMenuHint
+                | QtCore.Qt.WindowType.WindowMinMaxButtonsHint
+                | QtCore.Qt.WindowType.WindowCloseButtonHint
+            )
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_Hover, True)
+            if was_visible:
+                window.show()
+
+        install_menubar_logo(window, resolved_icon, force=True)
+
+        existing_controls = menu_bar.cornerWidget(QtCore.Qt.Corner.TopRightCorner)
+        if existing_controls is not None and existing_controls.objectName() == "sphinxsim-window-controls":
+            controls = existing_controls
+            max_button = controls.findChild(QtWidgets.QToolButton, "sphinxsim-window-max")
+        else:
+            controls = QtWidgets.QWidget(menu_bar)
+            controls.setObjectName("sphinxsim-window-controls")
+            layout = QtWidgets.QHBoxLayout(controls)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+
+            min_btn = QtWidgets.QToolButton(controls)
+            min_btn.setObjectName("sphinxsim-window-min")
+            min_btn.setText("—")
+            min_btn.setToolTip("Minimize")
+            min_btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            min_btn.clicked.connect(window.showMinimized)
+            layout.addWidget(min_btn)
+
+            max_button = QtWidgets.QToolButton(controls)
+            max_button.setObjectName("sphinxsim-window-max")
+            max_button.setText("❐" if window.isMaximized() else "□")
+            max_button.setToolTip("Restore" if window.isMaximized() else "Maximize")
+            max_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
+            def _toggle_max() -> None:
+                if window.isMaximized():
+                    window.showNormal()
+                else:
+                    window.showMaximized()
+
+            max_button.clicked.connect(_toggle_max)
+            layout.addWidget(max_button)
+
+            close_btn = QtWidgets.QToolButton(controls)
+            close_btn.setObjectName("sphinxsim-window-close")
+            close_btn.setText("✕")
+            close_btn.setToolTip("Close")
+            close_btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            close_btn.clicked.connect(window.close)
+            layout.addWidget(close_btn)
+
+            menu_bar.setCornerWidget(controls, QtCore.Qt.Corner.TopRightCorner)
+
+        if not hasattr(window, "_sphinxsim_titlebar_filter"):
+            filter_cls = _build_titlebar_filter_class()
+            event_filter = filter_cls(window, menu_bar, max_button)
+            window._sphinxsim_titlebar_filter = event_filter
+            window.installEventFilter(event_filter)
+            menu_bar.installEventFilter(event_filter)
+        logo = menu_bar.cornerWidget(QtCore.Qt.Corner.TopLeftCorner)
+        if logo is not None and hasattr(window, "_sphinxsim_titlebar_filter"):
+            logo.installEventFilter(window._sphinxsim_titlebar_filter)
+
+        return resolved_icon
     except Exception:
         return None
 

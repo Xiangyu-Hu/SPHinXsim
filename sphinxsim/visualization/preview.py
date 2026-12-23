@@ -341,6 +341,7 @@ class ConfigVisualizer:
         config_path: Path | None = None,
         off_screen: bool = False,
         output_root: Path | None = None,
+        keep_existing_output: bool = False,
         visibility: dict[str, bool] | None = None,
     ) -> None:
         self.config = config
@@ -356,6 +357,7 @@ class ConfigVisualizer:
         self.particle_visibility = None
         self._particle_actors: dict[str, Any] = {}
         self.output_root = Path(output_root) if output_root is not None else None
+        self.keep_existing_output = keep_existing_output
 
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
@@ -1032,6 +1034,7 @@ class ConfigVisualizer:
                         runtime_config_path,
                         vtp_output_dir,
                         self.project_root,
+                        keep_existing=self.keep_existing_output,
                     )
                     raw_bounds = sim_proxy.build_and_generate_particles()
                     self._shape_bounds_cache = (
@@ -1043,7 +1046,9 @@ class ConfigVisualizer:
                     self._particle_runtime_config_path = runtime_config_path
                 else:
                     sim = sph.SPHSimulation(
-                        str(runtime_config_path), str(vtp_output_dir), False
+                        str(runtime_config_path),
+                        str(vtp_output_dir),
+                        self.keep_existing_output,
                     )
                     sim.buildGeometries()
                     sim.generateParticles()

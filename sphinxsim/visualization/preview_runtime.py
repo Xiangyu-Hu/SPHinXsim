@@ -112,6 +112,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
     def __init__(self, *, config_type=None, write_config=None) -> None:
         self.config_type = config_type or SimulationConfig
         self.write_config = write_config or _write_validated_config
+        self._trial_store_factory = None
+        self._trial_store: Any | None = None
+        self._trial_id: str | None = None
         self.plotter: Any | None = None
         self.last_signature: str | None = None
         self._using_background_plotter = False
@@ -1397,6 +1400,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             print("✅ Simulation initialized")
         except Exception as exc:
             self.discard_pending_simulation()
+            try:
+                self._mark_trial_finished("failed", error=str(exc)[:500])
+            except (OSError, RuntimeError, TypeError, ValueError) as state_exc:
+                print(
+                    f"❌ Could not record staged trial failure: {state_exc}",
+                    file=sys.stderr,
+                )
             self._workspace_simulation_state = "Simulation: initialization failed"
             self._sync_workspace_simulation_status()
             print(f"❌ Simulation initialization failed: {exc}", file=sys.stderr)
@@ -1462,6 +1472,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 file=sys.stderr,
             )
             return 1
+        if self._trial_store is not None and self._trial_id is not None:
+            try:
+                self._mark_trial_finished("running")
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                print(f"❌ Could not start staged trial: {exc}", file=sys.stderr)
+                return 1
         runtime_config_path = self._pending_runtime_config_path
         self._pending_simulation = None
         self._pending_runtime_config_path = None
@@ -1481,16 +1497,39 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             def run_simulation() -> None:
                 try:
                     simulation.run()
-                    self._animation_run_succeeded = True
-                    self._workspace_simulation_state = "Simulation: completed"
-                    print("✅ Simulation completed successfully!")
+                    if getattr(simulation, "_is_subprocess_simulation", False) is True:
+                        simulation.close()
+                    _remove_temporary_file(runtime_config_path, "preview configuration")
                 except Exception as exc:
+                    try:
+                        self._mark_trial_finished("failed", error=str(exc))
+                    except (OSError, RuntimeError, TypeError, ValueError) as state_exc:
+                        print(
+                            f"❌ Could not record staged trial failure: {state_exc}",
+                            file=sys.stderr,
+                        )
                     self._workspace_simulation_state = "Simulation: failed"
                     print(f"❌ Continued run failed: {exc}", file=sys.stderr)
+                else:
+                    try:
+                        self._mark_trial_finished("succeeded")
+                    except (OSError, RuntimeError, TypeError, ValueError) as state_exc:
+                        self._workspace_simulation_state = "Simulation: failed"
+                        print(
+                            f"❌ Solver completed, but the staged trial could not be "
+                            f"marked successful: {state_exc}",
+                            file=sys.stderr,
+                        )
+                    else:
+                        self._animation_run_succeeded = True
+                        self._workspace_simulation_state = "Simulation: completed"
+                        print("✅ Simulation completed successfully!")
                 finally:
                     self._animation_run_completed = True
                     if self._active_run_simulation is simulation:
                         self._active_run_simulation = None
+                    if self._live_output_dir is not None:
+                        self._watch_output_dir = self._live_output_dir
                     if getattr(simulation, "_is_subprocess_simulation", False) is True:
                         simulation.close()
                     _remove_temporary_file(runtime_config_path, "preview configuration")
@@ -1509,6 +1548,16 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             return 1
         finally:
             if not run_started:
+                try:
+                    self._mark_trial_finished(
+                        "failed",
+                        error="Solver worker could not be started",
+                    )
+                except (OSError, RuntimeError, TypeError, ValueError) as state_exc:
+                    print(
+                        f"❌ Could not record staged trial failure: {state_exc}",
+                        file=sys.stderr,
+                    )
                 if self._active_run_simulation is simulation:
                     self._active_run_simulation = None
                 if getattr(simulation, "_is_subprocess_simulation", False) is True:
@@ -1516,6 +1565,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 if self._live_run_thread is run_thread:
                     self._live_run_thread = previous_thread
                 _remove_temporary_file(runtime_config_path, "preview configuration")
+
+    def _mark_trial_finished(self, state: str, **details: Any) -> None:
+        if self._trial_store is None or self._trial_id is None:
+            return
+        self._trial_store.transition(self._trial_id, state, **details)
 
     def pump_ui_events(self) -> None:
         """Keep the persistent preview responsive while shell work blocks."""
@@ -3280,13 +3334,41 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._preview_visibility = {}
             self._preview_geometry_clipping = {}
         self._preview_path = resolved_config_path
-        visualizer = ConfigVisualizer(
-            config,
-            PROJECT_ROOT,
-            config_path=resolved_config_path,
-            off_screen=False,
-            visibility=self._preview_visibility,
+        trial_store = (
+            self._trial_store_factory(resolved_config_path)
+            if self._trial_store_factory is not None
+            else None
         )
+        output_root = None
+        if trial_store is not None:
+            if with_particles:
+                self.discard_pending_simulation()
+                try:
+                    trial_record = trial_store.begin(
+                        resolved_config_path,
+                        preserve_restart=getattr(config, "restart", None) is not None,
+                    )
+                except Exception as exc:
+                    print(f"❌ Could not prepare staged trial: {exc}", file=sys.stderr)
+                    return 1
+                self._trial_store = trial_store
+                self._trial_id = trial_record["trial_id"]
+            else:
+                self._trial_store = trial_store
+                record = trial_store.record()
+                self._trial_id = record["trial_id"] if record is not None else None
+            output_root = trial_store.output_root
+        visualizer_kwargs = {
+            "config_path": resolved_config_path,
+            "off_screen": False,
+            "visibility": self._preview_visibility,
+        }
+        if trial_store is not None:
+            visualizer_kwargs.update(
+                output_root=output_root,
+                keep_existing_output=with_particles,
+            )
+        visualizer = ConfigVisualizer(config, PROJECT_ROOT, **visualizer_kwargs)
 
         ndim = visualizer._spatial_dim()
         preserve_camera = (
@@ -3441,7 +3523,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                     ) = pending_simulation
                     self._pending_initialized = False
                     self._live_output_dir = vtp_dir or (
-                        PROJECT_ROOT / ".build-temp" / "test_simulation" / "output"
+                        trial_store.output_directory
+                        if trial_store is not None
+                        else PROJECT_ROOT / ".build-temp" / "test_simulation" / "output"
                     )
                     proxy_names = proxy_observer_names(config)
                     self._live_particle_body_names = (

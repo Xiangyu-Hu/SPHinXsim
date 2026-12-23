@@ -255,7 +255,7 @@ class InvestigationController:
         )
         reference = run.get("reference")
         if not reference:
-            raise ValueError(f"{run_id} has no submitted job.")
+            return run
         state = self.session.status()
         self.session.handle({
             "operation": "result",
@@ -268,15 +268,23 @@ class InvestigationController:
         return run
 
     def show_run(self, investigation_id: str, run_id: str) -> None:
-        self._show_run(investigation_id, run_id)
+        run = self._show_run(investigation_id, run_id)
+        if not run.get("reference") and run.get("result_output"):
+            output = self.store.jobs.path(run["result_output"])
+            self.session.runtime.show_time_series(output)
 
     def animate_run(self, investigation_id: str, run_id: str) -> None:
         run = self._show_run(investigation_id, run_id)
         if run["status"] != "succeeded":
             raise ValueError(f"Animation requires a succeeded run; {run_id} is {run['status']}.")
         config_path = self.store.config_path(investigation_id, run_id)
-        job_id = self.store.jobs.resolve(run["reference"])
-        output = self.store.jobs.job_path(job_id) / "solver" / "output"
+        if run.get("reference"):
+            job_id = self.store.jobs.resolve(run["reference"])
+            output = self.store.jobs.job_path(job_id) / "solver" / "output"
+        elif run.get("result_output"):
+            output = self.store.jobs.path(run["result_output"])
+        else:
+            raise ValueError(f"{run_id} has no available output.")
         result = self.session.runtime.replay_saved_run(config_path, output)
         if result != 0:
             raise ValueError("Could not start animation; see the desktop status message.")

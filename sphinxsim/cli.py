@@ -475,7 +475,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             mode="w",
             suffix=".json",
             delete=False,
-            prefix="sphinxsim_run_",
+            prefix=".sphinxsim_run_",
             dir=str(config_path.parent),
         ) as tmp_cfg:
             validated_config_path = Path(tmp_cfg.name)
@@ -489,16 +489,54 @@ def cmd_run(args: argparse.Namespace) -> int:
             _remove_temporary_file(validated_config_path, "validated run config")
 
     assert validated_config_path is not None
+    trial_store = None
+    trial_id: str | None = None
+
+    def mark_trial_failed(error: BaseException) -> None:
+        if trial_store is None or trial_id is None:
+            return
+        try:
+            record = trial_store.record()
+            if record is None or record.get("state") not in {"prepared", "running"}:
+                return
+            trial_store.transition(trial_id, "failed", error=str(error)[:500])
+        except (OSError, RuntimeError, TypeError, ValueError) as state_error:
+            print(f"❌ Could not record staged trial failure: {state_error}", file=sys.stderr)
+
     try:
-        # Preserve the legacy shared root unless an isolated run directory is requested.
         requested_output_dir = getattr(args, "output_dir", None)
-        output_dir = (
-            Path(requested_output_dir).resolve()
-            if requested_output_dir
-            else PROJECT_ROOT / ".build-temp" / "test_simulation"
-        )
+        if requested_output_dir:
+            output_dir = Path(requested_output_dir).resolve()
+            from sphinxsim.runtime.trials import TrialStore
+
+            prior_trial_store = TrialStore(
+                getattr(args, "trial_root", None)
+                or _workspace_root_for(config_path, getattr(args, "root", None))
+            )
+            prior_trial_store.invalidate(
+                "A later foreground run used an explicit output directory"
+            )
+        else:
+            from sphinxsim.runtime.trials import TrialStore
+
+            trial_store = TrialStore(
+                getattr(args, "trial_root", None)
+                or _workspace_root_for(config_path, getattr(args, "root", None))
+            )
+            trial = trial_store.begin(
+                config_path,
+                preserve_restart=config.restart is not None,
+            )
+            trial_id = trial["trial_id"]
+            output_dir = trial_store.output_root
         output_dir.mkdir(exist_ok=True, parents=True)
-        sim = sph.SPHSimulation(str(validated_config_path), str(output_dir), False)
+        if trial_store is not None and trial_id is not None:
+            trial_store.transition(trial_id, "running")
+        sim = sph.SPHSimulation(
+            str(validated_config_path),
+            str(output_dir),
+            trial_store is not None,
+        )
         print(f"Preview runtime config written to: {validated_config_path}")
         print(f"📁 Now, the output folder is changed to: {output_dir}")
 
@@ -515,6 +553,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         # Run simulation
         print("\n🚀 Running simulation...")
         sim.run()
+        if trial_store is not None and trial_id is not None:
+            trial_store.transition(trial_id, "succeeded")
 
         print("✅ Simulation completed successfully!")
         print(f"\n📊 Run summary:")
@@ -538,6 +578,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 0
 
     except RuntimeError as e:
+        mark_trial_failed(e)
         if "C++ extension" in str(e):
             print("❌ C++ extension not available")
             print("\n🔧 Please build the C++ extension:")
@@ -549,12 +590,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise
 
     except NotImplementedError as e:
+        mark_trial_failed(e)
         print(f"❌ Feature not yet implemented: {e}")
         print("\n💡 Tip: Try a fluid-only simulation like:")
         print('   "water dam break for 1 second"')
         return 1
 
     except Exception as e:
+        mark_trial_failed(e)
         print(f"❌ Unexpected error: {e}")
         import traceback
         traceback.print_exc()
@@ -635,6 +678,14 @@ def cmd_preview(args: argparse.Namespace) -> int:
     off_screen = getattr(args, "off_screen", False)
     watch_mode = getattr(args, "watch", False)
     watch_output_dir = getattr(args, "watch_output_dir", None)
+    from sphinxsim.runtime.trials import TrialStore
+
+    workspace_root = _workspace_root_for(
+        resolved_config_path,
+        getattr(args, "trial_root", None)
+        or getattr(args, "root", None),
+    )
+    trial_store = TrialStore(workspace_root)
 
     # Screenshot mode implies off-screen rendering.
     if screenshot_path:
@@ -642,6 +693,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
     if watch_mode and not off_screen:
         runtime = _ShellPreviewRuntime()
+        runtime._trial_store_factory = lambda _: TrialStore(workspace_root)
         rc = runtime.show_or_update(
             config,
             resolved_config_path=resolved_config_path,
@@ -672,12 +724,22 @@ def cmd_preview(args: argparse.Namespace) -> int:
     print("   Building C++ geometry; bounds cache fallback will be used if VTP meshes are unavailable.")
     if with_particles:
         print("   Particle generation overlay is enabled (--with-particles).")
+        try:
+            trial_store.begin(
+                resolved_config_path,
+                preserve_restart=config.restart is not None,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            print(f"❌ Could not prepare staged trial: {exc}", file=sys.stderr)
+            return 1
 
     visualizer = ConfigVisualizer(
         config,
         PROJECT_ROOT,
         config_path=resolved_config_path,
         off_screen=off_screen,
+        output_root=trial_store.output_root,
+        keep_existing_output=with_particles,
     )
     try:
         visualizer.preview(
@@ -829,7 +891,12 @@ def cmd_results(args: argparse.Namespace) -> int:
     output_dir = (
         Path(args.output_dir).resolve()
         if getattr(args, "output_dir", None)
-        else PROJECT_ROOT / ".build-temp" / "test_simulation"
+        else _workspace_root_for(
+            config_path,
+            getattr(args, "root", None),
+        )
+        / ".sphinxsim"
+        / "staging"
     )
     try:
         summary = summarize_run_results(config_path, output_dir)
@@ -1305,7 +1372,20 @@ def cmd_shell(args: argparse.Namespace) -> int:
     shell_sim = None
     shell_rl_env: Any = None
     shell_rl_episode = 0
+
+    def trial_store_for(config_file: Path):
+        from sphinxsim.runtime.trials import TrialStore
+
+        return TrialStore(_workspace_root_for(config_file, explicit_root))
+
+    def staging_output_root(config_file: Path | None = None) -> Path:
+        selected_config = config_file or config_path
+        if selected_config is None:
+            return PROJECT_ROOT / ".sphinxsim" / "staging"
+        return trial_store_for(selected_config).output_root
+
     preview_runtime = _ShellPreviewRuntime()
+    preview_runtime._trial_store_factory = trial_store_for
     investigation_context: dict[str, Any] = {}
 
     def _run_shell_investigation_action(action_key: str) -> None:
@@ -1825,6 +1905,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 with_particles=with_particles,
             )
             if rc == 0:
+                active_output_dir = staging_output_root(resolved_config_path)
                 if watch_mode:
                     out_dir = (
                         Path(watch_out).resolve()
@@ -1937,6 +2018,8 @@ def cmd_shell(args: argparse.Namespace) -> int:
                     with_particles=True,
                     force=True,
                 )
+                if preview_rc == 0:
+                    active_output_dir = staging_output_root(resolved_config_path)
                 if preview_rc == 0 and preview_runtime.initialize_simulation() == 0:
                     _ = preview_runtime.continue_to_run()
                 continue
@@ -1950,7 +2033,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             output_dir = (
                 Path(custom_out_dir).resolve()
                 if custom_out_dir is not None
-                else PROJECT_ROOT / ".build-temp" / "test_simulation"
+                else staging_output_root(config_path)
             )
             active_output_dir = output_dir
             if preview_runtime._watch_config_path is not None:
@@ -1968,6 +2051,9 @@ def cmd_shell(args: argparse.Namespace) -> int:
                         argparse.Namespace(
                             config_file=str(config_path),
                             output_dir=str(output_dir) if custom_out_dir else None,
+                            trial_root=str(
+                                _workspace_root_for(config_path, explicit_root)
+                            ),
                         )
                     )
                     continue
@@ -2017,6 +2103,13 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 run_cmd = [sys.executable, "-m", "sphinxsim", "run", str(resolved_config_path)]
                 if custom_out_dir is not None:
                     run_cmd.extend(["--output-dir", str(output_dir)])
+                if config_path is not None:
+                    run_cmd.extend(
+                        [
+                            "--trial-root",
+                            str(_workspace_root_for(resolved_config_path, explicit_root)),
+                        ]
+                    )
                 process = subprocess.Popen(
                     run_cmd,
                     cwd=str(resolved_config_path.parent),
@@ -2064,7 +2157,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
                 sub_args.append(str(_resolve_preview_config_path(str(config_path)).resolve()))
             sub_args.extend(parts[1:])
             if "--output-dir" not in parts:
-                default_out = active_output_dir or (PROJECT_ROOT / ".build-temp" / "test_simulation")
+                default_out = active_output_dir or staging_output_root(config_path)
                 sub_args.extend(["--output-dir", str(default_out)])
             if "--json" in parts and "--root" not in parts:
                 try:
@@ -2081,9 +2174,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
             continue
 
         if cmd == "plot":
-            output_dir = active_output_dir or (
-                PROJECT_ROOT / ".build-temp" / "test_simulation"
-            )
+            output_dir = active_output_dir or staging_output_root(config_path)
             parse_ok = True
             idx = 1
             while idx < len(parts):
@@ -2711,7 +2802,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         default=None,
         metavar="DIR",
-        help="Simulation output directory (defaults to .build-temp/test_simulation).",
+        help="Simulation output root (defaults to the config workspace's .sphinxsim/staging).",
     )
     res_p.add_argument(
         "--screenshot",
@@ -2835,7 +2926,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         default=None,
         metavar="DIR",
-        help="Write simulation artifacts under DIR instead of the legacy shared output root.",
+        help="Write simulation artifacts under DIR instead of the workspace staging root.",
+    )
+    run.add_argument(
+        "--trial-root",
+        default=None,
+        help=argparse.SUPPRESS,
     )
     run.set_defaults(func=cmd_run)
 
@@ -2854,6 +2950,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--with-particles",
         action="store_true",
         help="Also run particle generation and overlay the latest generated particles per body.",
+    )
+    prev.add_argument(
+        "--trial-root",
+        default=None,
+        help=argparse.SUPPRESS,
     )
     prev.add_argument(
         "--off-screen",
@@ -2970,7 +3071,12 @@ def main(argv: list[str] | None = None, *, publish_json=None) -> int:
                          (("lease_seconds", 600), ("refresh_seconds", 10), ("wall_seconds", 3600)))
     if args.command in ("validate", "run", "preview", "templates", "init", "restore", "results") and (structured or policy_changed):
         if args.command == "results" and getattr(args, "output_dir", None) is None:
-            args.output_dir = str(PROJECT_ROOT / ".build-temp" / "test_simulation")
+            result_config = _resolve_preview_config_path(args.config_file)
+            args.output_dir = str(
+                _workspace_root_for(result_config, getattr(args, "root", None))
+                / ".sphinxsim"
+                / "staging"
+            )
         from sphinxsim.commands import execute
         return execute(args)
     return args.func(args)

@@ -106,6 +106,16 @@ Design rule:
   readline leaving echo and canonical mode disabled on GUI exit.
 - The runtime uses `JsonEditorMixin` for the preview configuration dock. See the
   `json-editor` skill for editor UI and JSON round-tripping details.
+- Foreground particle preview and default synchronous runs share the workspace
+  `.sphinxsim/staging` root. A new staged trial explicitly clears prior
+  `output/` and log data (and restart/reload data unless restart is configured),
+  then constructs native simulations with `keep_existing=True`; do not rely on
+  the native constructor to clean a shared trial root. Mark a trial successful
+  only after solver completion and worker shutdown. Investigation adoption
+  requires the saved config and asset snapshot to match exactly, and transfers
+  the completed output under the workspace lock. Preview-only, failed, or
+  mismatched trials are not adoptable; explicit output directories and detached
+  jobs remain isolated.
 - When a persistent preview is rebuilt for the same resolved config path and
   spatial dimension, preserve the current camera position and projection so
   actions such as `preview --with-particles` do not unexpectedly reset the

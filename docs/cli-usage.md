@@ -99,7 +99,7 @@ Provider selection (`mock`, `ollama`, `openai`, `nvidia_nim`) is controlled via 
 
 | Command | Summary & Key Options |
 | --- | --- |
-| `sphinxsim run [FILE] [--output-dir DIR]` | Validate, build C++ SPHinXsys components, and run synchronously. Default output root: `.build-temp/test_simulation`. |
+| `sphinxsim run [FILE] [--output-dir DIR]` | Validate, build C++ SPHinXsys components, and run synchronously. Default output root: `<workspace>/.sphinxsim/staging`. |
 | `sphinxsim run FILE --detach [--root DIR] [--submission-id UUID] [--json]` | Submit a persistent detached background job (returns `reference` JSON with `job_id` and `request_sha256`). |
 | `sphinxsim run --request REQ_JSON --output DIR` | Execute an already-frozen execution request under an external scheduler. |
 | `sphinxsim job <status\|logs\|wait\|continue\|cancel\|results> REF_FILE [--timeout SEC] [--root DIR] [--json]` | Inspect, wait for (`--timeout 120` default), continue a leased particle instance, cancel, or read results for a detached job reference (`-` reads `REF_FILE` from stdin). |
@@ -158,13 +158,15 @@ Investigation actions after loading a config with `sphinxsim shell FILE` or the
 `load FILE` command;
 the config must be inside the selected workspace (the current directory by
 default, or the directory passed with `--root`). Investigation data is stored in
-`.sphinxsim/investigations/` beneath that workspace. Each run freezes its case and
-submits through the shared job operations unless a successful tracked run with an
-exactly matching project snapshot and verified results already exists, in which
-case the investigation reuses its job reference. Reusing an existing result does
-not move or delete the original job. The export contains frozen cases, run
-records, solver output, and available verified published results so it can be
-inspected without access to the original workspace.
+`.sphinxsim/investigations/` beneath that workspace. If `.sphinxsim/staging/`
+contains a successful foreground trial whose saved config and project assets
+still match exactly, adding it freezes the case and moves its output into the
+investigation without rerunning. A staged trial that is unfinished, failed, or
+does not match is rejected. When no staged trial exists, the existing isolated
+job workflow remains: freeze the case, submit it, and reuse a matching verified
+completed job when available. Reusing a tracked job does not move or delete that
+job. Exports include frozen cases, run records, and available raw and verified
+results so they can be inspected without access to the original workspace.
 The shell workspace's bottom status bar keeps a one-line summary of the loaded
 configuration, preview/simulation state, and selected investigation. Creating or
 opening an investigation updates its name and run count there; adding a run also
@@ -185,7 +187,7 @@ Inside `sphinxsim shell`, all direct commands above work against the currently l
 | `initialize-simulation` | Build and initialize the retained particle-preview simulation and display initial body snapshots. |
 | `continue-to-run` | Run the initialized simulation while refreshing each body's latest complete VTP every 75 ms. |
 | `replay` / `replay --relaxation` | Replay saved simulation snapshots (including partial output from a failed run) or `_ite_` particle-relaxation snapshots at up to 25 FPS in the persistent Qt window. The replay toolbar also lets you switch between available sequences. |
-| `plot [--output-dir DIR]` | Show recorded observer and reduced-quantity `.dat` series in a full-size tab alongside the spatial preview. Defaults to the most recent shell run's output directory, or `.build-temp/test_simulation`. |
+| `plot [--output-dir DIR]` | Show recorded observer and reduced-quantity `.dat` series in a full-size tab alongside the spatial preview. Defaults to the most recent shell run's output directory, or `<workspace>/.sphinxsim/staging`. |
 | `agent preview` / `agent attach ID` | Open or attach the persistent Qt preview window to a durable AgentCAE workflow. |
 | `rl <init\|info\|check-env\|reset\|step\|rollout\|close>` | Interactively inspect, reset, step, and roll out `SPHinXsimGymEnv` against the loaded config. |
 | `help` / `exit` | List commands or exit the shell. |
@@ -245,7 +247,8 @@ sphinxsim run tests/test_simulation/test_2d_simulation/cases/column_collapse/con
 
 ## Output Locations & Error Handling
 
-* **Simulation output**: Written to `--output-dir` when specified, or `.build-temp/test_simulation/` by default.
+* **Foreground trial output**: Preview-with-particles and the default foreground run share `<workspace>/.sphinxsim/staging/`. Starting a new particle trial clears its prior `output/`; restart/reload data is cleared unless the config requests restart. A successful foreground run can be added to an investigation without rerunning: the saved config and referenced assets must still exactly match the completed trial, and its `output/` is moved into the investigation. Preview-only, failed, or changed trials cannot be accepted.
+* **Explicit and detached output**: `run --output-dir DIR` keeps using the requested output root and does not become an adoptable staged trial; it invalidates any earlier unaccepted staged trial. Detached jobs remain isolated and retain their existing job-reference workflow.
 * **Shell scratch files**: `.build-temp/` under the workspace root.
 * **Detached job reference (shell)**: `.sphinxsim/last-job.json`.
 * **Config backups**: Validated `ask` (`config_patch`) and `agent promote` writes create `<config.json>.bak` for atomic rollback with `restore` / `undo`.

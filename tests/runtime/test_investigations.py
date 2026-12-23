@@ -12,6 +12,7 @@ from sphinxsim.desktop.investigations import InvestigationStore
 from sphinxsim.desktop.investigation_ui import InvestigationController
 from sphinxsim.operations import Operations
 from sphinxsim.runtime.jobs import JobStore
+from sphinxsim.runtime.trials import TrialStore
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -104,6 +105,153 @@ def test_investigation_run_freezes_case_and_records_job_reference(tmp_path, monk
             f"{investigation['investigation_id']}/raw/{run['run_id']}/output/observer.dat"
             in bundle.namelist()
         )
+
+
+def test_investigation_adopts_matching_successful_staged_trial(tmp_path):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    trials = TrialStore(tmp_path)
+    trial = trials.begin(tmp_path / "config.json")
+    trials.output_directory.mkdir()
+    (trials.output_directory / "observer.dat").write_text(
+        "run_time Pressure\n0 1\n",
+        encoding="utf-8",
+    )
+    (trials.output_root / "sphinxsys.log").write_text("completed trial log")
+    trials.transition(trial["trial_id"], "running")
+    trials.transition(trial["trial_id"], "succeeded")
+
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+
+    assert run["status"] == "succeeded"
+    assert run["trial_id"] == trial["trial_id"]
+    assert "reference" not in run
+    assert (store.output_directory(investigation["investigation_id"], run["run_id"])
+            / "output" / "observer.dat").is_file()
+    assert (store.jobs.path(run["log_file"])).read_text() == "completed trial log"
+    assert not trials.output_directory.exists()
+    assert trials.record()["state"] == "adopted"
+    assert store.runs(investigation["investigation_id"], refresh=False) == [run]
+    archive_path = store.export(
+        investigation["investigation_id"],
+        tmp_path / "adopted-run.zip",
+    )
+    with zipfile.ZipFile(archive_path) as bundle:
+        names = bundle.namelist()
+    assert (
+        f"{investigation['investigation_id']}/raw/{run['run_id']}/output/observer.dat"
+        in names
+    )
+    assert not any(
+        f"/runs/{run['run_id']}/output/observer.dat" in name
+        for name in names
+    )
+
+
+def test_investigation_rejects_staged_trial_after_project_changes(tmp_path):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    trials = TrialStore(tmp_path)
+    trial = trials.begin(tmp_path / "config.json")
+    trials.output_directory.mkdir()
+    (trials.output_directory / "observer.dat").write_text("run_time Pressure\n0 1\n")
+    trials.transition(trial["trial_id"], "running")
+    trials.transition(trial["trial_id"], "succeeded")
+
+    config = json.loads((tmp_path / "config.json").read_text())
+    config["solver_parameters"]["end_time"] = 99
+    (tmp_path / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(ValueError, match="differ from the successful staged trial"):
+        store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+    assert store.get(investigation["investigation_id"])["run_ids"] == []
+    assert trials.output_directory.is_dir()
+    assert trials.record()["state"] == "succeeded"
+
+
+def test_investigation_rejects_unfinished_staged_trial(tmp_path):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Hull sensitivity")
+    trials = TrialStore(tmp_path)
+    trials.begin(tmp_path / "config.json")
+
+    with pytest.raises(ValueError, match="finish successfully"):
+        store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+    assert store.get(investigation["investigation_id"])["run_ids"] == []
+
+
+def test_trial_store_clears_mutable_outputs_and_preserves_requested_restart_data(tmp_path):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    trials = TrialStore(tmp_path)
+    for name in ("output", "restart", "reload"):
+        directory = trials.output_root / name
+        directory.mkdir(parents=True)
+        (directory / "state.dat").write_text("old")
+    (trials.output_root / "sphinxsys.log").write_text("old log")
+
+    trials.begin(tmp_path / "config.json")
+
+    assert not (trials.output_root / "output").exists()
+    assert not (trials.output_root / "restart").exists()
+    assert not (trials.output_root / "reload").exists()
+    assert not (trials.output_root / "sphinxsys.log").exists()
+
+    for name in ("output", "restart", "reload"):
+        directory = trials.output_root / name
+        directory.mkdir(parents=True)
+        (directory / "state.dat").write_text("old")
+    trials.begin(tmp_path / "config.json", preserve_restart=True)
+
+    assert not (trials.output_root / "output").exists()
+    assert (trials.output_root / "restart" / "state.dat").is_file()
+    assert (trials.output_root / "reload" / "state.dat").is_file()
+
+
+def test_investigation_controller_uses_adopted_local_output(tmp_path):
+    shutil.copyfile(FIXTURES / "fixed-ship.json", tmp_path / "config.json")
+    shutil.copyfile(FIXTURES / "fixed-hull.stl", tmp_path / "fixed-hull.stl")
+    store = InvestigationStore(tmp_path)
+    investigation = store.create("Local trial")
+    trials = TrialStore(tmp_path)
+    trial = trials.begin(tmp_path / "config.json")
+    trials.output_directory.mkdir()
+    (trials.output_directory / "observer.dat").write_text("run_time Pressure\n0 1\n")
+    trials.transition(trial["trial_id"], "running")
+    trials.transition(trial["trial_id"], "succeeded")
+    run = store.add_run(investigation["investigation_id"], tmp_path / "config.json")
+
+    class _Runtime:
+        def __init__(self):
+            self.series_output = None
+            self.replay = None
+
+        def show_time_series(self, output):
+            self.series_output = output
+
+        def replay_saved_run(self, config_path, output):
+            self.replay = (config_path, output)
+            return 0
+
+    class _Session:
+        runtime = _Runtime()
+
+    controller = InvestigationController(_Session(), store)
+    controller.show_run(investigation["investigation_id"], run["run_id"])
+    controller.animate_run(investigation["investigation_id"], run["run_id"])
+
+    expected_output = store.jobs.path(run["result_output"])
+    assert _Session.runtime.series_output == expected_output
+    assert _Session.runtime.replay == (
+        store.config_path(investigation["investigation_id"], run["run_id"]),
+        expected_output,
+    )
 
 
 @pytest.mark.parametrize("already_frozen", [False, True])

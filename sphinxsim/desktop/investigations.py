@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -153,6 +154,35 @@ class InvestigationStore:
         source_project = self._operation(
             "project_inspect", {"config_file": source_relative}
         )
+        from ..runtime.trials import TrialStore
+
+        trial_store = TrialStore(self.root)
+        trial = trial_store.candidate(source)
+        if trial is not None:
+            if trial.get("state") != "succeeded":
+                raise ValueError(
+                    "The staged trial must finish successfully before it can be added "
+                    "to an investigation."
+                )
+            if (
+                not trial.get("source_matches")
+                or not trial.get("config_matches")
+                or not trial.get("project_matches")
+            ):
+                raise ValueError(
+                    "The saved configuration or project assets differ from the "
+                    "successful staged trial. Run the current configuration before "
+                    "adding it to the investigation."
+                )
+            if trial.get("output_dir") is None:
+                raise ValueError("The successful staged trial output is unavailable.")
+            return self._add_staged_run(
+                metadata,
+                source,
+                source_relative,
+                trial_store,
+                trial,
+            )
         run_number = max(
             (int(run_id[4:]) for run_id in metadata["run_ids"]),
             default=0,
@@ -229,6 +259,126 @@ class InvestigationStore:
         )
         return run
 
+    def _add_staged_run(
+        self,
+        metadata: dict,
+        source: Path,
+        source_relative: str,
+        trial_store,
+        trial: dict,
+    ) -> dict:
+        run_number = max(
+            (int(run_id[4:]) for run_id in metadata["run_ids"]),
+            default=0,
+        ) + 1
+        investigation_dir = self._investigation_dir(metadata["investigation_id"])
+        while True:
+            run_id = f"run_{run_number:03d}"
+            run_directory = investigation_dir / "runs" / run_id
+            case_directory = investigation_dir / "cases" / run_id
+            if (
+                run_id not in metadata["run_ids"]
+                and not run_directory.exists()
+                and not run_directory.is_symlink()
+                and not case_directory.exists()
+                and not case_directory.is_symlink()
+            ):
+                break
+            run_number += 1
+        run_directory = investigation_dir / "runs" / run_id
+        case_directory = investigation_dir / "cases" / run_id
+        run_directory.mkdir(mode=0o700)
+        committed = False
+        try:
+            case_path = case_directory / "case.json"
+            case_relative = case_path.relative_to(self.root).as_posix()
+            self._operation(
+                "case_prepare",
+                {"config_file": source_relative, "output": case_relative},
+            )
+            frozen_hash = hash_file(case_path)
+            project = self._operation("project_inspect", {"config_file": case_relative})
+
+            target_output = run_directory / "output"
+            with trial_store.successful_trial_lock(trial["trial_id"]) as active_trial:
+                current = trial_store.candidate(source)
+                if (
+                    current is None
+                    or current.get("trial_id") != trial["trial_id"]
+                    or not current.get("source_matches")
+                    or not current.get("config_matches")
+                    or not current.get("project_matches")
+                ):
+                    raise ValueError(
+                        "The saved configuration or project assets changed during trial adoption."
+                    )
+                source_output = trial_store.output_directory
+                if source_output.is_symlink() or not source_output.is_dir():
+                    raise ValueError("The successful staged trial output is unavailable.")
+                if any(path.is_symlink() for path in source_output.rglob("*")):
+                    raise ValueError("Staged trial output cannot contain symlinks.")
+                source_log = trial_store.directory / "sphinxsys.log"
+                target_log = run_directory / "sphinxsys.log"
+                if source_log.is_symlink() or (
+                    source_log.exists() and not source_log.is_file()
+                ):
+                    raise ValueError("The staged trial log is unsafe.")
+
+                moved_output = False
+                moved_log = False
+                try:
+                    os.replace(source_output, target_output)
+                    moved_output = True
+                    if source_log.is_file():
+                        os.replace(source_log, target_log)
+                        moved_log = True
+                    result_output = target_output.relative_to(self.root).as_posix()
+                    run = {
+                        "version": 1,
+                        "investigation_id": metadata["investigation_id"],
+                        "run_id": run_id,
+                        "label": run_id,
+                        "status": "succeeded",
+                        "created_at": _now(),
+                        "updated_at": _now(),
+                        "source_config_sha256": hash_file(source),
+                        "frozen_config_sha256": frozen_hash,
+                        "case_file": case_relative,
+                        "project": project,
+                        "trial_id": trial["trial_id"],
+                        "result_output": result_output,
+                        "raw_output": True,
+                    }
+                    if moved_log:
+                        run["log_file"] = target_log.relative_to(self.root).as_posix()
+                    atomic_json(run_directory / "run.json", run)
+                    metadata["run_ids"].append(run_id)
+                    metadata["updated_at"] = _now()
+                    atomic_json(
+                        self._metadata_path(metadata["investigation_id"]),
+                        metadata,
+                    )
+                    committed = True
+                    trial_store._mark_adopted_locked(active_trial, result_output)
+                    return run
+                except Exception:
+                    if moved_output and not committed and target_output.is_dir():
+                        os.replace(target_output, source_output)
+                    if moved_log and not committed and target_log.is_file():
+                        os.replace(target_log, source_log)
+                    raise
+        except Exception:
+            if not committed:
+                if (
+                    run_directory.is_dir()
+                    and not run_directory.is_symlink()
+                    and not (run_directory / "output").exists()
+                ):
+                    shutil.rmtree(run_directory)
+                if case_directory.is_dir() and not case_directory.is_symlink():
+                    shutil.rmtree(case_directory)
+            raise
+
     def _find_matching_completed_run(
         self, *project_snapshots: dict
     ) -> dict | None:
@@ -302,12 +452,25 @@ class InvestigationStore:
         temporary = archive.with_name(f".{archive.name}.{uuid.uuid4().hex}.tmp")
         try:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                local_output_runs = {
+                    run["run_id"]
+                    for run in self.runs(investigation_id, refresh=False)
+                    if run.get("result_output")
+                }
                 for path in sorted(base.rglob("*")):
                     if path.is_symlink():
                         raise ValueError("Investigation archive cannot contain symlinks")
                     if not path.is_file() or path.name == "job-reference.json":
                         continue
-                    relative = path.relative_to(base).as_posix()
+                    relative_path = path.relative_to(base)
+                    relative = relative_path.as_posix()
+                    if (
+                        len(relative_path.parts) >= 3
+                        and relative_path.parts[0] == "runs"
+                        and relative_path.parts[1] in local_output_runs
+                        and relative_path.parts[2] == "output"
+                    ):
+                        continue
                     bundle.write(path, f"{investigation_id}/{relative}")
                 archive_index = {
                     "version": 1,
@@ -353,6 +516,21 @@ class InvestigationStore:
                                     f"{investigation_id}/results/{run['run_id']}/{name}",
                                 )
                             archived_run["manifest"] = manifest_name
+                    elif run.get("result_output"):
+                        output = self.jobs.path(run["result_output"])
+                        if output.is_dir():
+                            for path in sorted(output.rglob("*")):
+                                if path.is_symlink():
+                                    raise ValueError(
+                                        "Staged trial archive cannot contain symlinks"
+                                    )
+                                if path.is_file():
+                                    bundle.write(
+                                        path,
+                                        f"{investigation_id}/raw/{run['run_id']}/output/"
+                                        f"{path.relative_to(output).as_posix()}",
+                                    )
+                            archived_run["raw_output"] = True
                     archive_index["runs"].append(archived_run)
                 bundle.writestr(
                     f"{investigation_id}/archive.json",

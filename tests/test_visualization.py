@@ -2026,7 +2026,15 @@ class TestCLIPreviewCommand:
                 "sphinxsim.visualization.preview.ConfigVisualizer",
                 return_value=fake_visualizer,
             ):
-                rc = main(["preview", str(cfg), "--with-particles"])
+                rc = main(
+                    [
+                        "preview",
+                        str(cfg),
+                        "--with-particles",
+                        "--trial-root",
+                        str(build_temp_path),
+                    ]
+                )
 
         assert rc == 0
         fake_visualizer.preview.assert_called_once_with(

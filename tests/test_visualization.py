@@ -4766,6 +4766,7 @@ class TestPreviewGravityArrow:
 
         from sphinxsim.visualization.preview import ConfigVisualizer
         from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+        from sphinxsim.ui.theme import get_theme
 
         config_path = (
             Path(__file__).parent
@@ -4790,8 +4791,9 @@ class TestPreviewGravityArrow:
             )
             actor = entry["actor"]
             mapper = actor.GetMapper()
+            label_bg = get_theme().viewport_label_bg
             assert mapper.GetBackgroundOpacity() == pytest.approx(1.0)
-            assert mapper.GetBackgroundColor() == pytest.approx((0.5, 0.5, 0.5), abs=0.01)
+            assert mapper.GetBackgroundColor() == pytest.approx(label_bg, abs=0.01)
             assert _ShellPreviewRuntime._set_label_font_size(actor, 12)
 
             plotter.view_xy()
@@ -4801,8 +4803,11 @@ class TestPreviewGravityArrow:
             plotter.render()
             hidden = plotter.screenshot(return_img=True)
             changed = np.any(shown != hidden, axis=2)
-            grey = np.all((shown >= 120) & (shown <= 136), axis=2)
-            assert np.any(changed & grey)
+            label_color = np.rint(np.asarray(label_bg) * 255).astype(int)
+            label_background = np.all(
+                np.abs(shown.astype(int) - label_color) <= 8, axis=2
+            )
+            assert np.any(changed & label_background)
 
             actor.SetVisibility(True)
             plotter.render()

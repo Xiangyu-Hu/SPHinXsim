@@ -8,6 +8,7 @@
 
 // Include SPHinXsim high-level API headers before pybind11 STL helpers
 #include "geometry_builder.h" // For geometry construction
+#include "io_environment.h"  // For releasing the process-global file logger
 #include "sph_simulation.h"   // High-level user API
 
 // Include pybind11 headers AFTER SPHinXsim headers to avoid type conflicts
@@ -26,6 +27,8 @@ using namespace SPH;
 PYBIND11_MODULE(MODULE_NAME, m)
 {
     m.doc() = "SPHinXsys Python bindings - High-level simulation API";
+    m.def("releaseFileLogger", [] { IO::resetLogger({}, false); },
+          "Release the process-global file logger sink");
 
     // Note: Eigen types (Vec2d/Vec3d) are automatically converted to/from numpy
     // arrays by pybind11/eigen.h, so no manual binding needed for vectors

@@ -93,6 +93,7 @@ class NativeSPHStepBackend:
         del seed
         self.prepare_once()
         self._sim = None
+        self._sph.releaseFileLogger()
         self._episode_counter += 1
 
         recording = record_output_dir is not None
@@ -148,6 +149,7 @@ class NativeSPHStepBackend:
 
     def close(self) -> None:
         self._sim = None
+        self._sph.releaseFileLogger()
 
 
 class DeterministicWaveTankMockBackend:

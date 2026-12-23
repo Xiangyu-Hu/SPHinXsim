@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 namespace SPH
 {
@@ -46,19 +47,15 @@ SPHSimulation::SPHSimulation(const fs::path &config_path,
                              bool keep_existing)
     : config_path_(config_path)
 {
-    if (!output_root.empty())
+    if (output_root.empty())
     {
-        IOEnvironment &io_env = IO::initEnvironment(output_root, keep_existing);
-        const int log_level = tryParseLogLevel(config_path_);
-        IO::resetLogger(output_root / "sphinxsys.log", log_level != 6);
-        IO::setLogLevel(log_level);
-        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+        throw std::invalid_argument("SPHSimulation requires a non-empty output_root");
     }
-    else
-    {
-        IOEnvironment &io_env = IO::initEnvironment();
-        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
-    }
+    IOEnvironment &io_env = IO::initEnvironment(output_root, keep_existing);
+    const int log_level = tryParseLogLevel(config_path_);
+    IO::resetLogger(output_root / "sphinxsys.log", log_level != 6);
+    IO::setLogLevel(log_level);
+    io_env.resetInputFolder((config_path_.parent_path()).string(), true);
 }
 //=================================================================================================//
 SPHSimulation::~SPHSimulation() = default;

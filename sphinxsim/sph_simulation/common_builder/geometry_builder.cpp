@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 namespace SPH
 {
@@ -38,18 +39,15 @@ Rotation getRotationFromXAxis(const Vecd &direction)
 GeometryBuilder::GeometryBuilder(const fs::path &config_path, const fs::path &output_root)
     : config_path_(config_path)
 {
-    if (!output_root.empty())
+    if (output_root.empty())
     {
-        IOEnvironment &io_env = IO::initEnvironment(output_root, true, false);
-        io_env.resetInputFolder((config_path_.parent_path()).string(), true);
-        if (!IO::hasLogger())
-        {
-            IO::resetLogger(output_root / "sphinxsys.log", false);
-        }
+        throw std::invalid_argument("GeometryBuilder requires a non-empty output_root");
     }
-    else
+    IOEnvironment &io_env = IO::initEnvironment(output_root, true, false);
+    io_env.resetInputFolder((config_path_.parent_path()).string(), true);
+    if (!IO::hasLogger())
     {
-        IO::initEnvironment();
+        IO::resetLogger(output_root / "sphinxsys.log", false);
     }
 }
 //=================================================================================================//

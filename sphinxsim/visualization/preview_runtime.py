@@ -377,7 +377,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._time_series_tabs.setCurrentIndex(current_tab_index)
         self._attach_time_series_tabs(self._time_series_tabs)
 
-    def show_time_series_comparison(self, series_files: Any) -> None:
+    def show_time_series_comparison(
+        self, series_files: Any, *, overlay_by_variable: bool = False
+    ) -> None:
         """Display multiple saved runs' series in the persistent full-size tab."""
         try:
             from qtpy import QtWidgets
@@ -415,6 +417,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._time_series_tabs,
             toolbar_before=getattr(self.plotter, "default_camera_tool_bar", None),
             tab_title="Time Series Comparison",
+            overlay_by_variable=overlay_by_variable,
         )
         self._attach_time_series_tabs(self._time_series_tabs)
 

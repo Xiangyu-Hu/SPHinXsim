@@ -572,7 +572,12 @@ def read_dat_series(data_dir: str | Path) -> list[TimeSeriesFile]:
     return series_files
 
 
-def draw_dat_series(figure: Any, series_files: Sequence[TimeSeriesFile]) -> None:
+def draw_dat_series(
+    figure: Any,
+    series_files: Sequence[TimeSeriesFile],
+    *,
+    overlay_by_variable: bool = False,
+) -> None:
     """Draw time-series files into a Matplotlib figure without selecting a backend."""
     background = "#181a1f"
     axes_background = "#202329"
@@ -587,24 +592,48 @@ def draw_dat_series(figure: Any, series_files: Sequence[TimeSeriesFile]) -> None
         "#ffd166",
         "#64dfdf",
     )
+    plot_groups: list[
+        tuple[str, str, list[tuple[list[float], list[float], str]]]
+    ] = []
+    if overlay_by_variable:
+        by_variable: dict[str, list[tuple[TimeSeriesFile, list[float]]]] = {}
+        for item in series_files:
+            for header, column in item.columns:
+                by_variable.setdefault(header, []).append((item, column))
+        for variable, curves in by_variable.items():
+            plot_groups.append((
+                variable,
+                variable,
+                [(item.times, values, item.name) for item, values in curves],
+            ))
+    else:
+        plot_groups = [
+            (
+                item.name,
+                "Value",
+                [(item.times, column, header) for header, column in item.columns],
+            )
+            for item in series_files
+        ]
+
     figure.clear()
     figure.patch.set_facecolor(background)
-    axes = figure.subplots(len(series_files), 1, sharex=True, squeeze=False)
-    for axis, item in zip(axes[:, 0], series_files):
+    axes = figure.subplots(len(plot_groups), 1, sharex=True, squeeze=False)
+    for axis, (title, ylabel, curves) in zip(axes[:, 0], plot_groups):
         axis.set_facecolor(axes_background)
         axis.tick_params(colors=foreground)
         for spine in axis.spines.values():
             spine.set_color(grid_color)
-        for index, (header, column) in enumerate(item.columns):
+        for index, (times, values, label) in enumerate(curves):
             axis.plot(
-                item.times,
-                column,
-                label=header,
+                times,
+                values,
+                label=label,
                 color=line_colors[index % len(line_colors)],
                 linewidth=1.0,
             )
-        axis.set_title(item.name, color=foreground)
-        axis.set_ylabel("Value", color=foreground)
+        axis.set_title(title, color=foreground)
+        axis.set_ylabel(ylabel, color=foreground)
         axis.grid(True, color=grid_color, alpha=0.65)
         axis.legend(
             loc="best",

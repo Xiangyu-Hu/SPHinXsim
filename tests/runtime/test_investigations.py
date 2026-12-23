@@ -254,6 +254,47 @@ def test_investigation_controller_uses_adopted_local_output(tmp_path):
     )
 
 
+def test_investigation_time_series_comparison_passes_overlay_option(tmp_path):
+    run_ids = ["run-1", "run-2"]
+    for run_id, pressure_values in zip(run_ids, ((1.0, 2.0), (3.0, 4.0))):
+        output = tmp_path / run_id / "output"
+        output.mkdir(parents=True)
+        (output / "Observer.dat").write_text(
+            '"run_time" "Pressure"\n'
+            f"0.0 {pressure_values[0]}\n"
+            f"0.5 {pressure_values[1]}\n",
+            encoding="utf-8",
+        )
+
+    class _Store:
+        def runs(self, _investigation_id):
+            return [{"run_id": run_id, "status": "succeeded"} for run_id in run_ids]
+
+        def output_directory(self, _investigation_id, run_id):
+            return tmp_path / run_id
+
+    class _Runtime:
+        def show_time_series_comparison(self, series_files, *, overlay_by_variable):
+            self.series_files = series_files
+            self.overlay_by_variable = overlay_by_variable
+
+    class _Session:
+        runtime = _Runtime()
+
+    controller = InvestigationController(_Session(), _Store())
+    controller.compare_time_series(
+        "investigation",
+        run_ids,
+        overlay_by_variable=True,
+    )
+
+    assert _Session.runtime.overlay_by_variable is True
+    assert [series.name for series in _Session.runtime.series_files] == [
+        "run-1 / Observer.dat",
+        "run-2 / Observer.dat",
+    ]
+
+
 @pytest.mark.parametrize("already_frozen", [False, True])
 def test_investigation_reuses_matching_verified_completed_job(
     tmp_path, monkeypatch, already_frozen

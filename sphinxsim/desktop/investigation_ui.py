@@ -190,6 +190,14 @@ class InvestigationController:
         table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(table)
+        overlay_series = QtWidgets.QCheckBox(
+            self._text(
+                "Overlay matching variables on shared axes",
+                "将相同变量叠加到同一坐标轴",
+            ),
+            dialog,
+        )
+        layout.addWidget(overlay_series)
 
         def refresh():
             runs = self.store.runs(investigation_id)
@@ -226,7 +234,11 @@ class InvestigationController:
                 elif action == "compare":
                     self.compare_runs(investigation_id, ids)
                 elif action == "series":
-                    self.compare_time_series(investigation_id, ids)
+                    self.compare_time_series(
+                        investigation_id,
+                        ids,
+                        overlay_by_variable=overlay_series.isChecked(),
+                    )
             except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 self._message("Investigation", str(exc), error=True)
 
@@ -348,7 +360,13 @@ class InvestigationController:
         layout.addWidget(button)
         dialog.exec()
 
-    def compare_time_series(self, investigation_id: str, run_ids: list[str]) -> None:
+    def compare_time_series(
+        self,
+        investigation_id: str,
+        run_ids: list[str],
+        *,
+        overlay_by_variable: bool = False,
+    ) -> None:
         from ..results import TimeSeriesFile, read_dat_series, resolve_run_data_dir
 
         combined = []
@@ -368,7 +386,10 @@ class InvestigationController:
                 ))
         if not combined:
             raise ValueError("Selected runs contain no readable time-series files.")
-        self.session.runtime.show_time_series_comparison(combined)
+        self.session.runtime.show_time_series_comparison(
+            combined,
+            overlay_by_variable=overlay_by_variable,
+        )
 
     def export_investigation(self) -> None:
         investigation_id = self._ensure_current()

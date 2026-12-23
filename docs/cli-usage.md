@@ -152,8 +152,11 @@ actions.
 
 **Investigation** provides New/Open, adding the saved current case as an isolated
 run, run status and selection, result comparison, animation, time-series
-comparison, and ZIP export. In the interactive shell, **Return to current
-configuration** restores the editable case after viewing a frozen run. Use
+comparison, and ZIP export. In **Manage runs**, selecting **Overlay matching
+variables on shared axes** before **Time series** overlays same-named variables
+from the selected runs; leave it unchecked for separate per-file plots. In the
+interactive shell, **Return to current configuration** restores the editable
+case after viewing a frozen run. Use
 Investigation actions after loading a config with `sphinxsim shell FILE` or the
 `load FILE` command;
 the config must be inside the selected workspace (the current directory by

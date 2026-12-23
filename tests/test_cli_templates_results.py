@@ -231,6 +231,40 @@ def test_read_dat_series_keeps_finite_rows_and_draws_dark_theme(tmp_path):
     assert axis.lines[0].get_linewidth() == 1.0
 
 
+def test_draw_dat_series_can_overlay_matching_variables_across_runs():
+    from matplotlib.figure import Figure
+
+    from sphinxsim.results import TimeSeriesFile, draw_dat_series
+
+    figure = Figure()
+    draw_dat_series(
+        figure,
+        [
+            TimeSeriesFile(
+                "run-1 / Observer.dat",
+                [0.0, 0.5],
+                [("Pressure", [1.0, 2.0]), ("Velocity", [3.0, 4.0])],
+            ),
+            TimeSeriesFile(
+                "run-2 / Observer.dat",
+                [0.0, 0.25, 0.5],
+                [("Pressure", [5.0, 6.0, 7.0]), ("Velocity", [8.0, 9.0, 10.0])],
+            ),
+        ],
+        overlay_by_variable=True,
+    )
+
+    assert [axis.get_title() for axis in figure.axes] == ["Pressure", "Velocity"]
+    assert [len(axis.lines) for axis in figure.axes] == [2, 2]
+    pressure_axis = figure.axes[0]
+    assert list(pressure_axis.lines[0].get_xdata()) == [0.0, 0.5]
+    assert list(pressure_axis.lines[1].get_xdata()) == [0.0, 0.25, 0.5]
+    assert [text.get_text() for text in pressure_axis.get_legend().get_texts()] == [
+        "run-1 / Observer.dat",
+        "run-2 / Observer.dat",
+    ]
+
+
 @requires_desktop
 def test_results_screenshot_with_color_by(tmp_path, capsys):
     pytest.importorskip("pyvista")

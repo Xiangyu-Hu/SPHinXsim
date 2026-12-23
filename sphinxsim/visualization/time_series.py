@@ -39,6 +39,7 @@ def show_time_series_tab(
     tabs: Any | None = None,
     toolbar_before: Any | None = None,
     tab_title: str = "Time Series",
+    overlay_by_variable: bool = False,
 ) -> Any:
     """Create or refresh a full-size time-series tab beside the spatial preview."""
     try:
@@ -125,7 +126,11 @@ def show_time_series_tab(
                 tabs.setTabText(index, tab_title)
                 break
 
-    draw_dat_series(figure, series_files)
+    draw_dat_series(
+        figure,
+        series_files,
+        overlay_by_variable=overlay_by_variable,
+    )
     canvas.draw_idle()
     tab_index = next(
         (index for index in range(tabs.count()) if tabs.tabText(index) == tab_title),

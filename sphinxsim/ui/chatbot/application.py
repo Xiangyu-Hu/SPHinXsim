@@ -9,15 +9,25 @@ import subprocess
 import sys
 import tempfile
 
+from sphinxsim.ui.theme import get_theme_name, normalize_theme
 
-_CHAINLIT_CONFIG = """[meta]
+
+def build_chainlit_config(
+    *,
+    theme: str | None = None,
+    language: str | None = None,
+) -> str:
+    """Build the Chainlit ``config.toml`` text with an explicit UI theme."""
+    resolved_theme = normalize_theme(theme)
+    language_line = f'language = "{language}"\n' if language else ""
+    return f"""[meta]
 generated_by = "2.11.1"
 
 [UI]
 name = "SPHinXsim"
 description = "General-purpose SPHinXsim chatbot"
-default_theme = "light"
-layout = "wide"
+default_theme = "{resolved_theme}"
+{language_line}layout = "wide"
 cot = "hidden"
 
 [features.spontaneous_file_upload]
@@ -26,6 +36,9 @@ accept = ["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp
 max_files = 10
 max_size_mb = 20
 """
+
+
+_CHAINLIT_CONFIG = build_chainlit_config()
 
 
 class ChatbotDependencyError(RuntimeError):
@@ -65,6 +78,7 @@ def launch_chatbot(
     port: int = 8000,
     headless: bool = False,
     watch: bool = False,
+    theme: str | None = None,
 ) -> int:
     """Run Chainlit in an isolated local app root and return its exit code."""
     if importlib.util.find_spec("chainlit") is None:
@@ -102,7 +116,7 @@ def launch_chatbot(
         config_directory = Path(app_root, ".chainlit")
         config_directory.mkdir()
         config_directory.joinpath("config.toml").write_text(
-            _CHAINLIT_CONFIG,
+            build_chainlit_config(theme=theme or get_theme_name()),
             encoding="utf-8",
         )
         # The actual greeting is sent by on_chat_start; suppress Chainlit's

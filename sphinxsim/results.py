@@ -577,21 +577,17 @@ def draw_dat_series(
     series_files: Sequence[TimeSeriesFile],
     *,
     overlay_by_variable: bool = False,
+    theme: str | None = None,
 ) -> None:
     """Draw time-series files into a Matplotlib figure without selecting a backend."""
-    background = "#181a1f"
-    axes_background = "#202329"
-    foreground = "#e6e8ec"
-    grid_color = "#454b55"
-    line_colors = (
-        "#66b3ff",
-        "#ffae57",
-        "#66d19e",
-        "#f0797d",
-        "#c59aff",
-        "#ffd166",
-        "#64dfdf",
-    )
+    from sphinxsim.ui.theme import get_theme
+
+    tokens = get_theme(theme)
+    background = tokens.plot_bg
+    axes_background = tokens.plot_axes_bg
+    foreground = tokens.plot_fg
+    grid_color = tokens.plot_grid
+    line_colors = tokens.plot_line_colors
     plot_groups: list[
         tuple[str, str, list[tuple[list[float], list[float], str]]]
     ] = []
@@ -637,7 +633,7 @@ def draw_dat_series(
         axis.grid(True, color=grid_color, alpha=0.65)
         axis.legend(
             loc="best",
-            facecolor="#24272d",
+            facecolor=tokens.plot_legend_bg,
             edgecolor=grid_color,
             labelcolor=foreground,
             framealpha=1.0,
@@ -646,7 +642,12 @@ def draw_dat_series(
     figure.tight_layout()
 
 
-def plot_dat_series(data_dir: str | Path, output_path: str | Path) -> dict[str, Any]:
+def plot_dat_series(
+    data_dir: str | Path,
+    output_path: str | Path,
+    *,
+    theme: str | None = None,
+) -> dict[str, Any]:
     """Render saved observer/reduced-quantity .dat files to one PNG with a subplot per file."""
     try:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -665,7 +666,7 @@ def plot_dat_series(data_dir: str | Path, output_path: str | Path) -> dict[str, 
     figure = Figure(figsize=(10, max(3.2, 3.2 * len(series_files))))
     canvas = FigureCanvasAgg(figure)
     try:
-        draw_dat_series(figure, series_files)
+        draw_dat_series(figure, series_files, theme=theme)
         destination.parent.mkdir(parents=True, exist_ok=True)
         canvas.print_figure(destination, dpi=150)
     except OSError as exc:

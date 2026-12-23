@@ -29,6 +29,20 @@ from sphinxsim.json_editor.model import (
     value_at_path,
 )
 from sphinxsim.llm.common import dump_simulation_config_json
+from sphinxsim.ui.theme import (
+    apply_qt_theme,
+    combo_view_stylesheet,
+    dock_stylesheet,
+    editor_content_stylesheet,
+    filter_box_stylesheet,
+    get_theme,
+    invalid_field_stylesheet,
+    menu_stylesheet,
+    set_windows_title_bar_theme,
+    status_banner_stylesheet,
+    tool_button_stylesheet,
+    tree_stylesheet,
+)
 
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -130,16 +144,20 @@ class _SimulationPropertiesDock(QtWidgets.QDockWidget):
         elif self._simulation_row is not None:
             self._simulation_row.hide()
 
+    def apply_theme(self, theme: str | None = None) -> None:
+        self.setStyleSheet(dock_stylesheet(theme))
+        button_style = tool_button_stylesheet(theme)
+        for btn in (self._preview_button, self._simulation_button, self._render_button):
+            if btn is not None:
+                btn.setStyleSheet(button_style)
+        menu_style = menu_stylesheet(theme)
+        for menu in (self._preview_menu, self._simulation_menu, self._render_menu):
+            menu.setStyleSheet(menu_style)
+
     def _install_simulation_button(self) -> None:
         if self._editor_content is None:
             return
-        button_style = (
-            "QToolButton { min-height: 26px; padding: 2px 9px; "
-            "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; "
-            "border-radius: 3px; }"
-            "QToolButton:hover { background: #30343c; border-color: #75a9d0; }"
-            "QToolButton:pressed { background: #315f8c; border-color: #80bde8; }"
-        )
+        button_style = tool_button_stylesheet()
         if self._simulation_row is None:
             row = QtWidgets.QWidget(self._editor_content)
             row.setObjectName("sphinxsim-simulation-menu-row")
@@ -590,55 +608,17 @@ def _schema_list_variants(path: tuple[Any, ...]) -> list[str]:
     return []
 
 
-def _set_windows_dark_title_bar(window: Any) -> None:
-    """Request Windows dark mode for a Qt top-level window's native title bar."""
-    if sys.platform != "win32":
-        return
-
-    try:
-        import ctypes
-
-        hwnd = int(window.winId())
-        enabled = ctypes.c_int(1)
-        dwmapi = ctypes.windll.dwmapi
-        for attribute in (20, 19):  # Windows 10 build-dependent dark-mode IDs.
-            result = dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                ctypes.byref(enabled),
-                ctypes.sizeof(enabled),
-            )
-            if result == 0:
-                break
-    except Exception:
-        pass
+def _set_windows_dark_title_bar(window: Any, theme: str | None = None) -> None:
+    """Request Windows dark/light mode for a Qt top-level window's native title bar."""
+    set_windows_title_bar_theme(window, theme)
 
 
-def apply_workspace_window_theme(app_window: Any) -> None:
-    """Apply SPHinXsim's dark theme stylesheet and title-bar styling to *app_window*."""
-    if app_window is None:
-        return
-    _set_windows_dark_title_bar(app_window)
-    set_style = getattr(app_window, "setStyleSheet", None)
-    if callable(set_style):
-        set_style(
-            "QMainWindow { background: #181a1f; }"
-            "QMenuBar { background: #202329; color: #e6e8ec; border-bottom: 1px solid #3b4049; }"
-            "QMenuBar::item { padding: 5px 9px; background: transparent; }"
-            "QMenuBar::item:selected { background: #30343c; color: #ffffff; }"
-            "QMenu { background: #24272d; color: #e6e8ec; border: 1px solid #454b55; }"
-            "QMenu::item { padding: 5px 24px 5px 10px; }"
-            "QMenu::item:selected { background: #315f8c; color: #ffffff; }"
-            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #3b4049; spacing: 3px; }"
-            "QToolBar QToolButton { min-width: 26px; min-height: 26px; padding: 2px; "
-            "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
-            "QToolBar QToolButton:hover { background: #30343c; color: #ffffff; border-color: #75a9d0; }"
-            "QToolBar QToolButton:pressed { background: #315f8c; color: #ffffff; border-color: #80bde8; }"
-            "QToolBar QToolButton:disabled { background: #202329; color: #6f7680; border-color: #343a43; }"
-            "QStatusBar { background: #202329; color: #c8ccd4; border-top: 1px solid #3b4049; }"
-            "QSplitter::handle { background: #3b4049; }"
-            "QSplitter::handle:hover { background: #5794cf; }"
-        )
+def apply_workspace_window_theme(
+    app_window: Any,
+    theme: str | None = None,
+) -> None:
+    """Apply SPHinXsim's theme palette, stylesheet, and title-bar styling to *app_window*."""
+    apply_qt_theme(app_window, theme)
 
 
 class JsonEditorMixin:
@@ -697,11 +677,7 @@ class JsonEditorMixin:
         if editor_host is not None:
             self._embedded_json_dock = dock
         dock.setObjectName("sphinxsim-json-editor")
-        dock.setStyleSheet(
-            "QDockWidget { color: #e6e8ec; background: #181a1f; }"
-            "QDockWidget::title { padding: 7px 8px; background: #202329; color: #f0f2f5; "
-            "border-bottom: 1px solid #3b4049; text-align: left; }"
-        )
+        dock.setStyleSheet(dock_stylesheet())
         dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.RightDockWidgetArea)
         content = JsonPropertyEditor(
             editor_host or dock,
@@ -711,10 +687,7 @@ class JsonEditorMixin:
         filter_box = content.filter
         tree = content.tree
         status = content.status
-        filter_box.setStyleSheet(
-            "min-height: 27px; padding: 1px 7px; border: 1px solid #454b55; border-radius: 3px; "
-            "background: #24272d; color: #e6e8ec; selection-background-color: #315f8c;"
-        )
+        filter_box.setStyleSheet(filter_box_stylesheet())
         tree.setHeaderLabels(["Setting ▾", "Value"])
         tree.setRootIsDecorated(True)
         tree.header().setStretchLastSection(False)
@@ -727,27 +700,11 @@ class JsonEditorMixin:
             1, QtWidgets.QHeaderView.ResizeMode.Interactive
         )
         tree.setColumnWidth(1, 120)
-        tree.setStyleSheet(
-            "QTreeWidget { border: 1px solid #454b55; border-radius: 3px; background: #202329; color: #e1e4e8; }"
-            "QHeaderView::section { padding: 5px 7px; border: 0; border-bottom: 1px solid #454b55; "
-            "background: #292d34; color: #f0f2f5; font-weight: 600; }"
-            "QTreeWidget::item { min-height: 30px; color: #e1e4e8; }"
-            "QTreeWidget::item:alternate { background: #252930; }"
-            "QTreeWidget::item:selected { background: #315f8c; color: #ffffff; }"
-            "QLineEdit, QComboBox { min-height: 25px; padding: 1px 6px; "
-            "border: 1px solid #4b515c; border-radius: 3px; background: #181a1f; color: #e6e8ec; }"
-            "QLineEdit:focus, QComboBox:focus { border: 1px solid #5794cf; }"
-            "QLineEdit::selection { background: #315f8c; color: #ffffff; }"
-            "QComboBox QAbstractItemView { background: #24272d; color: #e6e8ec; border: 1px solid #4b515c; "
-            "selection-background-color: #315f8c; selection-color: #ffffff; outline: 0; }"
-        )
+        tree.setStyleSheet(tree_stylesheet())
         status.setAlignment(
             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
         )
-        status.setStyleSheet(
-            "padding: 7px 9px; border: 1px solid #3d6f9e; border-radius: 4px; "
-            "background: #1f3042; color: #d9e8f5;"
-        )
+        status.setStyleSheet(status_banner_stylesheet())
         if editor_host is None:
             dock.setWidget(content)
         else:
@@ -811,19 +768,16 @@ class JsonEditorMixin:
             "baseline_payload": {},
             "undo_stack": [],
             "dirty": False,
+            "dirty_items": set(),
+            "error_widgets": set(),
+            "theme": None,
             "expanded_paths": set(),
             "item_paths": {},
             "list_paths": set(),
         }
         context_menu = QtWidgets.QMenu(tree)
         context_menu.setObjectName("sphinxsim-json-editor-list-context-menu")
-        context_menu.setStyleSheet(
-            "QMenu { background: #24272d; color: #e6e8ec; border: 1px solid #454b55; }"
-            "QMenu::item { padding: 6px 24px 6px 10px; }"
-            "QMenu::item:enabled { color: #9ac7ef; font-weight: 600; }"
-            "QMenu::item:enabled:selected { background: #315f8c; color: #ffffff; }"
-            "QMenu::item:disabled { color: #686e79; }"
-        )
+        context_menu.setStyleSheet(menu_stylesheet())
         value_actions = {
             "copy": context_menu.addAction("Copy value"),
             "paste": context_menu.addAction("Paste value"),
@@ -937,7 +891,9 @@ class JsonEditorMixin:
             editor_state["dirty"] = True
             settings_actions["revert"].setEnabled(True)
             if item is not None:
-                item.setBackground(0, QtGui.QColor("#594a24"))
+                tokens = get_theme(editor_state["theme"])
+                item.setBackground(0, QtGui.QColor(tokens.dirty_bg))
+                editor_state["dirty_items"].add(item)
             status.setText("Unsaved changes. Press Ctrl+S to validate, save, and refresh.")
             changed = getattr(self, "json_editor_changed", None)
             if callable(changed):
@@ -948,6 +904,7 @@ class JsonEditorMixin:
                 widget.setStyleSheet("")
                 widget.setToolTip("")
                 item.setToolTip(0, "")
+            editor_state["error_widgets"].clear()
 
         def _value_widget(value: Any, key: str) -> Any:
             if isinstance(value, bool):
@@ -961,10 +918,7 @@ class JsonEditorMixin:
                 if value not in enum_choices[key]:
                     widget.addItem(value)
                 widget.setCurrentText(value)
-                widget.view().setStyleSheet(
-                    "QAbstractItemView { background: #24272d; color: #e6e8ec; "
-                    "selection-background-color: #315f8c; selection-color: #ffffff; }"
-                )
+                widget.view().setStyleSheet(combo_view_stylesheet(editor_state["theme"]))
                 return widget
 
             if isinstance(value, int):
@@ -1016,6 +970,8 @@ class JsonEditorMixin:
                 editor_state["baseline_payload"] = copy.deepcopy(payload)
                 editor_state["undo_stack"] = []
             editor_state["dirty"] = False
+            editor_state["dirty_items"].clear()
+            editor_state["error_widgets"].clear()
             settings_actions["revert"].setEnabled(bool(editor_state["undo_stack"]))
 
             def detach_item_widgets() -> None:
@@ -1631,8 +1587,11 @@ class JsonEditorMixin:
                     if path == error_path:
                         message = str(first_error.get("msg"))
                         widget.setStyleSheet(
-                            "border: 2px solid #ff6b5f; background: #472522; color: #ffffff;"
+                            invalid_field_stylesheet(
+                                editor_state["theme"], include_text_color=True
+                            )
                         )
+                        editor_state["error_widgets"].add(widget)
                         widget.setToolTip(message)
                         item.setToolTip(0, message)
                         tree.scrollToItem(item)
@@ -1790,6 +1749,39 @@ class JsonEditorMixin:
             if callable(changed):
                 changed()
 
+        def apply_editor_theme(theme: str | None = None) -> None:
+            tokens = get_theme(theme)
+            editor_state["theme"] = tokens.name
+            dock.apply_theme(tokens.name)
+            content.apply_theme(tokens.name)
+            filter_box.setStyleSheet(filter_box_stylesheet(tokens))
+            tree.setStyleSheet(tree_stylesheet(tokens))
+            status.setStyleSheet(status_banner_stylesheet(tokens))
+            menu_style = menu_stylesheet(tokens)
+            for menu in (
+                context_menu,
+                settings_menu,
+                property_menu,
+                variant_menu,
+                settings_property_menu,
+            ):
+                menu.setStyleSheet(menu_style)
+            combo_style = combo_view_stylesheet(tokens)
+            for combo in content.findChildren(QtWidgets.QComboBox):
+                combo.view().setStyleSheet(combo_style)
+            dirty_color = QtGui.QColor(tokens.dirty_bg)
+            for item in list(editor_state["dirty_items"]):
+                try:
+                    item.setBackground(0, dirty_color)
+                except RuntimeError:
+                    editor_state["dirty_items"].discard(item)
+            error_style = invalid_field_stylesheet(tokens, include_text_color=True)
+            for widget in list(editor_state["error_widgets"]):
+                try:
+                    widget.setStyleSheet(error_style)
+                except RuntimeError:
+                    editor_state["error_widgets"].discard(widget)
+
         content.text = editor_text
         content.set_text = set_editor_text_and_notify
         refresh_editor(config, config_path, with_particles)
@@ -1802,6 +1794,7 @@ class JsonEditorMixin:
             "undo_shortcut": undo_shortcut,
             "refresh": refresh_editor,
             "widget": content,
+            "apply_theme": apply_editor_theme,
             # Optional embedding hooks; default CLI behavior is unchanged.
             "is_dirty": lambda: bool(editor_state["dirty"]),
             "payload": lambda: copy.deepcopy(collect_payload()),
@@ -1880,28 +1873,9 @@ class JsonPropertyEditor(QtWidgets.QWidget):
         self._lists = set()
         self._invalid = {}
         self.config_path = None
-        self.setStyleSheet("""
-            QWidget#sphinxsim-json-editor-content { background: #181a1f; color: #e6e8ec; }
-            QLabel { color: #d7dae0; }
-            QToolButton { min-height: 24px; padding: 2px 8px; border: 1px solid #4a505b;
-                border-radius: 3px; background: #24272d; color: #d7dae0; }
-            QToolButton:hover { background: #30343c; border-color: #75a9d0; }
-            QToolButton:disabled { color: #686e79; border-color: #343a43; }
-            QToolButton#sphinxsim-json-editor-list-action { background: #2f6f9f; color: white; }
-            QToolButton#sphinxsim-json-editor-list-action:disabled { background: #25313b; color: #788895; }
-            QLineEdit, QComboBox { min-height: 25px; padding: 1px 6px; border: 1px solid #4b515c;
-                border-radius: 3px; background: #181a1f; color: #e6e8ec; }
-            QLineEdit:focus, QComboBox:focus { border-color: #5794cf; }
-            QComboBox QAbstractItemView { background: #24272d; color: #e6e8ec;
-                selection-background-color: #315f8c; }
-            QTreeWidget { border: 1px solid #454b55; border-radius: 3px;
-                background: #202329; color: #e1e4e8; }
-            QTreeWidget::item { min-height: 30px; }
-            QTreeWidget::item:alternate { background: #252930; }
-            QTreeWidget::item:selected { background: #315f8c; color: white; }
-            QHeaderView::section { padding: 5px 7px; border: 0; border-bottom: 1px solid #454b55;
-                background: #292d34; color: #f0f2f5; font-weight: 600; }
-        """)
+        self._theme = None
+        self._dirty_paths = set()
+        self.setStyleSheet(editor_content_stylesheet())
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         self.filter = QtWidgets.QLineEdit()
@@ -2025,6 +1999,7 @@ class JsonPropertyEditor(QtWidgets.QWidget):
         if self._items:
             self._expanded = {path for path, item in self._items.items() if item.isExpanded()}
         self._fields, self._items, self._lists = {}, {}, set()
+        self._dirty_paths.clear()
         self.tree.clear()
 
         def add(parent, key, value, path):
@@ -2094,6 +2069,24 @@ class JsonPropertyEditor(QtWidgets.QWidget):
     def _format(self):
         return format_json_like_source(self._payload, self._layout_text, self.config_path)
 
+    def apply_theme(self, theme: str | None = None) -> None:
+        tokens = get_theme(theme)
+        self._theme = tokens.name
+        self.setStyleSheet(editor_content_stylesheet(tokens))
+        combo_style = combo_view_stylesheet(tokens)
+        for combo in self.findChildren(QtWidgets.QComboBox):
+            combo.view().setStyleSheet(combo_style)
+        dirty_color = QtGui.QColor(tokens.dirty_bg)
+        for path in list(self._dirty_paths):
+            item = self._items.get(path)
+            if item is not None:
+                item.setBackground(0, dirty_color)
+        error_style = invalid_field_stylesheet(tokens)
+        for path in self._invalid:
+            widget = self._fields.get(path)
+            if widget is not None:
+                widget.setStyleSheet(error_style)
+
     def _field_changed(self, path, original, widget):
         self._history.append(self._text)
         raw = (
@@ -2112,10 +2105,11 @@ class JsonPropertyEditor(QtWidgets.QWidget):
             self._invalid[path] = (
                 f"Invalid value at {'.'.join(map(str, path))}: {raw}"
             )
-            widget.setStyleSheet("border: 2px solid #ff6b5f; background: #472522;")
+            widget.setStyleSheet(invalid_field_stylesheet(self._theme))
         set_value_at_path(self._payload, path, value)
         self._text = self._format()
-        self._items[path].setBackground(0, QtGui.QColor("#594a24"))
+        self._dirty_paths.add(path)
+        self._items[path].setBackground(0, QtGui.QColor(get_theme(self._theme).dirty_bg))
         self.status.setText(
             next(
                 iter(self._invalid.values()),
@@ -2135,7 +2129,7 @@ class JsonPropertyEditor(QtWidgets.QWidget):
             path = tuple(errors[0]["loc"]) if errors else next(iter(self._invalid), ())
             if path in self._fields:
                 self._fields[path].setStyleSheet(
-                    "border: 2px solid #ff6b5f; background: #472522;"
+                    invalid_field_stylesheet(self._theme)
                 )
                 self._fields[path].setToolTip(str(exc))
                 self.tree.scrollToItem(self._items[path])

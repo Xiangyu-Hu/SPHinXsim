@@ -610,6 +610,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_preview(args: argparse.Namespace) -> int:
     """Render an interactive geometry/BC preview (or Cycles render/bundle) of a JSON config file."""
+    theme_arg = getattr(args, "theme", None)
+    if theme_arg is not None:
+        from sphinxsim.ui.theme import set_theme
+
+        set_theme(theme_arg)
     renderer = str(getattr(args, "renderer", "vtk") or "vtk").strip().lower()
     save_bundle = getattr(args, "save_bundle", None)
     save_blend = getattr(args, "save_blend", None)
@@ -2595,12 +2600,16 @@ def cmd_chatbot(args: argparse.Namespace) -> int:
             ChatbotDependencyError,
             launch_chatbot,
         )
-        return launch_chatbot(
-            host=args.host,
-            port=args.port,
-            headless=args.headless,
-            watch=args.watch,
-        )
+        kwargs: dict[str, Any] = {
+            "host": args.host,
+            "port": args.port,
+            "headless": args.headless,
+            "watch": args.watch,
+        }
+        theme = getattr(args, "theme", None)
+        if theme is not None:
+            kwargs["theme"] = theme
+        return launch_chatbot(**kwargs)
     except (ImportError, ChatbotDependencyError) as exc:
         print(
             "The chatbot requires Chainlit. Install the chatbot extra and try "
@@ -2623,7 +2632,12 @@ def cmd_workbench(args: argparse.Namespace) -> int:
         if importlib.util.find_spec("chainlit") is None:
             raise ImportError("Install sphinxsim[chatbot,visualization] to use the workbench.")
         from sphinxsim.ui.workbench.window import launch_workbench
-        return launch_workbench(PROJECT_ROOT, args.workspace, args.config_file)
+        return launch_workbench(
+            PROJECT_ROOT,
+            args.workspace,
+            args.config_file,
+            theme=getattr(args, "theme", None),
+        )
     except (ImportError, ValueError, OSError) as exc:
         print(f"Workbench could not start: {exc}", file=sys.stderr)
         return 1
@@ -2711,6 +2725,7 @@ def _build_parser() -> argparse.ArgumentParser:
     workbench = subparsers.add_parser("workbench", help="Open JSON editor, Preview and Chainlit in one desktop window.")
     workbench.add_argument("config_file", nargs="?", type=Path, help="JSON to edit; defaults to a workspace copy of the column-collapse demo.")
     workbench.add_argument("--workspace", type=Path, default=PROJECT_ROOT / ".build-temp" / "workbench")
+    workbench.add_argument("--theme", choices=("light", "dark"), default=None, help="Initial UI theme (defaults to SPHINXSIM_THEME or dark).")
     workbench.set_defaults(func=cmd_workbench)
 
     # templates
@@ -2977,6 +2992,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help="Optional VTP output directory to stream into a --watch preview window.",
+    )
+    prev.add_argument(
+        "--theme",
+        choices=("light", "dark"),
+        default=None,
+        help="Initial UI theme (defaults to SPHINXSIM_THEME or dark).",
     )
     _add_cycles_render_options(prev)
     prev.set_defaults(func=cmd_preview)

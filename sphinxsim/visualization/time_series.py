@@ -5,9 +5,14 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from sphinxsim.results import AnalysisError, TimeSeriesFile, draw_dat_series
+from sphinxsim.ui.theme import (
+    get_theme,
+    preview_tabs_stylesheet,
+    time_series_toolbar_stylesheet,
+)
 
 
-def create_preview_tabs(parent: Any) -> Any:
+def create_preview_tabs(parent: Any, *, theme: str | None = None) -> Any:
     """Create the stable tab host used by the shell preview window."""
     try:
         from qtpy import QtWidgets
@@ -19,17 +24,31 @@ def create_preview_tabs(parent: Any) -> Any:
     tabs = QtWidgets.QTabWidget(parent)
     tabs.setObjectName("sphinxsim-preview-tabs")
     tabs.setDocumentMode(True)
-    tabs.setStyleSheet(
-        "QTabWidget { background: #181a1f; }"
-        "QTabWidget::pane { border: 0; background: #181a1f; }"
-        "QTabWidget::tab-bar { background: #181a1f; }"
-        "QTabBar { background: #181a1f; }"
-        "QTabBar::tab { background: #24272d; color: #aeb5bf; "
-        "padding: 7px 14px; border: 0; }"
-        "QTabBar::tab:selected { background: #202329; color: #e6e8ec; "
-        "border-bottom: 2px solid #5794cf; }"
-        "QTabBar::tab:hover:!selected { background: #292d34; color: #d7dae0; }"
-    )
+    tabs.setStyleSheet(preview_tabs_stylesheet(theme))
+
+    def _apply_theme(next_theme: str | None = None) -> None:
+        tokens = get_theme(next_theme)
+        tabs.setStyleSheet(preview_tabs_stylesheet(tokens))
+        container = getattr(tabs, "_sphinxsim_container", None)
+        if container is not None:
+            container.setStyleSheet(f"background: {tokens.bg};")
+        toolbar = getattr(tabs, "_sphinxsim_toolbar", None)
+        if toolbar is not None:
+            toolbar.setStyleSheet(time_series_toolbar_stylesheet(tokens))
+        series_state = getattr(tabs, "_sphinxsim_series_state", None)
+        figure = getattr(tabs, "_sphinxsim_figure", None)
+        canvas = getattr(tabs, "_sphinxsim_canvas", None)
+        if series_state is not None and figure is not None and canvas is not None:
+            files, overlay = series_state
+            draw_dat_series(
+                figure,
+                files,
+                overlay_by_variable=overlay,
+                theme=tokens.name,
+            )
+            canvas.draw_idle()
+
+    tabs._sphinxsim_apply_theme = _apply_theme
     return tabs
 
 
@@ -89,8 +108,9 @@ def show_time_series_tab(
             )
 
     if not hasattr(tabs, "_sphinxsim_figure"):
+        tokens = get_theme()
         container = QtWidgets.QWidget(tabs)
-        container.setStyleSheet("background: #181a1f;")
+        container.setStyleSheet(f"background: {tokens.bg};")
         layout = QtWidgets.QVBoxLayout(container)
         layout.setContentsMargins(6, 6, 6, 6)
         figure = Figure()
@@ -100,14 +120,7 @@ def show_time_series_tab(
             QtWidgets.QSizePolicy.Policy.Expanding,
         )
         toolbar = NavigationToolbar2QT(canvas, container)
-        toolbar.setStyleSheet(
-            "QToolBar { background: #202329; border: 0; border-bottom: 1px solid #343a43; "
-            "spacing: 3px; }"
-            "QToolBar QToolButton { background: #202329; color: #c8ccd4; "
-            "border: 1px solid #343a43; border-radius: 3px; padding: 2px; }"
-            "QToolBar QToolButton:hover { background: #292d34; border-color: #454b55; }"
-            "QToolBar QToolButton:disabled { color: #68707a; border-color: #292d34; }"
-        )
+        toolbar.setStyleSheet(time_series_toolbar_stylesheet(tokens))
         toolbar.setObjectName("sphinxsim-time-series-toolbar")
         if toolbar_before is not None:
             parent.insertToolBar(toolbar_before, toolbar)
@@ -115,6 +128,7 @@ def show_time_series_tab(
             parent.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
         layout.addWidget(canvas, 1)
         tabs.addTab(container, tab_title)
+        tabs._sphinxsim_container = container
         tabs._sphinxsim_figure = figure
         tabs._sphinxsim_canvas = canvas
         tabs._sphinxsim_toolbar = toolbar
@@ -126,6 +140,7 @@ def show_time_series_tab(
                 tabs.setTabText(index, tab_title)
                 break
 
+    tabs._sphinxsim_series_state = (list(series_files), overlay_by_variable)
     draw_dat_series(
         figure,
         series_files,

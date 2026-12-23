@@ -5,6 +5,13 @@ Unknown fields retain their upstream labels and all raw UserRole paths survive.
 """
 from qtpy import QtCore, QtGui, QtWidgets
 
+from sphinxsim.ui.theme import (
+    apply_qt_theme,
+    apply_viewport_theme,
+    save_theme_preference,
+    set_theme,
+)
+
 # Units copied from the native editor; values and enum tokens are never translated.
 FIELDS = {
     "simulation_type": ("仿真类型", "Simulation type"),
@@ -121,6 +128,26 @@ class Presentation(QtCore.QObject):
         action(view, "expand", "展开", "Expand", self.settings_actions["expand"].trigger)
         action(view, "collapse", "折叠", "Collapse", self.settings_actions["collapse"].trigger)
         action(view, "screenshot", "保存窗口截图…", "Save window screenshot…", self.screenshot)
+        theme_menu = view.addMenu("Theme")
+        theme_menu.setObjectName("sphinxsim-menu-theme")
+        self.labels.append((theme_menu, "主题", "Theme"))
+        theme_group = QtGui.QActionGroup(self)
+        theme_group.setExclusive(True)
+        self.theme_actions = {}
+        for theme_key, zh_label, en_label in (
+            ("dark", "深色", "Dark"),
+            ("light", "浅色", "Light"),
+        ):
+            theme_action = theme_menu.addAction(en_label)
+            theme_action.setObjectName(f"sphinxsim-action-theme-{theme_key}")
+            theme_action.setCheckable(True)
+            theme_action.setChecked(theme_key == self.theme)
+            theme_action.triggered.connect(
+                lambda _checked=False, selected=theme_key: self._select_theme(selected)
+            )
+            theme_group.addAction(theme_action)
+            self.theme_actions[theme_key] = theme_action
+            self.labels.append((theme_action, zh_label, en_label))
         advanced = view.addMenu("Native view tools")
         self.labels.append((advanced, "原生视图工具", "Native view tools"))
         for original_action in original:
@@ -196,46 +223,37 @@ class Presentation(QtCore.QObject):
             item.setToolTip(0, path)
         del blocker
 
+    def _select_theme(self, theme):
+        self.apply(self.locale, theme)
+        save_theme_preference(self.theme)
+
     def apply(self, locale, theme):
         self.locale = "zh" if locale.startswith("zh") else "en"
-        self.theme = theme
+        tokens = set_theme(theme)
+        self.theme = tokens.name
         zh = self.locale == "zh"
         for obj, chinese, english in self.labels:
             if isinstance(obj, QtWidgets.QMenu):
                 obj.setTitle(chinese if zh else english)
             else:
                 obj.setText(chinese if zh else english)
+        for theme_key, theme_action in getattr(self, "theme_actions", {}).items():
+            theme_action.setChecked(theme_key == self.theme)
         self.dock.setWindowTitle("实验配置" if zh else "Experiment configuration")
         self.dock.toggleViewAction().setText("属性面板" if zh else "Properties")
         self.editor["filter"].setPlaceholderText("搜索参数…" if zh else "Search settings…")
         self.relabel()
-        self.editor["status"].setStyleSheet("")
-        dark = theme == "dark"
-        bg, surface, fg, muted, border, selected = (("#202226", "#282b30", "#e9eaed", "#acb0b8", "#3c4048", "#365b80") if dark else ("#f7f8fa", "#ffffff", "#20242a", "#606975", "#dce0e6", "#dceafa"))
-        palette = QtGui.QPalette()
-        for role, color in (("Window", bg), ("WindowText", fg), ("Base", surface), ("AlternateBase", bg), ("Text", fg), ("Button", surface), ("ButtonText", fg), ("Highlight", selected), ("HighlightedText", fg), ("ToolTipBase", surface), ("ToolTipText", fg)):
-            palette.setColor(getattr(QtGui.QPalette.ColorRole, role), QtGui.QColor(color))
-        palette.setColor(QtGui.QPalette.ColorGroup.Disabled, QtGui.QPalette.ColorRole.Text, QtGui.QColor(muted))
-        self.window.setPalette(palette)
-        # Remove upstream hardcoded dark chrome, without touching editor values/signals.
-        for widget in [self.dock, *self.dock.findChildren(QtWidgets.QWidget)]:
-            if widget.objectName() in ("sphinxsim-json-editor", "sphinxsim-json-editor-content", "sphinxsim-json-editor-tree", "sphinxsim-json-editor-filter"):
-                widget.setStyleSheet("")
-        for combo in self.dock.findChildren(QtWidgets.QComboBox):
-            combo.view().setStyleSheet("")
-        self.window.setStyleSheet(f"""
-            QMainWindow, QMenuBar, QDockWidget {{ background: {bg}; color: {fg}; }}
-            QMenu, QTreeWidget, QLineEdit, QComboBox, QToolButton {{ background: {surface}; color: {fg}; }}
-            QTreeWidget {{ border: 0; alternate-background-color: {bg}; }}
-            QTreeWidget::item {{ padding: 5px 3px; min-height: 24px; }}
-            QTreeWidget::item:selected, QMenu::item:selected {{ background: {selected}; color: {fg}; }}
-            QLineEdit, QComboBox, QToolButton {{ border: 1px solid {border}; border-radius: 4px; padding: 5px; }}
-            QMenu::item {{ padding: 7px 28px; }}
-            QHeaderView::section {{ background: {bg}; color: {muted}; padding: 7px; border: 0; }}
-            QDockWidget::title {{ padding: 8px; }}
-            QToolBar {{ background: {bg}; border: 0; spacing: 8px; padding: 4px; }}
-            QLabel {{ color: {fg}; }}
-        """)
+        apply_qt_theme(self.window, tokens)
+        apply_editor_theme = self.editor.get("apply_theme")
+        if callable(apply_editor_theme):
+            apply_editor_theme(tokens.name)
+        else:
+            self.editor["status"].setStyleSheet("")
+        central = self.window.centralWidget()
+        apply_tabs_theme = getattr(central, "_sphinxsim_apply_theme", None)
+        if callable(apply_tabs_theme):
+            apply_tabs_theme(tokens.name)
+        apply_viewport_theme(getattr(self.runtime, "plotter", None), tokens)
 
     def translate_status(self, label):
         # Keep unknown native diagnostics verbatim, and never change config values.

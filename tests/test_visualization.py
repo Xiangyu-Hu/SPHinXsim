@@ -5829,7 +5829,10 @@ def test_shell_workspace_installs_simulation_investigation_and_help_menus(monkey
         ]
         assert [
             action.text() for action in simulation_submenus["View"].actions()
-        ] == ["Properties", "Fit Model", "Save Screenshot…"]
+        ] == ["Properties", "Fit Model", "Save Screenshot…", "Theme"]
+        theme_menu = simulation_submenus["View"].actions()[-1].menu()
+        assert theme_menu is not None
+        assert [action.text() for action in theme_menu.actions()] == ["Dark", "Light"]
         investigation_menu = window.menuBar().actions()[1].menu()
         assert investigation_menu is not None
         return_to_case = next(

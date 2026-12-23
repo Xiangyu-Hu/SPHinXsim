@@ -849,38 +849,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             toolbar = QtWidgets.QToolBar("Replay Controls", app_window)
             toolbar.setObjectName("sphinxsim-replay-toolbar")
             toolbar.setMovable(True)
-            toolbar.setStyleSheet(
-                "QToolBar#sphinxsim-replay-toolbar { "
-                "background: #202329; border: 0; border-bottom: 1px solid #3b4049; "
-                "spacing: 4px; padding: 2px 6px; }"
-                "QToolBar#sphinxsim-replay-toolbar QLabel { color: #d8dce3; padding: 0 4px; }"
-                "QToolBar#sphinxsim-replay-toolbar QToolButton { "
-                "min-width: 28px; min-height: 24px; padding: 2px 6px; "
-                "background: #24272d; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; "
-                "font-weight: 600; }"
-                "QToolBar#sphinxsim-replay-toolbar QToolButton:hover { "
-                "background: #30343c; color: #ffffff; border-color: #75a9d0; }"
-                "QToolBar#sphinxsim-replay-toolbar QToolButton:pressed, "
-                "QToolBar#sphinxsim-replay-toolbar QToolButton:checked { "
-                "background: #315f8c; color: #ffffff; border-color: #80bde8; }"
-                "QToolBar#sphinxsim-replay-toolbar QToolButton:disabled { "
-                "background: #202329; color: #68707a; border-color: #343a43; }"
-                "QToolBar#sphinxsim-replay-toolbar QSpinBox { "
-                "min-height: 22px; min-width: 84px; padding: 1px 6px; "
-                "background: #181a1f; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
-                "QToolBar#sphinxsim-replay-toolbar QComboBox { "
-                "min-height: 22px; padding: 1px 6px; "
-                "background: #181a1f; color: #f0f2f5; border: 1px solid #4a505b; border-radius: 3px; }"
-                "QToolBar#sphinxsim-replay-toolbar QComboBox QAbstractItemView { "
-                "background: #181a1f; color: #f0f2f5; selection-background-color: #315f8c; }"
-                "QToolBar#sphinxsim-replay-toolbar QSlider::groove:horizontal { "
-                "height: 6px; background: #15171c; border: 1px solid #3b4049; border-radius: 3px; }"
-                "QToolBar#sphinxsim-replay-toolbar QSlider::sub-page:horizontal { "
-                "background: #3d75ab; border-radius: 3px; }"
-                "QToolBar#sphinxsim-replay-toolbar QSlider::handle:horizontal { "
-                "width: 12px; margin: -4px 0; background: #e6e8ec; "
-                "border: 1px solid #5794cf; border-radius: 6px; }"
-            )
+            from sphinxsim.ui.theme import replay_toolbar_stylesheet
+
+            toolbar.setStyleSheet(replay_toolbar_stylesheet())
 
             mode = QtWidgets.QComboBox(toolbar)
             mode.setObjectName("sphinxsim-replay-mode")
@@ -2615,6 +2586,30 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         screenshot_action = view_menu.addAction("Save Screenshot…")
         screenshot_action.setObjectName("sphinxsim-action-screenshot")
         screenshot_action.triggered.connect(lambda _checked=False: self._save_screenshot_from_menu())
+        from sphinxsim.ui.theme import get_theme_name
+
+        theme_menu = view_menu.addMenu("Theme")
+        theme_menu.setObjectName("sphinxsim-menu-theme")
+        theme_group = QtWidgets.QActionGroup(theme_menu) if hasattr(QtWidgets, "QActionGroup") else None
+        if theme_group is None:
+            from qtpy import QtGui
+
+            theme_group = QtGui.QActionGroup(theme_menu)
+        theme_group.setExclusive(True)
+        current_theme = get_theme_name()
+        theme_actions = {}
+        for theme_key, label in (("dark", "Dark"), ("light", "Light")):
+            theme_action = theme_menu.addAction(label)
+            theme_action.setObjectName(f"sphinxsim-action-theme-{theme_key}")
+            theme_action.setCheckable(True)
+            theme_action.setChecked(theme_key == current_theme)
+            theme_action.triggered.connect(
+                lambda _checked=False, selected=theme_key: self.apply_theme(
+                    selected, persist=True
+                )
+            )
+            theme_group.addAction(theme_action)
+            theme_actions[theme_key] = theme_action
         exit_action = simulation_menu.addAction("Exit")
         exit_action.setObjectName("sphinxsim-action-exit")
 
@@ -2680,6 +2675,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             "cycles-bundle": render_actions.get("cycles-export-bundle"),
             "investigation": investigation_actions,
             "properties": properties_action,
+            "theme_actions": theme_actions,
             **menu_state,
         }
         for menu in (
@@ -2719,6 +2715,36 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         self._install_workspace_menu_bar()
         return self.plotter
 
+    def apply_theme(self, theme: str | None = None, *, persist: bool = False) -> None:
+        """Apply *theme* across the workspace window, editor, replay toolbar, tabs, and viewport."""
+        from sphinxsim.ui.theme import (
+            apply_viewport_theme,
+            replay_toolbar_stylesheet,
+            save_theme_preference,
+            set_theme,
+        )
+
+        tokens = set_theme(theme) if theme is not None else set_theme("dark")
+        if persist:
+            save_theme_preference(tokens.name)
+        app_window = getattr(self.plotter, "app_window", None)
+        apply_workspace_window_theme(app_window, tokens.name)
+        if self._json_editor is not None:
+            editor_apply = self._json_editor.get("apply_theme")
+            if callable(editor_apply):
+                editor_apply(tokens.name)
+        if self._replay_toolbar is not None:
+            self._replay_toolbar.setStyleSheet(replay_toolbar_stylesheet(tokens))
+        if app_window is not None:
+            central = app_window.centralWidget()
+            tabs_apply = getattr(central, "_sphinxsim_apply_theme", None)
+            if callable(tabs_apply):
+                tabs_apply(tokens.name)
+        apply_viewport_theme(self.plotter, tokens)
+        menu_actions = getattr(self, "_workspace_menu_actions", None) or {}
+        for theme_key, action in (menu_actions.get("theme_actions") or {}).items():
+            action.setChecked(theme_key == tokens.name)
+
     def open_workspace(self) -> int:
         """Open the empty Simulation Workspace Qt window ready to load a project."""
         if self.plotter is not None:
@@ -2741,12 +2767,12 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             self._using_background_plotter = False
             return 1
 
-        from sphinxsim.visualization.preview import PREVIEW_MAIN_BACKGROUND
+        from sphinxsim.ui.theme import get_theme
 
         set_bg = getattr(self.plotter, "set_background", None)
         if callable(set_bg):
             try:
-                set_bg(PREVIEW_MAIN_BACKGROUND)
+                set_bg(get_theme().viewport_main_bg)
             except Exception:
                 pass
         app_window = getattr(self.plotter, "app_window", None)

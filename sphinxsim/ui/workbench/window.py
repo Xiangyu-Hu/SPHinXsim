@@ -17,7 +17,17 @@ from uuid import uuid4
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from sphinxsim.ui.chatbot.application import _CHAINLIT_CONFIG, _chainlit_command
+from sphinxsim.ui.chatbot.application import _chainlit_command, build_chainlit_config
+from sphinxsim.ui.theme import (
+    apply_qt_theme,
+    apply_viewport_theme,
+    get_theme,
+    get_theme_name,
+    normalize_theme,
+    save_theme_preference,
+    set_theme,
+    workbench_sidebar_stylesheet,
+)
 from sphinxsim.json_editor import JsonPropertyEditor
 from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
 from sphinxsim.ui.workbench.bridge import WorkbenchBridge
@@ -29,19 +39,27 @@ from sphinxsim.visualization.particle_visibility import ParticleVisibility, inst
 
 class ChainlitProcess:
     """Own only the chat server; durable Agent workers keep their independent lifetime."""
-    def __init__(self, root, workspace, bridge):
+    def __init__(self, root, workspace, bridge, *, theme=None):
         self.root, self.workspace, self.bridge = root, workspace, bridge
+        self.theme = normalize_theme(theme)
         self.app_root = tempfile.TemporaryDirectory(prefix="sphinxsim-workbench-")
         app = Path(self.app_root.name)
         (app / ".chainlit").mkdir()
-        (app / ".chainlit/config.toml").write_text(
-            _CHAINLIT_CONFIG.replace('default_theme = "light"', 'default_theme = "dark"\nlanguage = "en-US"'), encoding="utf-8")
+        self.write_config(self.theme)
         (app / "chainlit.md").write_text("", encoding="utf-8")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.process = None
+
+    def write_config(self, theme):
+        self.theme = normalize_theme(theme)
+        config_path = Path(self.app_root.name) / ".chainlit" / "config.toml"
+        config_path.write_text(
+            build_chainlit_config(theme=self.theme, language="en-US"),
+            encoding="utf-8",
+        )
 
     def start(self):
         if self.process is not None and self.process.poll() is None:
@@ -81,8 +99,10 @@ class FixedRunSource:
 
 
 class WorkbenchWindow(QtWidgets.QMainWindow):
-    def __init__(self, project_root, workspace, config_path=None, *, start_chat=True):
+    def __init__(self, project_root, workspace, config_path=None, *, start_chat=True, theme=None):
         super().__init__()
+        self.theme = normalize_theme(theme if theme is not None else get_theme_name())
+        set_theme(self.theme)
         self.root = Path(project_root).resolve()
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -95,7 +115,11 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
                 )
         self.document = WorkbenchDocument(config_path)
         self.bridge = WorkbenchBridge(self.document)
-        self.chat_server = ChainlitProcess(self.root, self.workspace, self.bridge) if start_chat else None
+        self.chat_server = (
+            ChainlitProcess(self.root, self.workspace, self.bridge, theme=self.theme)
+            if start_chat
+            else None
+        )
         self.observer = None
         self.preview_job = None
         self.run_job = None
@@ -132,6 +156,22 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.addAction(save_action)
         self.particles = QtWidgets.QCheckBox("Initial particles")
         toolbar.addWidget(self.particles)
+        spacer = QtWidgets.QWidget()
+        spacer.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Preferred,
+        )
+        toolbar.addWidget(spacer)
+        toolbar.addWidget(QtWidgets.QLabel("Theme: "))
+        self.theme_selector = QtWidgets.QComboBox()
+        self.theme_selector.setObjectName("workbench-theme-selector")
+        self.theme_selector.addItem("Dark", "dark")
+        self.theme_selector.addItem("Light", "light")
+        self.theme_selector.setCurrentIndex(max(0, self.theme_selector.findData(self.theme)))
+        self.theme_selector.currentIndexChanged.connect(
+            lambda _index: self.apply_theme(self.theme_selector.currentData(), persist=True)
+        )
+        toolbar.addWidget(self.theme_selector)
 
         self.horizontal_split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         self.horizontal_split.setChildrenCollapsible(False)
@@ -166,8 +206,7 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.side_tabs.setObjectName("workbench-sidebar")
         self.side_tabs.setDocumentMode(True)
         self.side_tabs.setMinimumWidth(420)
-        self.side_tabs.setStyleSheet("QTabBar::tab { padding: 8px 12px; }"
-                                    "QTabBar::tab:selected { border-bottom: 2px solid #5794cf; }")
+        self.side_tabs.setStyleSheet(workbench_sidebar_stylesheet(self.theme))
         self.horizontal_split.addWidget(self.side_tabs)
         editor_panel = self.editor_panel = QtWidgets.QWidget()
         editor_layout = QtWidgets.QVBoxLayout(editor_panel)
@@ -256,14 +295,42 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         self.web.setMinimumSize(320, 240)
         self.web.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         self.web.setObjectName("chainlit-chat")
-        self.web.setHtml("<h2>SPHinXsim</h2><p>Starting the local chat server…</p>")
         chat_layout.addWidget(self.web, 1)
         self.side_tabs.addTab(chat_panel, "Chat")
         self.side_tabs.currentChanged.connect(self._sidebar_changed)
         self.horizontal_split.setStretchFactor(0, 2)
         self.horizontal_split.setStretchFactor(1, 1)
         self.horizontal_split.setSizes([950, 550])
+        self.apply_theme(self.theme)
         self.statusBar().showMessage("Preparing workbench…")
+
+    def apply_theme(self, theme=None, *, persist=False):
+        tokens = set_theme(theme if theme is not None else self.theme)
+        self.theme = tokens.name
+        if persist:
+            save_theme_preference(self.theme)
+        selector = getattr(self, "theme_selector", None)
+        if selector is not None:
+            blocker = QtCore.QSignalBlocker(selector)
+            selector.setCurrentIndex(max(0, selector.findData(self.theme)))
+            del blocker
+        apply_qt_theme(self, tokens)
+        self.side_tabs.setStyleSheet(workbench_sidebar_stylesheet(tokens))
+        if hasattr(self, "editor") and self.editor is not None:
+            self.editor.apply_theme(tokens.name)
+        apply_editor_theme = getattr(self, "editor_runtime", None)
+        if apply_editor_theme is not None and apply_editor_theme._json_editor:
+            hook = apply_editor_theme._json_editor.get("apply_theme")
+            if callable(hook):
+                hook(tokens.name)
+        apply_viewport_theme(getattr(self, "viewport", None), tokens)
+        if self.chat_server is not None:
+            self.chat_server.write_config(tokens.name)
+        if not self.chat_loaded and hasattr(self, "web"):
+            self.web.setHtml(
+                f"<body style='background:{tokens.bg};color:{tokens.fg};font-family:sans-serif;'>"
+                "<h2>SPHinXsim</h2><p>Starting the local chat server…</p></body>"
+            )
 
     def _reveal_editor_path(self, path_key):
         if self.observer is not None:
@@ -678,10 +745,10 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
         event.accept()
 
 
-def launch_workbench(project_root, workspace, config_path=None):
+def launch_workbench(project_root, workspace, config_path=None, *, theme=None):
     # Qt WebEngine and VTK share OpenGL resources in the desktop process.
     QtCore.QCoreApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
-    window = WorkbenchWindow(project_root, workspace, config_path)
+    window = WorkbenchWindow(project_root, workspace, config_path, theme=theme)
     window.show()
     return app.exec()

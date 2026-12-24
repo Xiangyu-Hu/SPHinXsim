@@ -35,22 +35,27 @@ If a body is usual thermal body, the `thermal_properties` entry is usually:
   "contact_body": [
     {
         "body_name": "InsertBody",
-        "heat_transfer_coefficient": 0.01
+        "thermal_boundary": "Robin",
+        "thermal_conductivity": 0.01
     }
   ]
 }
 ```
 
-If the body is a boundary body, which it represent an external environment,
-the `thermal_properties` entry is usually:
+For `Dirichlet` boundaries, only `body_name` and `thermal_boundary` are needed.
+For `Neumann` boundaries, provide `thermal_flux` instead:
 
 ```json
-"thermal_properties": {
-    "thermal_boundary": "Dirichlet"
+{
+  "body_name": "WallBoundary",
+  "thermal_boundary": "Neumann",
+  "thermal_flux": 0.01
 }
 ```
 
-Note that the `thermal_boundary` entry can be set to either `Dirichlet` or `Neumann`, depending on the type of boundary condition you want to apply.
+The `thermal_boundary` entry supports `Dirichlet`, `Neumann`, and `Robin`.
+`thermal_flux` is required only for `Neumann`; `thermal_conductivity` is required
+only for `Robin`.
 
 ## In- and outflow boundary conditions
 

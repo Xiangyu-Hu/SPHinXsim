@@ -41,15 +41,6 @@ class EntityManager;
 class SPHBody;
 using NamesAndDensities = StdVec<std::pair<std::string, Real>>;
 
-struct ThermalBoundaryConfig
-{
-    std::string body_name;
-    std::string boundary_type;
-    Real heat_transfer_coefficient = 0.0;
-};
-
-using ThermalBoundaryConfigs = StdVec<ThermalBoundaryConfig>;
-
 class MaterialBuilder
 {
   public:
@@ -61,7 +52,6 @@ class MaterialBuilder
     static NamesAndDensities parseNamesAndDensities(const ScalingConfig &scaling_config, const json &config);
     static void addOtherMaterialProperties(EntityManager &config_manager, SPHBody &sph_body, const json &config);
     static void addViscosity(EntityManager &config_manager, SPHBody &sph_body, const json &config);
-    static void addThermalProperties(EntityManager &config_manager, SPHBody &sph_body, const json &config);
     static Real getWeaklyCompressibleSoundSpeed(EntityManager &config_manager);
 };
 } // namespace SPH

@@ -225,6 +225,17 @@ std::optional<UnitMetrics> ScalingConfig::findUnitMetrics(const std::string &uni
         return UnitMetrics{0, 0, 0, 0, 0, 0, 0};
     if (unit_name == "Length" || unit_name == "Position")
         return UnitMetrics{1, 0, 0, 0, 0, 0, 0};
+#ifdef SPHINXSYS_2D
+    if (unit_name == "Area")
+        return UnitMetrics{1, 0, 0, 0, 0, 0, 0};
+    if (unit_name == "VolumetricFlowRate")
+        return UnitMetrics{2, 0, -1, 0, 0, 0, 0};
+#else
+    if (unit_name == "Area")
+        return UnitMetrics{2, 0, 0, 0, 0, 0, 0};
+    if (unit_name == "VolumetricFlowRate")
+        return UnitMetrics{3, 0, -1, 0, 0, 0, 0};
+#endif
     if (unit_name == "Mass")
         return UnitMetrics{0, 1, 0, 0, 0, 0, 0};
     if (unit_name == "Time")
@@ -428,7 +439,7 @@ Real ScalingConfig::jsonToAngel(const json &j) const
 
     std::string text = j.get<std::string>();
     text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char c)
-                               { return std::isspace(c) != 0; }),
+                              { return std::isspace(c) != 0; }),
                text.end());
 
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c)

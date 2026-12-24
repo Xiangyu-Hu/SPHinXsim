@@ -32,6 +32,7 @@
 #include "base_body_part.h"
 #include "base_fluid_dynamics.h"
 #include "fluid_boundary_state.hpp"
+#include "general_reduce_ck.h"
 #include "particle_operation.hpp"
 #include "particle_reserve.h"
 #include "simple_algorithms_ck.h"
@@ -41,6 +42,58 @@ namespace SPH
 {
 namespace fluid_dynamics
 {
+template <typename DataType>
+class BufferAxisAverageCK : public QuantityAverage<DataType, OrientedBoxByCell>
+{
+    using BaseDynamicsType = QuantityAverage<DataType, OrientedBoxByCell>;
+
+  public:
+    BufferAxisAverageCK(OrientedBoxByCell &oriented_box_part, const std::string &variable_name);
+    virtual ~BufferAxisAverageCK() {};
+    SingleVariable<Real> *svSingleVariable() { return sv_buffer_axis_average_; }
+
+    class FinishDynamics
+    {
+        SingleVariable<Real> *sv_buffer_axis_average_;
+        Transform *transform_;
+        int axis_;
+
+      public:
+        using OutputType = Real;
+        FinishDynamics(BufferAxisAverageCK &encloser);
+        Real Result(const Sample<DataType> &reduced_value);
+
+      protected:
+        Real BufferAverage(const Vecd &average_velocity)
+        {
+            Real average_axis_velocity = transform_->xformBaseVecToFrame(average_velocity)[axis_];
+            return average_axis_velocity;
+        }
+
+        Real BufferAverage(const Real &average_pressure) { return average_pressure; }
+    };
+
+    class ReduceKernel : public BaseDynamicsType::ReduceKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ReduceKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
+        Sample<DataType> reduce(size_t index_i, Real dt = 0.0);
+
+      protected:
+        Sample<DataType> zero_sample_;
+        OrientedBox *oriented_box_;
+        Vecd *pos_;
+    };
+
+  protected:
+    SingleVariable<OrientedBox> *sv_oriented_box_;
+    SingleVariable<Real> *sv_buffer_axis_average_;
+    DiscreteVariable<Vecd> *dv_pos_;
+    Transform *transform_;
+    int axis_;
+};
+
 class BufferIndicationCK : public BaseLocalDynamics<OrientedBoxByCell>
 {
     using MaskKernel = typename GroupManager::MaskKernel;

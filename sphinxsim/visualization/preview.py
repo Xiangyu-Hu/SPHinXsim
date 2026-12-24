@@ -24,8 +24,10 @@ a clear install hint.
 from __future__ import annotations
 
 import colorsys
+import itertools
 import json
 import math
+import sys
 import tempfile
 import warnings
 from pathlib import Path
@@ -95,6 +97,62 @@ _CONSTRAINT_COLOUR = (0.93, 0.55, 0.13)     # orange — body constraint regions
 _GRAVITY_COLOUR = (0.00, 0.48, 0.50)        # dark cyan — gravity direction arrow
 _PARTICLE_POINT_SIZE = 5
 _PARTICLE_DEFAULT_OPACITY = 0.95
+
+
+def format_body_overlap_diagnostics(
+    diagnostics: list[dict[str, Any]],
+) -> str:
+    """Return a concise status-bar message for body AABB overlaps."""
+    messages = []
+    for item in diagnostics:
+        severity = str(item["severity"]).upper()
+        overlap = f'{float(item["overlap"]):g}'
+        if item.get("spacing") is None:
+            comparison = "particle spacing unavailable"
+        else:
+            comparison = f'particle spacing {float(item["spacing"]):g}'
+        messages.append(
+            f'{severity}: {item["body_a"]} / {item["body_b"]} overlap '
+            f'{overlap} length units ({comparison})'
+        )
+    return " | ".join(messages)
+
+
+def print_body_overlap_diagnostics(diagnostics: list[dict[str, Any]]) -> None:
+    """Write overlap warnings/errors to stderr without failing preview."""
+    for item in diagnostics:
+        icon = "❌" if item["severity"] == "error" else "⚠️"
+        print(f"{icon} {format_body_overlap_diagnostics([item])}", file=sys.stderr)
+
+
+def _axis_display_options(bounds: Any) -> dict[str, Any]:
+    """Return axis labels and tick ranges in a readable SI length unit."""
+    options: dict[str, Any] = {"fmt": "%.2g"}
+    try:
+        values = tuple(float(value) for value in bounds)
+    except (TypeError, ValueError):
+        return options
+    if len(values) != 6 or not all(math.isfinite(value) for value in values):
+        return options
+
+    magnitude = max(abs(value) for value in values)
+    scale = 1.0
+    exponent = 0
+    while magnitude and magnitude * scale < 0.1 and exponent > -9:
+        scale *= 1000.0
+        exponent -= 3
+    while magnitude * scale >= 1000.0 and exponent < 6:
+        scale /= 1000.0
+        exponent += 3
+
+    unit = {-9: "nm", -6: "um", -3: "mm", 0: "m", 3: "km", 6: "Mm"}[exponent]
+    options.update(
+        xtitle=f"X ({unit})",
+        ytitle=f"Y ({unit})",
+        ztitle=f"Z ({unit})",
+        axes_ranges=tuple(value * scale for value in values),
+    )
+    return options
 
 
 def _particle_label(body_name: str) -> str:
@@ -379,6 +437,10 @@ class ConfigVisualizer:
 
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
+        self._scene_bounds: tuple[float, ...] | None = None
+        self._axes_actor: Any | None = None
+        self._grid_actor: Any | None = None
+        self.body_overlap_diagnostics: list[dict[str, Any]] = []
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
         self._preview_pick_paths: dict[str, str] = {}
@@ -455,6 +517,146 @@ class ConfigVisualizer:
     def annotation_label_actors(self) -> list[dict[str, Any]]:
         """Label actors created by the latest preview population pass."""
         return list(self._annotation_label_actors)
+
+    def _show_grid(self, plotter: Any, color: Any) -> None:
+        """Display scene axes with SI-scaled coordinate labels."""
+        self._grid_actor = plotter.show_grid(
+            font_size=10,
+            color=color,
+            bold=False,
+            **_axis_display_options(self._scene_bounds),
+        )
+        self._apply_axes_grid_visibility()
+
+    def _add_axes(self, plotter: Any) -> None:
+        """Add the orientation axes and apply the current display visibility."""
+        self._axes_actor = plotter.add_axes()
+        self._apply_axes_grid_visibility()
+
+    def _apply_axes_grid_visibility(self) -> None:
+        visible = self.visibility.get("axes:grid", True)
+        for actor in (self._axes_actor, self._grid_actor):
+            set_visibility = getattr(actor, "SetVisibility", None)
+            if callable(set_visibility):
+                set_visibility(visible)
+
+    def _set_axes_grid_visibility(self, visible: bool) -> None:
+        self.visibility["axes:grid"] = bool(visible)
+        self._apply_axes_grid_visibility()
+
+    def _particle_spacing(self, shape_bounds: dict[str, tuple[float, ...]]) -> float | None:
+        resolution = self.config.geometries.global_resolution
+        if resolution is None:
+            return None
+        spacing = resolution.particle_spacing
+        if spacing is not None:
+            return float(spacing)
+
+        count = resolution.characteristic_length_particles
+        characteristic_length = next(
+            (
+                float(dimension.value)
+                for dimension in (self.config.characteristic_dimensions or [])
+                if dimension.name.value == "Length"
+            ),
+            None,
+        )
+        if count is not None and characteristic_length is not None:
+            return characteristic_length / count
+
+        count = resolution.first_shape_size_particles
+        shapes = self.config.geometries.shapes
+        if count is not None and shapes:
+            first_bounds = shape_bounds.get(shapes[0].name)
+            if first_bounds is not None:
+                dimension_count = self._spatial_dim()
+                extents = [
+                    first_bounds[index * 2 + 1] - first_bounds[index * 2]
+                    for index in range(dimension_count)
+                ]
+                if extents and all(math.isfinite(value) and value > 0 for value in extents):
+                    return max(extents) / count
+        return None
+
+    def _find_body_overlaps(
+        self, shape_bounds: dict[str, tuple[float, ...]]
+    ) -> list[dict[str, Any]]:
+        body_names = [
+            body.name
+            for body in (
+                *self.config.fluid_bodies,
+                *self.config.solid_bodies,
+                *self.config.continuum_bodies,
+            )
+        ]
+        bounds_by_body: dict[str, tuple[float, ...]] = {}
+        for name in body_names:
+            raw_bounds = shape_bounds.get(name)
+            if raw_bounds is None:
+                continue
+            try:
+                values = tuple(float(value) for value in raw_bounds)
+            except (TypeError, ValueError):
+                continue
+            if len(values) == 6 and all(math.isfinite(value) for value in values):
+                bounds_by_body[name] = values
+        if self._shape_bounds_cache is not None:
+            for name in body_names:
+                if name in bounds_by_body or name not in self._shape_bounds_cache:
+                    continue
+                try:
+                    lower, upper = self._shape_bounds_cache[name]
+                    values = tuple(
+                        value
+                        for axis in range(3)
+                        for value in (
+                            float(lower[axis]) if axis < len(lower) else 0.0,
+                            float(upper[axis]) if axis < len(upper) else 0.0,
+                        )
+                    )
+                except (IndexError, TypeError, ValueError):
+                    continue
+                if all(math.isfinite(value) for value in values):
+                    bounds_by_body[name] = values
+
+        spacing = self._particle_spacing(shape_bounds)
+        dimension_count = self._spatial_dim()
+        diagnostics: list[dict[str, Any]] = []
+        for (body_a, bounds_a), (body_b, bounds_b) in itertools.combinations(
+            bounds_by_body.items(), 2
+        ):
+            a_contains_b = all(
+                bounds_a[axis * 2] <= bounds_b[axis * 2]
+                and bounds_a[axis * 2 + 1] >= bounds_b[axis * 2 + 1]
+                for axis in range(dimension_count)
+            )
+            b_contains_a = all(
+                bounds_b[axis * 2] <= bounds_a[axis * 2]
+                and bounds_b[axis * 2 + 1] >= bounds_a[axis * 2 + 1]
+                for axis in range(dimension_count)
+            )
+            if a_contains_b or b_contains_a:
+                continue
+            extents = [
+                min(bounds_a[axis * 2 + 1], bounds_b[axis * 2 + 1])
+                - max(bounds_a[axis * 2], bounds_b[axis * 2])
+                for axis in range(dimension_count)
+            ]
+            if not extents or any(extent <= 0.0 for extent in extents):
+                continue
+            overlap = max(extents)
+            diagnostics.append(
+                {
+                    "body_a": body_a,
+                    "body_b": body_b,
+                    "overlap": overlap,
+                    "spacing": spacing,
+                    "severity": "error"
+                    if spacing is not None and overlap > spacing
+                    else "warning",
+                }
+            )
+        return diagnostics
 
     def _register_visibility(self, actor: Any, *keys: str) -> None:
         if actor is not None and keys:
@@ -545,6 +747,9 @@ class ConfigVisualizer:
     def set_visibility(self, key: str, visible: bool) -> None:
         """Change display only; the configuration and particle state are untouched."""
         self.visibility[key] = bool(visible)
+        if key == "axes:grid":
+            self._apply_axes_grid_visibility()
+            return
         for actor, keys in self._visibility_actors:
             if key not in keys:
                 continue
@@ -620,7 +825,10 @@ class ConfigVisualizer:
                             action.setToolTip(representation["message"])
 
                         def changed(visible: bool, item_key: str = key) -> None:
-                            self.set_visibility(item_key, visible)
+                            if item_key == "axes:grid":
+                                self._set_axes_grid_visibility(visible)
+                            else:
+                                self.set_visibility(item_key, visible)
                             plotter.render()
 
                         action.toggled.connect(changed)
@@ -761,13 +969,14 @@ class ConfigVisualizer:
         self._populate_plotter(plotter, vtp_dir, latest_particle_vtps)
         if self.config_path is not None:
             self._ensure_shapes_rendered()
+        print_body_overlap_diagnostics(self.body_overlap_diagnostics)
         self._configure_layout(plotter)
         self._configure_default_view(plotter, ndim)
         from sphinxsim.ui.theme import get_theme
 
         tokens = get_theme()
-        plotter.add_axes()
-        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
+        self._add_axes(plotter)
+        self._show_grid(plotter, tokens.viewport_axis_color)
 
         # Some PyVista legend actors temporarily make their active renderer
         # current. Re-apply the split viewport and backgrounds immediately
@@ -801,8 +1010,8 @@ class ConfigVisualizer:
         from sphinxsim.ui.theme import get_theme
 
         tokens = get_theme()
-        plotter.add_axes()
-        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
+        self._add_axes(plotter)
+        self._show_grid(plotter, tokens.viewport_axis_color)
         self._configure_layout(plotter)
 
     def _configure_layout(self, plotter: Any) -> bool:
@@ -1170,6 +1379,8 @@ class ConfigVisualizer:
         )
 
         config = self.config
+        self._scene_bounds = None
+        self.body_overlap_diagnostics = []
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
         self._preview_pick_paths = {}
@@ -1345,7 +1556,9 @@ class ConfigVisualizer:
             if shape.original:
                 referenced.add(shape.original)
         self._visibility_items = {}
-        valid_visibility_keys = set()
+        valid_visibility_keys = {"axes:grid"}
+        self._visibility_items["axes:grid"] = "Axes and grid"
+        self.visibility.setdefault("axes:grid", True)
         for shape in config.geometries.shapes:
             particle_key = f"shape:{shape.name}"
             key = f"surface:{shape.name}" if has_particle_output else particle_key
@@ -1659,6 +1872,8 @@ class ConfigVisualizer:
             _update_scene_bounds(domain_mesh)
 
         final_scene_bounds = tuple(scene_bounds) if scene_bounds is not None else None
+        self._scene_bounds = final_scene_bounds
+        self.body_overlap_diagnostics = self._find_body_overlaps(shape_bounds)
 
         # --- Oriented-box directional arrow glyphs ---
         if rendered_oriented_boxes:

@@ -1390,6 +1390,21 @@ class TestPreviewViewMode:
         assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
         assert kwargs["fmt"] == "%.2g"
 
+    def test_axes_grid_visibility_controls_both_actors(self, fluid_config, tmp_path):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        axes_actor = MagicMock()
+        grid_actor = MagicMock()
+        visualizer._axes_actor = axes_actor
+        visualizer._grid_actor = grid_actor
+
+        visualizer.set_visibility("axes:grid", False)
+
+        assert visualizer.visibility["axes:grid"] is False
+        axes_actor.SetVisibility.assert_called_with(False)
+        grid_actor.SetVisibility.assert_called_with(False)
+
     def test_2d_default_view_uses_orthographic_xy(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
@@ -1773,11 +1788,13 @@ class TestPreviewGeneratedParticles:
             "WallBoundary",
         }
         assert viz._visibility_items == {
+            "axes:grid": "Axes and grid",
             "surface:WaterBody": "Body geometry: WaterBody",
             "surface:WallBoundary": "Body geometry: WallBoundary",
             "box:Inlet": "Region: Inlet",
         }
         assert visibility == {
+            "axes:grid": True,
             "shape:WaterBody": True,
             "shape:WallBoundary": True,
             "surface:WaterBody": False,

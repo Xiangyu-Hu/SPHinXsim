@@ -410,6 +410,8 @@ class ConfigVisualizer:
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
         self._scene_bounds: tuple[float, ...] | None = None
+        self._axes_actor: Any | None = None
+        self._grid_actor: Any | None = None
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
         self._preview_pick_paths: dict[str, str] = {}
@@ -489,12 +491,29 @@ class ConfigVisualizer:
 
     def _show_grid(self, plotter: Any, color: Any) -> None:
         """Display scene axes with SI-scaled coordinate labels."""
-        plotter.show_grid(
+        self._grid_actor = plotter.show_grid(
             font_size=10,
             color=color,
             bold=False,
             **_axis_display_options(self._scene_bounds),
         )
+        self._apply_axes_grid_visibility()
+
+    def _add_axes(self, plotter: Any) -> None:
+        """Add the orientation axes and apply the current display visibility."""
+        self._axes_actor = plotter.add_axes()
+        self._apply_axes_grid_visibility()
+
+    def _apply_axes_grid_visibility(self) -> None:
+        visible = self.visibility.get("axes:grid", True)
+        for actor in (self._axes_actor, self._grid_actor):
+            set_visibility = getattr(actor, "SetVisibility", None)
+            if callable(set_visibility):
+                set_visibility(visible)
+
+    def _set_axes_grid_visibility(self, visible: bool) -> None:
+        self.visibility["axes:grid"] = bool(visible)
+        self._apply_axes_grid_visibility()
 
     def _register_visibility(self, actor: Any, *keys: str) -> None:
         if actor is not None and keys:
@@ -585,6 +604,9 @@ class ConfigVisualizer:
     def set_visibility(self, key: str, visible: bool) -> None:
         """Change display only; the configuration and particle state are untouched."""
         self.visibility[key] = bool(visible)
+        if key == "axes:grid":
+            self._apply_axes_grid_visibility()
+            return
         for actor, keys in self._visibility_actors:
             if key not in keys:
                 continue
@@ -660,7 +682,10 @@ class ConfigVisualizer:
                             action.setToolTip(representation["message"])
 
                         def changed(visible: bool, item_key: str = key) -> None:
-                            self.set_visibility(item_key, visible)
+                            if item_key == "axes:grid":
+                                self._set_axes_grid_visibility(visible)
+                            else:
+                                self.set_visibility(item_key, visible)
                             plotter.render()
 
                         action.toggled.connect(changed)
@@ -806,7 +831,7 @@ class ConfigVisualizer:
         from sphinxsim.ui.theme import get_theme
 
         tokens = get_theme()
-        plotter.add_axes()
+        self._add_axes(plotter)
         self._show_grid(plotter, tokens.viewport_axis_color)
 
         # Some PyVista legend actors temporarily make their active renderer
@@ -841,7 +866,7 @@ class ConfigVisualizer:
         from sphinxsim.ui.theme import get_theme
 
         tokens = get_theme()
-        plotter.add_axes()
+        self._add_axes(plotter)
         self._show_grid(plotter, tokens.viewport_axis_color)
         self._configure_layout(plotter)
 
@@ -1386,7 +1411,9 @@ class ConfigVisualizer:
             if shape.original:
                 referenced.add(shape.original)
         self._visibility_items = {}
-        valid_visibility_keys = set()
+        valid_visibility_keys = {"axes:grid"}
+        self._visibility_items["axes:grid"] = "Axes and grid"
+        self.visibility.setdefault("axes:grid", True)
         for shape in config.geometries.shapes:
             particle_key = f"shape:{shape.name}"
             key = f"surface:{shape.name}" if has_particle_output else particle_key

@@ -45,7 +45,7 @@ sphinxsim preview path/to/config.json --screenshot preview.png
 | Generated / solver particles | Points (optional sphere splats) | Per-body color or active field colormap |
 
 Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when `gravity` is configured.
-The preview coordinate grid labels each axis with an SI length unit chosen for the scene bounds (for example, **mm** for millimetre-scale geometry). Tick values are scaled to that unit and formatted to three significant digits, keeping small coordinate values visible without exposing floating-point noise.
+The preview coordinate grid labels each axis with an SI length unit chosen for the scene bounds (for example, **mm** for millimetre-scale geometry). Tick values are scaled to that unit and formatted to two significant digits, keeping small coordinate values visible without exposing floating-point noise.
 
 In the Qt-backed shell Preview, desktop session, and Workbench:
 
@@ -109,13 +109,13 @@ contract; it does not become newly certified by the absence of a reference flag.
 
 In the persistent Qt preview, right-click an empty area of the view to open the
 **Visibility** context menu. It has an individual toggle for each body,
-auxiliary shape and oriented box. Hiding an item also hides its associated
-in-scene annotations. Construction-only inputs are initially hidden when a
-final body uses them; they remain available in the menu. Plain PyVista windows
-provide per-item checkboxes instead. Screenshot mode does not add these
-interactive controls. The legend names each fluid, solid, and continuum body
-in category order, preserving each category's configuration order; body colors
-still follow their existing visual categories. Particle-mode entries use the
+auxiliary shape and oriented box, plus an **Axes and grid** toggle. Hiding an
+item also hides its associated in-scene annotations. Construction-only inputs
+are initially hidden when a final body uses them; they remain available in the
+menu. Plain PyVista windows provide per-item checkboxes instead. Screenshot
+mode does not add these interactive controls. The legend names each fluid,
+solid, and continuum body in category order, preserving each category's
+configuration order; body colors still follow their existing visual categories. Particle-mode entries use the
 same body order for the bodies with generated particles. When particle
 snapshots are displayed, geometry surfaces start hidden but remain available in
 the menu to turn on individually. Right-click a body entry to toggle its

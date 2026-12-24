@@ -3747,7 +3747,11 @@ class _ShellPreviewRuntime(JsonEditorMixin):
                 self._restore_camera_state(camera_state)
             from sphinxsim.ui.theme import get_theme
 
-            self.plotter.add_axes()
+            add_axes = getattr(visualizer, "_add_axes", None)
+            if callable(add_axes):
+                add_axes(self.plotter)
+            else:
+                self.plotter.add_axes()
             show_grid = getattr(visualizer, "_show_grid", None)
             if callable(show_grid):
                 show_grid(self.plotter, get_theme().viewport_axis_color)

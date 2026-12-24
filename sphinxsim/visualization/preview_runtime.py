@@ -2885,9 +2885,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             except Exception:
                 pass
             try:
-                self.plotter.show_grid(
-                    font_size=10, color=tokens.viewport_axis_color, bold=False
-                )
+                show_grid = getattr(visualizer, "_show_grid", None)
+                if callable(show_grid):
+                    show_grid(self.plotter, tokens.viewport_axis_color)
+                else:
+                    self.plotter.show_grid(
+                        font_size=10, color=tokens.viewport_axis_color, bold=False
+                    )
             except Exception:
                 pass
         apply_viewport_theme(self.plotter, tokens)
@@ -3744,9 +3748,13 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             from sphinxsim.ui.theme import get_theme
 
             self.plotter.add_axes()
-            self.plotter.show_grid(
-                font_size=10, color=get_theme().viewport_axis_color, bold=False
-            )
+            show_grid = getattr(visualizer, "_show_grid", None)
+            if callable(show_grid):
+                show_grid(self.plotter, get_theme().viewport_axis_color)
+            else:
+                self.plotter.show_grid(
+                    font_size=10, color=get_theme().viewport_axis_color, bold=False
+                )
 
             self._install_annotation_hover(visualizer)
 

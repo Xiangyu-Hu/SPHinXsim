@@ -1340,6 +1340,56 @@ class TestSpatialDimensionInference:
 
 
 class TestPreviewViewMode:
+    def test_preview_axes_scale_small_coordinates_and_add_length_unit(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.002, 0.002, -0.001, 0.001, -0.0005, 0.0005)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (mm)"
+        assert kwargs["ytitle"] == "Y (mm)"
+        assert kwargs["ztitle"] == "Z (mm)"
+        assert kwargs["axes_ranges"] == pytest.approx((-2, 2, -1, 1, -0.5, 0.5))
+        assert kwargs["fmt"] == "%.2g"
+
+    def test_preview_axes_keep_meter_scale_for_meter_sized_scene(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.5, 0.5, -0.25, 0.25, -0.1, 0.1)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (m)"
+        assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
+        assert kwargs["fmt"] == "%.2g"
+
+    def test_preview_axes_preserve_tick_format_for_dambreak_scale(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.099999999, 5.366, -0.1, 2.0, -0.1, 0.5)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (m)"
+        assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
+        assert kwargs["fmt"] == "%.2g"
+
     def test_2d_default_view_uses_orthographic_xy(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
 

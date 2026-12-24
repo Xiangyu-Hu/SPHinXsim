@@ -97,6 +97,36 @@ _PARTICLE_POINT_SIZE = 5
 _PARTICLE_DEFAULT_OPACITY = 0.95
 
 
+def _axis_display_options(bounds: Any) -> dict[str, Any]:
+    """Return axis labels and tick ranges in a readable SI length unit."""
+    options: dict[str, Any] = {"fmt": "%.2g"}
+    try:
+        values = tuple(float(value) for value in bounds)
+    except (TypeError, ValueError):
+        return options
+    if len(values) != 6 or not all(math.isfinite(value) for value in values):
+        return options
+
+    magnitude = max(abs(value) for value in values)
+    scale = 1.0
+    exponent = 0
+    while magnitude and magnitude * scale < 0.1 and exponent > -9:
+        scale *= 1000.0
+        exponent -= 3
+    while magnitude * scale >= 1000.0 and exponent < 6:
+        scale /= 1000.0
+        exponent += 3
+
+    unit = {-9: "nm", -6: "um", -3: "mm", 0: "m", 3: "km", 6: "Mm"}[exponent]
+    options.update(
+        xtitle=f"X ({unit})",
+        ytitle=f"Y ({unit})",
+        ztitle=f"Z ({unit})",
+        axes_ranges=tuple(value * scale for value in values),
+    )
+    return options
+
+
 def _particle_label(body_name: str) -> str:
     return body_name
 
@@ -379,6 +409,7 @@ class ConfigVisualizer:
 
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
+        self._scene_bounds: tuple[float, ...] | None = None
         self._missing_shape_geometry: list[str] = []
         self._annotation_label_actors: list[dict[str, Any]] = []
         self._preview_pick_paths: dict[str, str] = {}
@@ -455,6 +486,15 @@ class ConfigVisualizer:
     def annotation_label_actors(self) -> list[dict[str, Any]]:
         """Label actors created by the latest preview population pass."""
         return list(self._annotation_label_actors)
+
+    def _show_grid(self, plotter: Any, color: Any) -> None:
+        """Display scene axes with SI-scaled coordinate labels."""
+        plotter.show_grid(
+            font_size=10,
+            color=color,
+            bold=False,
+            **_axis_display_options(self._scene_bounds),
+        )
 
     def _register_visibility(self, actor: Any, *keys: str) -> None:
         if actor is not None and keys:
@@ -767,7 +807,7 @@ class ConfigVisualizer:
 
         tokens = get_theme()
         plotter.add_axes()
-        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
+        self._show_grid(plotter, tokens.viewport_axis_color)
 
         # Some PyVista legend actors temporarily make their active renderer
         # current. Re-apply the split viewport and backgrounds immediately
@@ -802,7 +842,7 @@ class ConfigVisualizer:
 
         tokens = get_theme()
         plotter.add_axes()
-        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
+        self._show_grid(plotter, tokens.viewport_axis_color)
         self._configure_layout(plotter)
 
     def _configure_layout(self, plotter: Any) -> bool:
@@ -1170,6 +1210,7 @@ class ConfigVisualizer:
         )
 
         config = self.config
+        self._scene_bounds = None
         self._select_subplot(plotter, 0)
         self._annotation_label_actors = []
         self._preview_pick_paths = {}
@@ -1659,6 +1700,7 @@ class ConfigVisualizer:
             _update_scene_bounds(domain_mesh)
 
         final_scene_bounds = tuple(scene_bounds) if scene_bounds is not None else None
+        self._scene_bounds = final_scene_bounds
 
         # --- Oriented-box directional arrow glyphs ---
         if rendered_oriented_boxes:

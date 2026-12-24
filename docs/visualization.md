@@ -45,6 +45,7 @@ sphinxsim preview path/to/config.json --screenshot preview.png
 | Generated / solver particles | Points (optional sphere splats) | Per-body color or active field colormap |
 
 Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when `gravity` is configured.
+The preview coordinate grid labels each axis with an SI length unit chosen for the scene bounds (for example, **mm** for millimetre-scale geometry). Tick values are scaled to that unit and formatted to three significant digits, keeping small coordinate values visible without exposing floating-point noise.
 
 In the Qt-backed shell Preview, desktop session, and Workbench:
 

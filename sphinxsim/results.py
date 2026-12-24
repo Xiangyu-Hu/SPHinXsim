@@ -572,43 +572,68 @@ def read_dat_series(data_dir: str | Path) -> list[TimeSeriesFile]:
     return series_files
 
 
-def draw_dat_series(figure: Any, series_files: Sequence[TimeSeriesFile]) -> None:
+def draw_dat_series(
+    figure: Any,
+    series_files: Sequence[TimeSeriesFile],
+    *,
+    overlay_by_variable: bool = False,
+    theme: str | None = None,
+) -> None:
     """Draw time-series files into a Matplotlib figure without selecting a backend."""
-    background = "#181a1f"
-    axes_background = "#202329"
-    foreground = "#e6e8ec"
-    grid_color = "#454b55"
-    line_colors = (
-        "#66b3ff",
-        "#ffae57",
-        "#66d19e",
-        "#f0797d",
-        "#c59aff",
-        "#ffd166",
-        "#64dfdf",
-    )
+    from sphinxsim.ui.theme import get_theme
+
+    tokens = get_theme(theme)
+    background = tokens.plot_bg
+    axes_background = tokens.plot_axes_bg
+    foreground = tokens.plot_fg
+    grid_color = tokens.plot_grid
+    line_colors = tokens.plot_line_colors
+    plot_groups: list[
+        tuple[str, str, list[tuple[list[float], list[float], str]]]
+    ] = []
+    if overlay_by_variable:
+        by_variable: dict[str, list[tuple[TimeSeriesFile, list[float]]]] = {}
+        for item in series_files:
+            for header, column in item.columns:
+                by_variable.setdefault(header, []).append((item, column))
+        for variable, curves in by_variable.items():
+            plot_groups.append((
+                variable,
+                variable,
+                [(item.times, values, item.name) for item, values in curves],
+            ))
+    else:
+        plot_groups = [
+            (
+                item.name,
+                "Value",
+                [(item.times, column, header) for header, column in item.columns],
+            )
+            for item in series_files
+        ]
+
     figure.clear()
     figure.patch.set_facecolor(background)
-    axes = figure.subplots(len(series_files), 1, sharex=True, squeeze=False)
-    for axis, item in zip(axes[:, 0], series_files):
+    axes = figure.subplots(len(plot_groups), 1, sharex=True, squeeze=False)
+    for axis, (title, ylabel, curves) in zip(axes[:, 0], plot_groups):
         axis.set_facecolor(axes_background)
         axis.tick_params(colors=foreground)
         for spine in axis.spines.values():
             spine.set_color(grid_color)
-        for index, (header, column) in enumerate(item.columns):
+        for index, (times, values, label) in enumerate(curves):
             axis.plot(
-                item.times,
-                column,
-                label=header,
+                times,
+                values,
+                label=label,
                 color=line_colors[index % len(line_colors)],
                 linewidth=1.0,
             )
-        axis.set_title(item.name, color=foreground)
-        axis.set_ylabel("Value", color=foreground)
+        axis.set_title(title, color=foreground)
+        axis.set_ylabel(ylabel, color=foreground)
         axis.grid(True, color=grid_color, alpha=0.65)
         axis.legend(
             loc="best",
-            facecolor="#24272d",
+            facecolor=tokens.plot_legend_bg,
             edgecolor=grid_color,
             labelcolor=foreground,
             framealpha=1.0,
@@ -617,7 +642,12 @@ def draw_dat_series(figure: Any, series_files: Sequence[TimeSeriesFile]) -> None
     figure.tight_layout()
 
 
-def plot_dat_series(data_dir: str | Path, output_path: str | Path) -> dict[str, Any]:
+def plot_dat_series(
+    data_dir: str | Path,
+    output_path: str | Path,
+    *,
+    theme: str | None = None,
+) -> dict[str, Any]:
     """Render saved observer/reduced-quantity .dat files to one PNG with a subplot per file."""
     try:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -636,7 +666,7 @@ def plot_dat_series(data_dir: str | Path, output_path: str | Path) -> dict[str, 
     figure = Figure(figsize=(10, max(3.2, 3.2 * len(series_files))))
     canvas = FigureCanvasAgg(figure)
     try:
-        draw_dat_series(figure, series_files)
+        draw_dat_series(figure, series_files, theme=theme)
         destination.parent.mkdir(parents=True, exist_ok=True)
         canvas.print_figure(destination, dpi=150)
     except OSError as exc:

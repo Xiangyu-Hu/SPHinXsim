@@ -275,21 +275,39 @@ def _legend_entries_for_config(
     return entries
 
 
-def _draw_legend(plotter: Any, entries: list[tuple[str, tuple[float, float, float]]]) -> Any:
+def _draw_legend(
+    plotter: Any,
+    entries: list[tuple[str, tuple[float, float, float]]],
+    *,
+    theme: str | None = None,
+) -> Any:
+    from sphinxsim.ui.theme import get_theme
+
+    tokens = get_theme(theme)
+    remove_legend = getattr(plotter, "remove_legend", None)
+    if callable(remove_legend):
+        try:
+            remove_legend()
+        except Exception:
+            pass
     legend = plotter.add_legend(
         [(label, [int(c * 255) for c in colour], "rectangle") for label, colour in entries],
         size=(0.28, 0.10),
-        bcolor=PREVIEW_SIDEBAR_BACKGROUND,
+        bcolor=tokens.viewport_sidebar_bg,
         border=False,
         loc="upper left",
         background_opacity=0.88,
     )
     if legend is not None:
         try:
+            legend.SetBackgroundColor(*tokens.viewport_sidebar_bg)
+        except Exception:
+            pass
+        try:
             text_property = legend.GetEntryTextProperty()
             text_property.SetFontSize(5)
             text_property.SetBold(False)
-            text_property.SetColor(PREVIEW_TEXT_COLOUR)
+            text_property.SetColor(tokens.viewport_text_color)
         except AttributeError:
             pass
     return legend
@@ -341,6 +359,7 @@ class ConfigVisualizer:
         config_path: Path | None = None,
         off_screen: bool = False,
         output_root: Path | None = None,
+        keep_existing_output: bool = False,
         visibility: dict[str, bool] | None = None,
     ) -> None:
         self.config = config
@@ -356,6 +375,7 @@ class ConfigVisualizer:
         self.particle_visibility = None
         self._particle_actors: dict[str, Any] = {}
         self.output_root = Path(output_root) if output_root is not None else None
+        self.keep_existing_output = keep_existing_output
 
         self._vtp_dir: Path | None = None
         self._shape_bounds_cache: dict[str, Any] | None = None
@@ -743,8 +763,11 @@ class ConfigVisualizer:
             self._ensure_shapes_rendered()
         self._configure_layout(plotter)
         self._configure_default_view(plotter, ndim)
+        from sphinxsim.ui.theme import get_theme
+
+        tokens = get_theme()
         plotter.add_axes()
-        plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
+        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
 
         # Some PyVista legend actors temporarily make their active renderer
         # current. Re-apply the split viewport and backgrounds immediately
@@ -775,27 +798,33 @@ class ConfigVisualizer:
         self._populate_plotter(plotter, vtp_dir, {})
         self._configure_layout(plotter)
         self._configure_default_view(plotter, self._spatial_dim())
+        from sphinxsim.ui.theme import get_theme
+
+        tokens = get_theme()
         plotter.add_axes()
-        plotter.show_grid(font_size=10, color=PREVIEW_AXIS_COLOUR, bold=False)
+        plotter.show_grid(font_size=10, color=tokens.viewport_axis_color, bold=False)
         self._configure_layout(plotter)
 
     def _configure_layout(self, plotter: Any) -> bool:
         """Configure the existing two-renderer preview layout, if available."""
+        from sphinxsim.ui.theme import get_theme
+
+        tokens = get_theme()
         renderers = getattr(plotter, "renderers", None)
         if renderers is None:
             return False
         try:
             if len(renderers) < 2:
-                renderers[0].SetBackground(PREVIEW_MAIN_BACKGROUND)
+                renderers[0].SetBackground(tokens.viewport_main_bg)
                 renderers[0].SetViewport(0.0, 0.0, 1.0, 1.0)
                 plotter.subplot(0, 0)
                 return False
             try:
-                plotter.set_background(PREVIEW_MAIN_BACKGROUND)
+                plotter.set_background(tokens.viewport_main_bg)
             except AttributeError:
                 pass
-            renderers[0].SetBackground(PREVIEW_MAIN_BACKGROUND)
-            renderers[1].SetBackground(PREVIEW_SIDEBAR_BACKGROUND)
+            renderers[0].SetBackground(tokens.viewport_main_bg)
+            renderers[1].SetBackground(tokens.viewport_sidebar_bg)
             renderers[0].SetViewport(0.0, 0.0, PREVIEW_MAIN_VIEWPORT_WIDTH, 1.0)
             renderers[1].SetViewport(PREVIEW_MAIN_VIEWPORT_WIDTH, 0.0, 1.0, 1.0)
             plotter.subplot(0, 0)
@@ -829,9 +858,12 @@ class ConfigVisualizer:
         except TypeError:
             return
 
+        from sphinxsim.ui.theme import get_theme
+
+        tokens = get_theme()
         self._select_subplot(plotter, 1)
         try:
-            renderers[1].SetBackground(PREVIEW_SIDEBAR_BACKGROUND)
+            renderers[1].SetBackground(tokens.viewport_sidebar_bg)
         except (AttributeError, IndexError, TypeError):
             pass
 
@@ -902,7 +934,7 @@ class ConfigVisualizer:
             title,
             position="upper_left",
             font_size=13,
-            color=PREVIEW_TEXT_COLOUR,
+            color=tokens.viewport_text_color,
             font="arial",
             shadow=False,
             name="preview-sidebar-title",
@@ -911,7 +943,7 @@ class ConfigVisualizer:
             "\n\n".join(["", "------------------", "\n".join(lines)]),
             position="upper_left",
             font_size=12,
-            color=PREVIEW_TEXT_COLOUR,
+            color=tokens.viewport_text_color,
             font="courier",
             shadow=False,
             name="preview-sidebar-content",
@@ -1032,6 +1064,7 @@ class ConfigVisualizer:
                         runtime_config_path,
                         vtp_output_dir,
                         self.project_root,
+                        keep_existing=self.keep_existing_output,
                     )
                     raw_bounds = sim_proxy.build_and_generate_particles()
                     self._shape_bounds_cache = (
@@ -1043,7 +1076,9 @@ class ConfigVisualizer:
                     self._particle_runtime_config_path = runtime_config_path
                 else:
                     sim = sph.SPHSimulation(
-                        str(runtime_config_path), str(vtp_output_dir), False
+                        str(runtime_config_path),
+                        str(vtp_output_dir),
+                        self.keep_existing_output,
                     )
                     sim.buildGeometries()
                     sim.generateParticles()
@@ -1165,6 +1200,7 @@ class ConfigVisualizer:
             object_bounds: Any = None,
             visibility_keys: tuple[str, ...] = (),
             movable: bool = True,
+            theme_role: str = "body",
         ) -> None:
             def _deconflict_anchor(anchor: tuple[float, float, float]) -> tuple[float, float, float]:
                 if not occupied_points:
@@ -1254,12 +1290,19 @@ class ConfigVisualizer:
                     normalized_bounds = None
             except (TypeError, ValueError):
                 normalized_bounds = None
+            from sphinxsim.ui.theme import get_theme
+
+            label_bg = (
+                background_color
+                if background_color is not None
+                else get_theme().viewport_label_bg
+            )
             label_options = {
                 "shape": "rounded_rect",
                 "fill_shape": background_opacity is None or background_opacity > 0.0,
-                "shape_color": background_color if background_color is not None else "grey",
+                "shape_color": label_bg,
                 "shape_opacity": background_opacity if background_opacity is not None else 1.0,
-                "background_color": background_color,
+                "background_color": label_bg,
                 "background_opacity": background_opacity,
             }
             actor = plotter.add_point_labels(
@@ -1278,6 +1321,7 @@ class ConfigVisualizer:
                         "text_color": text_color,
                         "visibility_keys": visibility_keys,
                         "label_options": label_options,
+                        "theme_role": theme_role,
                         "config_path": (
                             ".".join(str(part) for part in config_path)
                             if config_path is not None
@@ -1406,10 +1450,15 @@ class ConfigVisualizer:
                     label = (f"{shape.name}: original reference surface\n"
                              f"{direction} offset {abs(thickness):g} [length units]\n"
                              "Applied during particle generation")
+                from sphinxsim.ui.theme import viewport_label_colors
+
+                body_text_color, body_bg_color = viewport_label_colors(None, "body")
                 _add_annotation_label([mesh.center], [label], font_size=9,
-                                      text_color=PREVIEW_TEXT_COLOUR,
+                                      text_color=body_text_color,
+                                      background_color=body_bg_color,
                                       config_path=("geometries", "shapes", shape_index),
-                                      visibility_keys=(shape_visibility_key,))
+                                      visibility_keys=(shape_visibility_key,),
+                                      theme_role="body")
             _update_scene_bounds(mesh)
             try:
                 shape_bounds[shape.name] = tuple(float(value) for value in mesh.bounds)
@@ -1485,14 +1534,19 @@ class ConfigVisualizer:
             _update_scene_bounds(mesh)
             rendered_oriented_boxes.append((box_index, ob, mesh, colour))
             label_text = oriented_box_label(ob, config)
+            from sphinxsim.ui.theme import viewport_label_colors
+
+            box_text_color, box_bg_color = viewport_label_colors(None, "box")
             _add_annotation_label(
                 [mesh.center],
                 [label_text],
                 font_size=7,
-                text_color=(0.45, 0.25, 0.0),
+                text_color=box_text_color,
+                background_color=box_bg_color,
                 visibility_keys=(f"box:{ob.name}",),
                 config_path=("geometries", "oriented_boxes", box_index),
                 object_bounds=mesh.bounds,
+                theme_role="box",
             )
             occupied_points.append(
                 (
@@ -1552,14 +1606,19 @@ class ConfigVisualizer:
                             oriented_box_indices[ob.name],
                         ),
                     )
+                    from sphinxsim.ui.theme import viewport_label_colors
+
+                    c_text_color, c_bg_color = viewport_label_colors(None, "constraint")
                     _add_annotation_label(
                         [mesh.center],
                         [label_text],
                         font_size=7,
-                        text_color=(0.55, 0.20, 0.0),
+                        text_color=c_text_color,
+                        background_color=c_bg_color,
                         visibility_keys=(f"box:{ob.name}", f"shape:{body_name}"),
                         config_path=config_path,
                         object_bounds=mesh.bounds,
+                        theme_role="constraint",
                     )
             else:
                 # No region — try to label at the body shape centroid.
@@ -1567,27 +1626,36 @@ class ConfigVisualizer:
                 if shape is not None:
                     mesh = self._load_shape_mesh(shape, vtp_dir, config)
                     if mesh is not None:
+                        from sphinxsim.ui.theme import viewport_label_colors
+
+                        c_text_color, c_bg_color = viewport_label_colors(None, "constraint")
                         _add_annotation_label(
                             [mesh.center],
                             [label_text],
                             font_size=7,
-                            text_color=(0.55, 0.20, 0.0),
+                            text_color=c_text_color,
+                            background_color=c_bg_color,
                             visibility_keys=(f"shape:{body_name}",),
                             config_path=config_path,
                             object_bounds=mesh.bounds,
+                            theme_role="constraint",
                         )
 
         # --- Domain bounding box ---
+        self._domain_actor = None
         if config.geometries.system_domain is not None:
+            from sphinxsim.ui.theme import get_theme
+
             domain = config.geometries.system_domain
             domain_mesh = _bounds_to_box(domain.lower_bound, domain.upper_bound)
             actor = plotter.add_mesh(
                 domain_mesh,
-                color="white",
+                color=get_theme().viewport_domain_color,
                 opacity=0.10,
                 style="wireframe",
                 line_width=1,
             )
+            self._domain_actor = actor
             _update_scene_bounds(domain_mesh)
 
         final_scene_bounds = tuple(scene_bounds) if scene_bounds is not None else None
@@ -1656,16 +1724,20 @@ class ConfigVisualizer:
                 label=f"Observer: {observer.name}",
             )
             self._register_preview_pick_target(actor, ("observers", observer_index - 1))
+            from sphinxsim.ui.theme import viewport_label_colors
+
+            obs_text_color, obs_bg_color = viewport_label_colors(None, "observer")
             _add_annotation_label(
                 [points[0]],
                 [observer_short_label(observer_index)],
                 font_size=9,
-                text_color=(0.55, 0.0, 0.45),
-                background_color=PREVIEW_SIDEBAR_BACKGROUND,
+                text_color=obs_text_color,
+                background_color=obs_bg_color,
                 background_opacity=0.96,
                 config_path=("observers", observer_index - 1),
                 object_bounds=observer_bounds,
                 movable=False,
+                theme_role="observer",
             )
 
         diagnostics = [f"{name}: {entry.get('message', 'Surface unavailable')}"
@@ -1676,10 +1748,13 @@ class ConfigVisualizer:
                              position="upper_left", font_size=9, color="orange")
 
         # --- Legend ---
+        from sphinxsim.ui.theme import get_theme
+
         legend_entries = _legend_entries_for_config(config, set(particle_vtps))
+        self._legend_entries = legend_entries
         self.legend_actor = _draw_legend(plotter, legend_entries)
         try:
-            plotter.set_background(PREVIEW_MAIN_BACKGROUND)
+            plotter.set_background(get_theme().viewport_main_bg)
         except AttributeError:
             pass
 
@@ -1857,12 +1932,15 @@ class ConfigVisualizer:
         except (AttributeError, TypeError, ValueError):
             gravity_bounds = None
 
+        from sphinxsim.ui.theme import viewport_label_colors
+
+        gravity_text_color, gravity_bg_color = viewport_label_colors(None, "gravity")
         label_options = {
             "shape": "rounded_rect",
             "fill_shape": True,
-            "shape_color": (0.2, 0.2, 0.2),
+            "shape_color": gravity_bg_color,
             "shape_opacity": 0.96,
-            "background_color": (0.2, 0.2, 0.2),
+            "background_color": gravity_bg_color,
             "background_opacity": 0.96,
         }
         try:
@@ -1871,7 +1949,7 @@ class ConfigVisualizer:
                 [g_label],
                 point_size=0,
                 font_size=10,
-                text_color=PREVIEW_GRAVITY_TEXT_COLOUR,
+                text_color=gravity_text_color,
                 always_visible=True,
                 **label_options,
             )
@@ -1882,9 +1960,10 @@ class ConfigVisualizer:
                         "font_size": 10,
                         "points": [label_pos],
                         "labels": [g_label],
-                        "text_color": PREVIEW_GRAVITY_TEXT_COLOUR,
+                        "text_color": gravity_text_color,
                         "label_options": label_options,
-                                               "config_path": "gravity",
+                        "theme_role": "gravity",
+                        "config_path": "gravity",
                         "object_bounds": gravity_bounds,
                     }
                 )

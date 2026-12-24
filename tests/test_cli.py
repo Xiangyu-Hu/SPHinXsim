@@ -146,10 +146,12 @@ def _valid_3d_data() -> dict:
 
 class _FakeSimulation:
     last_output_dir = None
+    last_keep_existing = None
 
     def __init__(self, config_path, output_root=None, keep_existing=True):
         self.config_path = config_path
         self.keep_existing = keep_existing
+        type(self).last_keep_existing = keep_existing
         if output_root is not None:
             self.output_dir = output_root
             type(self).last_output_dir = output_root
@@ -650,7 +652,7 @@ class TestCLIRun:
         if not _has_native_extension():
             pytest.skip("_sphinxsys_core_2d is not available in this environment")
         p = self._write_valid(build_temp_path)
-        rc = main(["run", str(p)])
+        rc = main(["run", str(p), "--trial-root", str(build_temp_path)])
         assert rc == 0
         out = capsys.readouterr().out
         assert "complete" in out.lower()
@@ -664,11 +666,36 @@ class TestCLIRun:
     def test_run_selects_3d_native_module(self, build_temp_path):
         p = self._write_valid_3d(build_temp_path)
         with patch("sphinxsim.cli.load_sphinxsys_core_nd", return_value=_FakeNativeModule) as load_native:
-            rc = main(["run", str(p)])
+            rc = main(
+                ["run", str(p), "--trial-root", str(build_temp_path)]
+            )
 
         assert rc == 0
         load_native.assert_called_once_with(3)
         assert list(build_temp_path.glob("sphinxsim_run_*.json")) == []
+
+    def test_run_uses_workspace_staging_and_records_success(self, build_temp_path):
+        from sphinxsim.runtime.trials import TrialStore
+
+        p = self._write_valid_3d(build_temp_path)
+        with patch("sphinxsim.cli.load_sphinxsys_core_nd", return_value=_FakeNativeModule):
+            assert main(["run", str(p), "--trial-root", str(build_temp_path)]) == 0
+
+        trials = TrialStore(build_temp_path)
+        record = trials.record()
+        assert Path(_FakeSimulation.last_output_dir) == trials.output_root
+        assert _FakeSimulation.last_keep_existing is True
+        assert record is not None
+        assert record["state"] == "succeeded"
+        assert all(
+            not item["path"].startswith(".sphinxsim_run_")
+            for item in record["project"]["files"]
+        )
+        trials.output_directory.mkdir()
+        candidate = trials.candidate(p)
+        assert candidate is not None
+        assert candidate["config_matches"] is True
+        assert candidate["project_matches"] is True
 
     def test_run_write_failure_cleans_temp_config(
         self, build_temp_path, monkeypatch, capsys

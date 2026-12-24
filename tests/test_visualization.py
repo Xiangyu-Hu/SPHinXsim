@@ -2026,7 +2026,15 @@ class TestCLIPreviewCommand:
                 "sphinxsim.visualization.preview.ConfigVisualizer",
                 return_value=fake_visualizer,
             ):
-                rc = main(["preview", str(cfg), "--with-particles"])
+                rc = main(
+                    [
+                        "preview",
+                        str(cfg),
+                        "--with-particles",
+                        "--trial-root",
+                        str(build_temp_path),
+                    ]
+                )
 
         assert rc == 0
         fake_visualizer.preview.assert_called_once_with(
@@ -4741,8 +4749,10 @@ class TestPreviewGravityArrow:
             call for call in plotter.label_calls
             if any("Emitter" in label for label in call["labels"])
         )
+        from sphinxsim.ui.theme import get_theme
+
         assert emitter["fill_shape"]
-        assert emitter["shape_color"] == "grey"
+        assert emitter["shape_color"] == get_theme().viewport_label_bg
         assert emitter["shape_opacity"] == 1.0
         observer = next(
             call for call in plotter.label_calls if call["labels"] == ["Observer 1"]
@@ -4756,6 +4766,7 @@ class TestPreviewGravityArrow:
 
         from sphinxsim.visualization.preview import ConfigVisualizer
         from sphinxsim.visualization.preview_runtime import _ShellPreviewRuntime
+        from sphinxsim.ui.theme import get_theme
 
         config_path = (
             Path(__file__).parent
@@ -4780,8 +4791,9 @@ class TestPreviewGravityArrow:
             )
             actor = entry["actor"]
             mapper = actor.GetMapper()
+            label_bg = get_theme().viewport_label_bg
             assert mapper.GetBackgroundOpacity() == pytest.approx(1.0)
-            assert mapper.GetBackgroundColor() == pytest.approx((0.5, 0.5, 0.5), abs=0.01)
+            assert mapper.GetBackgroundColor() == pytest.approx(label_bg, abs=0.01)
             assert _ShellPreviewRuntime._set_label_font_size(actor, 12)
 
             plotter.view_xy()
@@ -4791,8 +4803,11 @@ class TestPreviewGravityArrow:
             plotter.render()
             hidden = plotter.screenshot(return_img=True)
             changed = np.any(shown != hidden, axis=2)
-            grey = np.all((shown >= 120) & (shown <= 136), axis=2)
-            assert np.any(changed & grey)
+            label_color = np.rint(np.asarray(label_bg) * 255).astype(int)
+            label_background = np.all(
+                np.abs(shown.astype(int) - label_color) <= 8, axis=2
+            )
+            assert np.any(changed & label_background)
 
             actor.SetVisibility(True)
             plotter.render()
@@ -5794,7 +5809,7 @@ def test_shell_workspace_installs_simulation_investigation_and_help_menus(monkey
         assert "No investigation selected" in status_text
 
         top_menus = [action.text() for action in window.menuBar().actions()]
-        assert top_menus == ["Simulation", "Investigation", "Help"]
+        assert top_menus == ["Simulation", "Investigation", "Setting", "Help"]
 
         simulation_menu = window.menuBar().actions()[0].menu()
         assert simulation_menu is not None
@@ -5822,10 +5837,59 @@ def test_shell_workspace_installs_simulation_investigation_and_help_menus(monkey
         assert [
             action.text() for action in simulation_submenus["View"].actions()
         ] == ["Properties", "Fit Model", "Save Screenshot…"]
+        setting_menu = window.menuBar().actions()[2].menu()
+        assert setting_menu is not None
+        assert setting_menu.objectName() == "sphinxsim-menu-setting"
+        theme_menu = setting_menu.actions()[0].menu()
+        assert theme_menu is not None
+        assert [action.text() for action in theme_menu.actions()] == ["Dark", "Light"]
+        setting_labels = [
+            action.text() for action in setting_menu.actions() if not action.isSeparator()
+        ]
+        assert setting_labels == [
+            "Theme",
+            "Properties Panel",
+            "Reset Window Layout",
+            "Reset Settings to Defaults",
+        ]
+        from qtpy import QtCore
+        from sphinxsim.ui import theme as theme_mod
+
+        QtCore.QSettings.setPath(
+            QtCore.QSettings.Format.NativeFormat,
+            QtCore.QSettings.Scope.UserScope,
+            str(tmp_path / "settings"),
+        )
+        previous_theme = theme_mod.get_theme_name()
+        try:
+            theme_menu.actions()[1].trigger()  # Light
+            app.processEvents()
+            assert theme_mod.get_theme_name() == "light"
+            assert theme_mod.LIGHT_THEME.bg in window.styleSheet()
+            assert theme_menu.actions()[1].isChecked()
+            assert not theme_menu.actions()[0].isChecked()
+
+            setting_menu.findChild(
+                QtWidgets.QAction if hasattr(QtWidgets, "QAction") else type(setting_menu.actions()[0]),
+                "sphinxsim-action-setting-reset-defaults",
+            ).trigger()
+            app.processEvents()
+            assert theme_mod.get_theme_name() == "dark"
+            assert theme_mod.DARK_THEME.bg in window.styleSheet()
+            assert theme_menu.actions()[0].isChecked()
+        finally:
+            theme_mod.set_theme(previous_theme)
         investigation_menu = window.menuBar().actions()[1].menu()
         assert investigation_menu is not None
+        return_to_case = next(
+            action
+            for action in investigation_menu.actions()
+            if action.objectName() == "sphinxsim-action-investigation-return-to-case"
+        )
+        return_to_case.trigger()
+        assert investigation_actions == ["return-to-case"]
         investigation_menu.actions()[0].trigger()
-        assert investigation_actions == ["new"]
+        assert investigation_actions == ["return-to-case", "new"]
         runtime.set_workspace_status(
             "investigation", "Investigation: Hull sensitivity | 0 runs"
         )
@@ -5942,7 +6006,7 @@ def test_shell_workspace_time_series_host_updates_menu_action_state(monkeypatch,
         app.processEvents()
         window = runtime.plotter.app_window
         assert [a.text() for a in window.menuBar().actions()] == [
-            "Simulation", "Investigation", "Help"
+            "Simulation", "Investigation", "Setting", "Help"
         ]
         assert not runtime._workspace_menu_actions["save"].isEnabled()
         assert not runtime._workspace_menu_actions["reload"].isEnabled()
@@ -6042,7 +6106,7 @@ def test_bare_shell_opens_visualization_workspace_and_loads_via_file_menu(
             window = rt.plotter.app_window
             assert window.windowTitle() == "SPHinXsim - Simulation Workspace"
             assert [a.text() for a in window.menuBar().actions()] == [
-                "Simulation", "Investigation", "Help"
+                "Simulation", "Investigation", "Setting", "Help"
             ]
             assert not rt._workspace_menu_actions["save"].isEnabled()
             assert rt._json_editor is None

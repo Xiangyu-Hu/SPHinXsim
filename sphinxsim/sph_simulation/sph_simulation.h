@@ -88,6 +88,7 @@ class SPHSimulation
     friend class SolidDynamicsBuilder;
     friend class RecordingBuilder;
     friend class GasPressureLoadBuilder;
+    friend class ImplicitViscosityBuilder;
 #ifdef SPHINXSIM_PROJECT
     friend struct RLProjectAccess;
 #endif

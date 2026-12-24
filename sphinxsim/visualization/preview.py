@@ -524,6 +524,7 @@ class ConfigVisualizer:
             font_size=10,
             color=color,
             bold=False,
+            use_3d_text=False,
             **_axis_display_options(self._scene_bounds),
         )
         self._apply_axes_grid_visibility()

@@ -1536,6 +1536,16 @@ class TestPreviewViewMode:
         assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
         assert kwargs["fmt"] == "%.2g"
 
+    def test_preview_axes_use_screen_space_text(self, fluid_config, tmp_path):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        assert plotter.show_grid.call_args.kwargs["use_3d_text"] is False
+
     def test_preview_axes_preserve_tick_format_for_dambreak_scale(
         self, fluid_config, tmp_path
     ):

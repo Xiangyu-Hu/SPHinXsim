@@ -468,7 +468,10 @@ def render_preview_with_cycles(
     blender_executable: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build C++ geometries (if needed) and export/render a pre-run or live preview via Cycles."""
-    from sphinxsim.visualization.preview import ConfigVisualizer
+    from sphinxsim.visualization.preview import (
+        ConfigVisualizer,
+        print_body_overlap_diagnostics,
+    )
 
     cfg_path = Path(resolved_config_path).resolve()
     proj_root = Path(project_root).resolve()
@@ -487,6 +490,11 @@ def render_preview_with_cycles(
                 active_particles = visualizer._discover_latest_particle_vtps(active_vtp_dir)
         finally:
             visualizer._discard_particle_simulation()
+
+    if active_bounds is not None:
+        visualizer._shape_bounds_cache = active_bounds
+    if scene_state is None:
+        print_body_overlap_diagnostics(visualizer._find_body_overlaps({}))
 
     width, height = parse_resolution(resolution)
     shape_dirs = [active_vtp_dir] if active_vtp_dir is not None else []

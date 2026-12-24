@@ -190,6 +190,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             "configuration": "No configuration loaded",
             "simulation": "Simulation: idle",
             "investigation": "No investigation selected",
+            "geometry": "",
         }
         self._workspace_simulation_state = "Simulation: idle"
         self._workspace_status_timer: Any | None = None
@@ -242,6 +243,7 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             "configuration": "No configuration loaded",
             "simulation": "Simulation: idle",
             "investigation": "No investigation selected",
+            "geometry": "",
         }
         self._workspace_simulation_state = "Simulation: idle"
         self._annotation_ui_state.clear()
@@ -2480,7 +2482,9 @@ class _ShellPreviewRuntime(JsonEditorMixin):
         if section not in self._workspace_status_parts:
             raise ValueError(f"Unknown workspace status section: {section}")
         self._workspace_status_parts[section] = message
-        combined = "   |   ".join(self._workspace_status_parts.values())
+        combined = "   |   ".join(
+            message for message in self._workspace_status_parts.values() if message
+        )
         if combined == self._last_workspace_status_message:
             return
         self._last_workspace_status_message = combined
@@ -3663,6 +3667,17 @@ class _ShellPreviewRuntime(JsonEditorMixin):
             if draw_sidebar is not None:
                 draw_sidebar(self.plotter)
             visualizer._populate_plotter(self.plotter, vtp_dir, latest_particle_vtps)
+            from sphinxsim.visualization.preview import (
+                format_body_overlap_diagnostics,
+                print_body_overlap_diagnostics,
+            )
+
+            overlap_diagnostics = getattr(visualizer, "body_overlap_diagnostics", [])
+            print_body_overlap_diagnostics(overlap_diagnostics)
+            self.set_workspace_status(
+                "geometry",
+                format_body_overlap_diagnostics(overlap_diagnostics),
+            )
             self._preview_visualizer = visualizer
             visualizer.install_visibility_controls(self.plotter)
             if self._particle_visibility is not None:

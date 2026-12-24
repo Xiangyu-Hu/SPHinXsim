@@ -1340,6 +1340,158 @@ class TestSpatialDimensionInference:
 
 
 class TestPreviewViewMode:
+    def test_body_overlap_check_warns_at_or_below_particle_spacing(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (0.96, 1.96, 0.96, 1.96, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics == [
+            {
+                "body_a": "WaterBody",
+                "body_b": "WallBoundary",
+                "overlap": pytest.approx(0.04),
+                "spacing": 0.05,
+                "severity": "warning",
+            }
+        ]
+
+    def test_body_overlap_check_errors_above_particle_spacing(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (0.94, 1.94, 0.94, 1.94, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics[0]["severity"] == "error"
+        assert diagnostics[0]["overlap"] == pytest.approx(0.06)
+
+    def test_body_overlap_check_ignores_touching_boxes_and_2d_z(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, -0.5, 0.5),
+                "WallBoundary": (1.0, 2.0, 0.0, 1.0, -0.5, 0.5),
+            }
+        )
+
+        assert diagnostics == []
+
+    def test_body_overlap_check_ignores_contained_boxes(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 2.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (-0.1, 5.466, -0.1, 5.466, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics == []
+
+    def test_body_overlap_check_derives_spacing_from_characteristic_length(
+        self, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["global_resolution"] = {
+            "characteristic_length_particles": 20
+        }
+        data["characteristic_dimensions"] = [
+            {"value": 2.0, "name": "Length", "hint": "test"}
+        ]
+        config = SimulationConfig(**data)
+        visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
+
+        assert visualizer._particle_spacing({}) == pytest.approx(0.1)
+
+    def test_body_overlap_check_derives_spacing_from_first_shape_size(
+        self, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["global_resolution"] = {"first_shape_size_particles": 20}
+        config = SimulationConfig(**data)
+        visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
+
+        assert visualizer._particle_spacing(
+            {"WaterBody": (0.0, 0.4, 0.0, 0.2, 0.0, 0.0)}
+        ) == pytest.approx(0.02)
+
+    def test_body_overlap_diagnostic_formats_status(self):
+        from sphinxsim.visualization.preview import format_body_overlap_diagnostics
+
+        message = format_body_overlap_diagnostics(
+            [
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Wall",
+                    "overlap": 0.06,
+                    "spacing": 0.05,
+                    "severity": "error",
+                }
+            ]
+        )
+
+        assert "ERROR" in message
+        assert "Fluid / Wall" in message
+        assert "0.06" in message and "0.05" in message
+
+    def test_body_overlap_diagnostics_print_to_stderr_without_changing_result(
+        self, capsys
+    ):
+        from sphinxsim.visualization.preview import print_body_overlap_diagnostics
+
+        print_body_overlap_diagnostics(
+            [
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Wall",
+                    "overlap": 0.06,
+                    "spacing": 0.05,
+                    "severity": "error",
+                },
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Insert",
+                    "overlap": 0.02,
+                    "spacing": 0.05,
+                    "severity": "warning",
+                },
+            ]
+        )
+
+        output = capsys.readouterr()
+        assert "❌ ERROR: Fluid / Wall" in output.err
+        assert "⚠️ WARNING: Fluid / Insert" in output.err
+        assert output.out == ""
+
     def test_preview_axes_scale_small_coordinates_and_add_length_unit(
         self, fluid_config, tmp_path
     ):

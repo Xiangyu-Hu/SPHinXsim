@@ -47,6 +47,16 @@ sphinxsim preview path/to/config.json --screenshot preview.png
 Each shape and oriented box displays an annotation summarizing its material parameters, boundary condition type/speed/pressure, or constraints, and a gravity indicator appears in the lower-left corner when `gravity` is configured.
 The preview coordinate grid labels each axis with an SI length unit chosen for the scene bounds (for example, **mm** for millimetre-scale geometry). Tick values are scaled to that unit and formatted to two significant digits, keeping small coordinate values visible without exposing floating-point noise.
 
+Preview checks the AABBs of each pair of configured bodies, ignoring pairs
+where one box fully contains the other. For other intersecting boxes, it reports
+a warning when the largest shared-axis extent is at most one global particle
+spacing, or an error when it is larger. The diagnostic appears in the preview
+status bar and on CLI stderr; it does not prevent the preview from opening.
+This is a bounding-box check, so overlapping boxes can be reported even when
+the actual body geometries do not intersect. When spacing is derived from a
+characteristic length or first-shape particle count, the configured
+length/count values are used.
+
 In the Qt-backed shell Preview, desktop session, and Workbench:
 
 * Hovering an annotation enlarges it.

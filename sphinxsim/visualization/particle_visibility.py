@@ -84,7 +84,7 @@ _PARTICLE_PALETTES = {
 }
 
 
-def _particle_spacing(mesh: Any, config: Any) -> float:
+def _configured_particle_spacing(config: Any) -> float | None:
     geometries = getattr(config, "geometries", None) if config is not None else None
     global_resolution = (
         getattr(geometries, "global_resolution", None) if geometries is not None else None
@@ -96,6 +96,30 @@ def _particle_spacing(mesh: Any, config: Any) -> float:
     )
     if spacing is not None:
         return float(spacing)
+
+    count = (
+        getattr(global_resolution, "characteristic_length_particles", None)
+        if global_resolution is not None
+        else None
+    )
+    if count is not None:
+        characteristic_length = next(
+            (
+                float(dimension.value)
+                for dimension in (getattr(config, "characteristic_dimensions", None) or ())
+                if getattr(dimension.name, "value", dimension.name) == "Length"
+            ),
+            None,
+        )
+        if characteristic_length is not None:
+            return characteristic_length / int(count)
+    return None
+
+
+def _particle_spacing(mesh: Any, config: Any) -> float:
+    spacing = _configured_particle_spacing(config)
+    if spacing is not None:
+        return spacing
 
     bounds = mesh.bounds
     extents = [abs(float(bounds[i + 1]) - float(bounds[i])) for i in (0, 2, 4)]
@@ -109,16 +133,7 @@ def _particle_spacing(mesh: Any, config: Any) -> float:
 
 def _sphere_splat_radius(mesh: Any, config: Any, body: str | None = None) -> float:
     spacing = _particle_spacing(mesh, config)
-    geometries = getattr(config, "geometries", None) if config is not None else None
-    global_resolution = (
-        getattr(geometries, "global_resolution", None) if geometries is not None else None
-    )
-    configured_spacing = (
-        getattr(global_resolution, "particle_spacing", None)
-        if global_resolution is not None
-        else None
-    )
-    if configured_spacing is not None and body is not None:
+    if _configured_particle_spacing(config) is not None and body is not None:
         generation = getattr(config, "particle_generation", None)
         for body_config in getattr(generation, "bodies", ()):
             if getattr(body_config, "name", None) != body:

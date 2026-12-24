@@ -6,6 +6,7 @@
 #include "fluid_dynamics_builder.h"
 #include "general_continuum.h"
 #include "sphinxsys_entity.h"
+#include "thermal_dynamics_builder.h"
 #include "viscosity.h"
 #include "weakly_compressible_fluid.h"
 
@@ -128,7 +129,7 @@ void MaterialBuilder::addMatterMaterial(
             density, youngs_modulus, poisson_ratio);
         config_manager.addEntity(sph_body.Name() + "NeoHookeanSolid", &material);
         return;
-    }    
+    }
 
     if (type == "j2_plasticity")
     {
@@ -227,7 +228,8 @@ void MaterialBuilder::addOtherMaterialProperties(
 
     if (config.contains("thermal_properties"))
     {
-        addThermalProperties(config_manager, sph_body, config.at("thermal_properties"));
+        ThermalDynamicsBuilder::addThermalProperties(
+            config_manager, sph_body, config.at("thermal_properties"));
     }
 }
 //=================================================================================================//
@@ -247,43 +249,6 @@ void MaterialBuilder::addViscosity(EntityManager &config_manager, SPHBody &sph_b
     }
     auto &viscosity = sph_body.addMaterialProperty<Viscosity>(mu_ref);
     config_manager.addEntity(sph_body.Name() + "Viscosity", &viscosity);
-}
-//=================================================================================================//
-void MaterialBuilder::addThermalProperties(
-    EntityManager &config_manager, SPHBody &sph_body, const json &config)
-{
-    auto &scaling_config = config_manager.getEntity<ScalingConfig>("ScalingConfig");
-    auto &sph_body_config = config_manager.getEntity<SPHBodyConfig>(sph_body.Name());
-    sph_body_config.setHasDynamics();
-
-    Real d_coeff_ref = scaling_config.jsonToReal(
-        config.at("thermal_conductivity"), "ThermalConductivity");
-    Real cv = scaling_config.jsonToReal(
-        config.at("volumetric_heat_capacity"), "VolumetricHeatCapacity");
-
-    auto &diffusion = sph_body.addMaterialProperty<IsotropicDiffusion>(
-        "Temperature", "Temperature", d_coeff_ref, cv);
-    config_manager.addEntity(sph_body.Name() + "ThermalDiffusion", &diffusion);
-
-    auto &boundary_configs = *config_manager.emplaceEntity<ThermalBoundaryConfigs>(sph_body.Name());
-
-    if (config.contains("contact_body"))
-    {
-        for (const auto &contact : config.at("contact_body"))
-        {
-            ThermalBoundaryConfig boundary_config;
-            boundary_config.body_name = contact.at("body_name").get<std::string>();
-            boundary_config.boundary_type = contact.at("thermal_boundary").get<std::string>();
-
-            if (boundary_config.boundary_type == "Robin")
-            {
-                boundary_config.heat_transfer_coefficient = scaling_config.jsonToReal(
-                    contact.at("heat_transfer_coefficient"), "HeatTransferCoefficient");
-            }
-
-            boundary_configs.push_back(boundary_config);
-        }
-    }
 }
 //=================================================================================================//
 Real MaterialBuilder::getWeaklyCompressibleSoundSpeed(EntityManager &config_manager)

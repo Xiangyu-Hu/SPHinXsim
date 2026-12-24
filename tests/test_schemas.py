@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from sphinxsim.config.schemas import (
     DomainConfig, LogLevel, MultiPolygonEntryConfig, PrimitiveConfig,
     ReducedQuantityRecordingConfig, RelaxationBodyConfig, SimulationConfig,
+    ThermalContactConfig,
     TransformConfig, parse_angle_expression,
 )
 
@@ -1945,6 +1946,41 @@ class TestSimulationConfig:
                     }
                 ]
             )
+
+    @pytest.mark.parametrize(
+        ("contact", "expected_value"),
+        [
+            ({"thermal_boundary": "Neumann", "thermal_flux": 2.5}, 2.5),
+            ({"thermal_boundary": "Robin", "thermal_conductivity": 0.01}, 0.01),
+        ],
+    )
+    def test_thermal_contact_accepts_boundary_specific_parameter(self, contact, expected_value):
+        config = ThermalContactConfig.model_validate({"body_name": "WallBoundary", **contact})
+        parameter_name = "thermal_flux" if "thermal_flux" in contact else "thermal_conductivity"
+        assert getattr(config, parameter_name) == pytest.approx(expected_value)
+
+    @pytest.mark.parametrize(
+        ("contact", "error"),
+        [
+            ({"thermal_boundary": "Neumann"}, "requires thermal_flux"),
+            ({"thermal_boundary": "Robin"}, "requires thermal_conductivity"),
+            (
+                {"thermal_boundary": "Dirichlet", "thermal_flux": 1.0},
+                "only supported for Neumann",
+            ),
+            (
+                {"thermal_boundary": "Neumann", "thermal_flux": 1.0, "thermal_conductivity": 1.0},
+                "only supported for Robin",
+            ),
+            (
+                {"thermal_boundary": "Robin", "heat_transfer_coefficient": 1.0},
+                "Extra inputs are not permitted",
+            ),
+        ],
+    )
+    def test_thermal_contact_rejects_invalid_boundary_parameters(self, contact, error):
+        with pytest.raises(ValidationError, match=error):
+            ThermalContactConfig.model_validate({"body_name": "WallBoundary", **contact})
 
     def test_characteristic_dimensions_support_new_base_units(self):
         cfg = _make_minimal_fluid_config(

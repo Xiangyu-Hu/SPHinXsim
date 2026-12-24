@@ -280,6 +280,16 @@ def test_particle_sphere_splat_radius_uses_solid_body_refinement(fluid_config):
     )
 
 
+def test_heat_transfer_sphere_splats_use_shared_characteristic_resolution(heat_config):
+    from sphinxsim.visualization.particle_visibility import _sphere_splat_radius
+
+    fluid_radius = _sphere_splat_radius(SimpleNamespace(), heat_config, "WaterBody")
+    wall_radius = _sphere_splat_radius(SimpleNamespace(), heat_config, "WallBoundary")
+
+    assert fluid_radius == pytest.approx(0.008)
+    assert wall_radius == pytest.approx(fluid_radius)
+
+
 def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_config):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
@@ -1525,6 +1535,16 @@ class TestPreviewViewMode:
         assert kwargs["xtitle"] == "X (m)"
         assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
         assert kwargs["fmt"] == "%.2g"
+
+    def test_preview_axes_use_screen_space_text(self, fluid_config, tmp_path):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        assert plotter.show_grid.call_args.kwargs["use_3d_text"] is False
 
     def test_preview_axes_preserve_tick_format_for_dambreak_scale(
         self, fluid_config, tmp_path

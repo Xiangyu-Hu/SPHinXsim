@@ -715,21 +715,22 @@ class ThermalBoundaryType(str, Enum):
     ROBIN = "Robin"
 
 
-class ThermalPropertiesConfig(BaseModel):
-    thermal_conductivity: Optional[float] = Field(default=None, gt=0)
-    volumetric_heat_capacity: Optional[float] = Field(default=None, gt=0)
-    thermal_boundary: Optional[ThermalBoundaryType] = None
+class ThermalContactConfig(BaseModel):
+    body_name: str
+    thermal_boundary: ThermalBoundaryType
+    heat_transfer_coefficient: Optional[float] = None
 
     @model_validator(mode="after")
-    def _validate_thermal_mode(self) -> "ThermalPropertiesConfig":
-        if self.thermal_boundary is not None:
-            return self
-
-        if self.thermal_conductivity is None or self.volumetric_heat_capacity is None:
-            raise ValueError(
-                "thermal_properties requires thermal_boundary or both thermal_conductivity and volumetric_heat_capacity"
-            )
+    def _validate_thermal_contact(self) -> "ThermalContactConfig":
+        if self.thermal_boundary == ThermalBoundaryType.ROBIN and self.heat_transfer_coefficient is None:
+            raise ValueError("Robin boundary requires heat_transfer_coefficient")
         return self
+
+
+class ThermalPropertiesConfig(BaseModel):
+    thermal_conductivity: float = Field(..., gt=0)
+    volumetric_heat_capacity: float = Field(..., gt=0)
+    contact_body: List[ThermalContactConfig] = Field(default_factory=list)
 
 
 class MultiSpeciesPhaseMaterialConfig(BaseModel):

@@ -34,17 +34,18 @@
 namespace SPH
 {
 class RealBody;
+struct ThermalBoundaryConfig;
 
 class ThermalDynamicsBuilder
 {
-  public:
+public:
     // currently only support isotropic diffusion between fluid and solid bodies
     static void buildThermalDynamicsIfPresent(SPHSimulation &sim, MainMethods &main_methods);
 
-  private:
+private:
     template <class DiffusionDynamicsType, class DiffusionType, class ContactRelationType>
     static void buildThermalBoundaryCondition(
-        const std::string &boundary_type, DiffusionDynamicsType &diffusion_dynamics, 
+        const ThermalBoundaryConfig &boundary_config, DiffusionDynamicsType &diffusion_dynamics,
         DiffusionType &diffusion, ContactRelationType &contact_relation);
 };
 } // namespace SPH

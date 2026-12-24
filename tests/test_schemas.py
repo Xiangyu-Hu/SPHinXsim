@@ -1815,8 +1815,9 @@ class TestSimulationConfig:
         assert thermal.thermal_conductivity > 0.0
         assert thermal.volumetric_heat_capacity == pytest.approx(expected_heat_capacity)
         assert thermal.volumetric_heat_capacity > 0.0
-        assert cfg.solid_bodies[0].material.thermal_properties is not None
-        assert cfg.solid_bodies[0].material.thermal_properties.thermal_boundary.value == "Dirichlet"
+        assert len(thermal.contact_body) == 1
+        assert thermal.contact_body[0].body_name == "WallBoundary"
+        assert thermal.contact_body[0].thermal_boundary.value == "Dirichlet"
         assert len(cfg.initial_conditions) == 2
         assert cfg.initial_conditions[0].body_name == "WallBoundary"
         assert cfg.initial_conditions[0].assignments[0].variable.real_type == "Temperature"
@@ -1929,7 +1930,7 @@ class TestSimulationConfig:
         assert thermal.volumetric_heat_capacity == pytest.approx(4181.3)
 
     def test_fluid_material_rejects_incomplete_thermal_properties(self):
-        with pytest.raises(ValidationError, match="thermal_properties requires"):
+        with pytest.raises(ValidationError, match="volumetric_heat_capacity"):
             _make_minimal_fluid_config(
                 fluid_bodies=[
                     {
@@ -1944,25 +1945,6 @@ class TestSimulationConfig:
                     }
                 ]
             )
-
-    def test_solid_material_accepts_thermal_boundary_mode(self):
-        cfg = _make_minimal_fluid_config(
-            solid_bodies=[
-                {
-                    "name": "WallBoundary",
-                    "material": {
-                        "type": "rigid_body",
-                        "thermal_properties": {
-                            "thermal_boundary": "Dirichlet",
-                        },
-                    },
-                }
-            ]
-        )
-        thermal = cfg.solid_bodies[0].material.thermal_properties
-        assert thermal is not None
-        assert thermal.thermal_boundary is not None
-        assert thermal.thermal_boundary.value == "Dirichlet"
 
     def test_characteristic_dimensions_support_new_base_units(self):
         cfg = _make_minimal_fluid_config(

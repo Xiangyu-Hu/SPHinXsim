@@ -258,6 +258,8 @@ std::optional<UnitMetrics> ScalingConfig::findUnitMetrics(const std::string &uni
         return UnitMetrics{1, 1, -3, -1, 0, 0, 0};
     if (unit_name == "VolumetricHeatCapacity")
         return UnitMetrics{-1, 1, -2, -1, 0, 0, 0};
+    if (unit_name == "HeatTransferCoefficient")
+        return UnitMetrics{0, 1, -3, -1, 0, 0, 0};
     if (unit_name == "Energy")
         return UnitMetrics{2, 1, -2, 0, 0, 0, 0};
 

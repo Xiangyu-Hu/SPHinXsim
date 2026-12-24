@@ -44,21 +44,16 @@ void ThermalDynamicsBuilder::buildThermalDynamicsIfPresent(
                     DiffusionRelaxationCK, RungeKutta2ndStage, IsotropicDiffusion, LinearCorrectionCK>(
                     inner_relation, &diffusion);
 
-            auto &solid_bodies_config = config_manager.getEntity<SPHBodiesConfig>("SolidBodiesConfig");
-            for (const auto &sb_tgt : solid_bodies_config)
+            auto &boundary_configs = config_manager.getEntity<ThermalBoundaryConfigs>(body_name);
+            for (const auto &boundary_config : boundary_configs)
             {
-                std::string target_body_name = sb_tgt->name_;
-                if (config_manager.hasEntity<ThermalBoundaryConfig>(target_body_name))
-                {
-                    auto &bd_config = config_manager.getEntity<ThermalBoundaryConfig>(target_body_name);
-                    auto &contact_relation = sph_system.getRelationByName<
-                        Contact<Relation<FluidBody, SolidBody>>>(body_name + target_body_name);
+                auto &contact_relation = sph_system.getRelationByName<
+                    Contact<Relation<FluidBody, SolidBody>>>(body_name + boundary_config.body_name);
 
-                    buildThermalBoundaryCondition(
-                        bd_config.boundary_type, runge_kutta_1st_stage, diffusion, contact_relation);
-                    buildThermalBoundaryCondition(
-                        bd_config.boundary_type, runge_kutta_2nd_stage, diffusion, contact_relation);
-                }
+                buildThermalBoundaryCondition(
+                    boundary_config, runge_kutta_1st_stage, diffusion, contact_relation);
+                buildThermalBoundaryCondition(
+                    boundary_config, runge_kutta_2nd_stage, diffusion, contact_relation);
             }
 
             all_runge_kutta_1st_stage.add(&runge_kutta_1st_stage);

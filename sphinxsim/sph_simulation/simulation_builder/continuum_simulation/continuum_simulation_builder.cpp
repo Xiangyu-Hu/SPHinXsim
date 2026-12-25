@@ -155,6 +155,11 @@ void ContinuumSimulationBuilder::buildSimulation(SPHSimulation &sim, const json 
                 simulation_pipeline.run_hooks(SimulationHookPoint::PositionConstraint);
                 time_stepper.incrementIterationStep();
 
+                if (time_stepper.isObservationStep())
+                {
+                    simulation_pipeline.run_hooks(SimulationHookPoint::Observation);
+                }
+
                 if (state_recording_trigger())
                 {
                     body_state_recorder.writeToFile();

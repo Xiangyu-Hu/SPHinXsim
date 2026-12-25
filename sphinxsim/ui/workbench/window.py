@@ -501,13 +501,15 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
 
     def _preview_finished(self, code, status):
         from sphinxsim.config.schemas import SimulationConfig
+        from sphinxsim.results import ResultCatalog
+        from sphinxsim.visualization.live_particles import refresh_particle_actors
         from sphinxsim.visualization.preview import (
             ConfigVisualizer,
             _body_colour,
+            format_body_overlap_diagnostics,
             proxy_observer_names,
         )
-        from sphinxsim.visualization.live_particles import refresh_particle_actors
-        from sphinxsim.results import ResultCatalog
+
         snapshot, output = self.preview_state
         if not self.preview_requested:
             return
@@ -547,7 +549,10 @@ class WorkbenchWindow(QtWidgets.QMainWindow):
             self.preview_dimension = dimension
             self._set_display("Draft preview • " + Path(snapshot["config_path"]).name)
             self.plotter.render()
-            self.statusBar().showMessage("Preview ready.")
+            overlap_status = format_body_overlap_diagnostics(
+                visualizer.body_overlap_diagnostics
+            )
+            self.statusBar().showMessage(overlap_status or "Preview ready.")
         except (ValueError, OSError, RuntimeError) as exc:
             self._error(exc)
 

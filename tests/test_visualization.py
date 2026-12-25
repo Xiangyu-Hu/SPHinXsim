@@ -280,6 +280,16 @@ def test_particle_sphere_splat_radius_uses_solid_body_refinement(fluid_config):
     )
 
 
+def test_heat_transfer_sphere_splats_use_shared_characteristic_resolution(heat_config):
+    from sphinxsim.visualization.particle_visibility import _sphere_splat_radius
+
+    fluid_radius = _sphere_splat_radius(SimpleNamespace(), heat_config, "WaterBody")
+    wall_radius = _sphere_splat_radius(SimpleNamespace(), heat_config, "WallBoundary")
+
+    assert fluid_radius == pytest.approx(0.008)
+    assert wall_radius == pytest.approx(fluid_radius)
+
+
 def test_particle_clipping_is_independent_and_survives_actor_replacement(fluid_config):
     pv = pytest.importorskip("pyvista")
     np = pytest.importorskip("numpy")
@@ -1340,6 +1350,233 @@ class TestSpatialDimensionInference:
 
 
 class TestPreviewViewMode:
+    def test_body_overlap_check_warns_at_or_below_particle_spacing(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (0.96, 1.96, 0.96, 1.96, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics == [
+            {
+                "body_a": "WaterBody",
+                "body_b": "WallBoundary",
+                "overlap": pytest.approx(0.04),
+                "spacing": 0.05,
+                "severity": "warning",
+            }
+        ]
+
+    def test_body_overlap_check_errors_above_particle_spacing(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (0.94, 1.94, 0.94, 1.94, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics[0]["severity"] == "error"
+        assert diagnostics[0]["overlap"] == pytest.approx(0.06)
+
+    def test_body_overlap_check_ignores_touching_boxes_and_2d_z(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 1.0, 0.0, 1.0, -0.5, 0.5),
+                "WallBoundary": (1.0, 2.0, 0.0, 1.0, -0.5, 0.5),
+            }
+        )
+
+        assert diagnostics == []
+
+    def test_body_overlap_check_ignores_contained_boxes(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+
+        diagnostics = visualizer._find_body_overlaps(
+            {
+                "WaterBody": (0.0, 2.0, 0.0, 1.0, 0.0, 0.0),
+                "WallBoundary": (-0.1, 5.466, -0.1, 5.466, 0.0, 0.0),
+            }
+        )
+
+        assert diagnostics == []
+
+    def test_body_overlap_check_derives_spacing_from_characteristic_length(
+        self, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["global_resolution"] = {
+            "characteristic_length_particles": 20
+        }
+        data["characteristic_dimensions"] = [
+            {"value": 2.0, "name": "Length", "hint": "test"}
+        ]
+        config = SimulationConfig(**data)
+        visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
+
+        assert visualizer._particle_spacing({}) == pytest.approx(0.1)
+
+    def test_body_overlap_check_derives_spacing_from_first_shape_size(
+        self, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        data = _minimal_fluid_config()
+        data["geometries"]["global_resolution"] = {"first_shape_size_particles": 20}
+        config = SimulationConfig(**data)
+        visualizer = ConfigVisualizer(config, tmp_path, off_screen=True)
+
+        assert visualizer._particle_spacing(
+            {"WaterBody": (0.0, 0.4, 0.0, 0.2, 0.0, 0.0)}
+        ) == pytest.approx(0.02)
+
+    def test_body_overlap_diagnostic_formats_status(self):
+        from sphinxsim.visualization.preview import format_body_overlap_diagnostics
+
+        message = format_body_overlap_diagnostics(
+            [
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Wall",
+                    "overlap": 0.06,
+                    "spacing": 0.05,
+                    "severity": "error",
+                }
+            ]
+        )
+
+        assert "ERROR" in message
+        assert "Fluid / Wall" in message
+        assert "0.06" in message and "0.05" in message
+
+    def test_body_overlap_diagnostics_print_to_stderr_without_changing_result(
+        self, capsys
+    ):
+        from sphinxsim.visualization.preview import print_body_overlap_diagnostics
+
+        print_body_overlap_diagnostics(
+            [
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Wall",
+                    "overlap": 0.06,
+                    "spacing": 0.05,
+                    "severity": "error",
+                },
+                {
+                    "body_a": "Fluid",
+                    "body_b": "Insert",
+                    "overlap": 0.02,
+                    "spacing": 0.05,
+                    "severity": "warning",
+                },
+            ]
+        )
+
+        output = capsys.readouterr()
+        assert "❌ ERROR: Fluid / Wall" in output.err
+        assert "⚠️ WARNING: Fluid / Insert" in output.err
+        assert output.out == ""
+
+    def test_preview_axes_scale_small_coordinates_and_add_length_unit(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.002, 0.002, -0.001, 0.001, -0.0005, 0.0005)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (mm)"
+        assert kwargs["ytitle"] == "Y (mm)"
+        assert kwargs["ztitle"] == "Z (mm)"
+        assert kwargs["axes_ranges"] == pytest.approx((-2, 2, -1, 1, -0.5, 0.5))
+        assert kwargs["fmt"] == "%.2g"
+
+    def test_preview_axes_keep_meter_scale_for_meter_sized_scene(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.5, 0.5, -0.25, 0.25, -0.1, 0.1)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (m)"
+        assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
+        assert kwargs["fmt"] == "%.2g"
+
+    def test_preview_axes_use_screen_space_text(self, fluid_config, tmp_path):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        assert plotter.show_grid.call_args.kwargs["use_3d_text"] is False
+
+    def test_preview_axes_preserve_tick_format_for_dambreak_scale(
+        self, fluid_config, tmp_path
+    ):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        visualizer._scene_bounds = (-0.099999999, 5.366, -0.1, 2.0, -0.1, 0.5)
+        plotter = MagicMock()
+
+        visualizer._show_grid(plotter, (0.5, 0.5, 0.5))
+
+        kwargs = plotter.show_grid.call_args.kwargs
+        assert kwargs["xtitle"] == "X (m)"
+        assert kwargs["axes_ranges"] == pytest.approx(visualizer._scene_bounds)
+        assert kwargs["fmt"] == "%.2g"
+
+    def test_axes_grid_visibility_controls_both_actors(self, fluid_config, tmp_path):
+        from sphinxsim.visualization.preview import ConfigVisualizer
+
+        visualizer = ConfigVisualizer(fluid_config, tmp_path, off_screen=True)
+        axes_actor = MagicMock()
+        grid_actor = MagicMock()
+        visualizer._axes_actor = axes_actor
+        visualizer._grid_actor = grid_actor
+
+        visualizer.set_visibility("axes:grid", False)
+
+        assert visualizer.visibility["axes:grid"] is False
+        axes_actor.SetVisibility.assert_called_with(False)
+        grid_actor.SetVisibility.assert_called_with(False)
+
     def test_2d_default_view_uses_orthographic_xy(self, fluid_config, tmp_path):
         from sphinxsim.visualization.preview import ConfigVisualizer
 
@@ -1723,11 +1960,13 @@ class TestPreviewGeneratedParticles:
             "WallBoundary",
         }
         assert viz._visibility_items == {
+            "axes:grid": "Axes and grid",
             "surface:WaterBody": "Body geometry: WaterBody",
             "surface:WallBoundary": "Body geometry: WallBoundary",
             "box:Inlet": "Region: Inlet",
         }
         assert visibility == {
+            "axes:grid": True,
             "shape:WaterBody": True,
             "shape:WallBoundary": True,
             "surface:WaterBody": False,

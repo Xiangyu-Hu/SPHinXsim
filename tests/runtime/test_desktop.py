@@ -1619,6 +1619,9 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
             app.processEvents()
 
         key = "box:InspectionRegion"
+        toggle("axes:grid")
+        assert not visualizer._axes_actor.GetVisibility()
+        assert not visualizer._grid_actor.GetVisibility()
         toggle(key)
         actors = [actor for actor, keys in visualizer._visibility_actors if key in keys]
         assert len(actors) >= 2  # Region surface and its annotation disappear together.
@@ -1630,6 +1633,8 @@ def test_native_visibility_controls_hide_regions_and_labels_and_preserve_refresh
         camera = np.array(list(plotter.camera_position))
         assert runtime.show_or_update(config, resolved_config_path=path, with_particles=False, force=True) == 0
         refreshed = runtime._preview_visualizer
+        assert not refreshed._axes_actor.GetVisibility()
+        assert not refreshed._grid_actor.GetVisibility()
         for hidden in (key, "shape:Wall"):
             assert not any(actor.GetVisibility() for actor, keys in refreshed._visibility_actors if hidden in keys)
         np.testing.assert_allclose(list(plotter.camera_position), camera)

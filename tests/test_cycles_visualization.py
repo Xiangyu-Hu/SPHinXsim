@@ -37,6 +37,7 @@ from sphinxsim.visualization.cycles_overlay import composite_scientific_overlay
 from sphinxsim.visualization.cycles_runner import (
     find_blender_executable,
     parse_resolution,
+    render_preview_with_cycles,
     render_results_with_cycles,
 )
 
@@ -1400,6 +1401,57 @@ def test_preview_dock_render_menu_preserves_simulation_lifecycle_menu(tmp_path: 
     scene_spec = json.loads(Path(exported["scene_file"]).read_text(encoding="utf-8"))
     assert scene_spec["camera"]["ortho_scale"] == pytest.approx(1.5)
     main_win.close()
+
+
+def test_cycles_preview_reports_body_overlap_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from sphinxsim.visualization import cycles_runner, preview
+
+    class FakeVisualizer:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            self._shape_bounds_cache = None
+
+        def _spatial_dim(self) -> int:
+            return 2
+
+        def _find_body_overlaps(self, _shape_bounds: dict[str, Any]) -> list[dict[str, Any]]:
+            assert self._shape_bounds_cache == {
+                "WaterBody": ([0.0, 0.0], [1.0, 1.0]),
+            }
+            return [
+                {
+                    "severity": "warning",
+                    "body_a": "WaterBody",
+                    "body_b": "WallBoundary",
+                    "overlap": 0.1,
+                    "spacing": 0.2,
+                }
+            ]
+
+    def fake_export(_config: Any, bundle_dir: Path, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "bundle_dir": str(bundle_dir),
+            "scene_file": str(bundle_dir / "scene.json"),
+            "bodies_rendered": [],
+            "meshes_exported": 0,
+        }
+
+    monkeypatch.setattr(preview, "ConfigVisualizer", FakeVisualizer)
+    monkeypatch.setattr(cycles_runner, "export_cycles_scene_bundle", fake_export)
+
+    result = render_preview_with_cycles(
+        object(),
+        tmp_path / "case.json",
+        project_root=tmp_path,
+        shape_bounds={"WaterBody": ([0.0, 0.0], [1.0, 1.0])},
+        save_bundle=tmp_path / "bundle",
+    )
+
+    assert result["renderer"] == "cycles"
+    assert "WaterBody / WallBoundary overlap 0.1 length units" in capsys.readouterr().err
 
 
 def test_find_blender_resolves_snap_launcher(monkeypatch: pytest.MonkeyPatch) -> None:

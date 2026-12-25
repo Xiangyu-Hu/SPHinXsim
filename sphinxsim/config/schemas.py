@@ -716,14 +716,23 @@ class ThermalBoundaryType(str, Enum):
 
 
 class ThermalContactConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     body_name: str
     thermal_boundary: ThermalBoundaryType
-    heat_transfer_coefficient: Optional[float] = None
+    thermal_flux: Optional[float] = None
+    thermal_conductivity: Optional[float] = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _validate_thermal_contact(self) -> "ThermalContactConfig":
-        if self.thermal_boundary == ThermalBoundaryType.ROBIN and self.heat_transfer_coefficient is None:
-            raise ValueError("Robin boundary requires heat_transfer_coefficient")
+        if self.thermal_boundary == ThermalBoundaryType.NEUMANN and self.thermal_flux is None:
+            raise ValueError("Neumann boundary requires thermal_flux")
+        if self.thermal_boundary == ThermalBoundaryType.ROBIN and self.thermal_conductivity is None:
+            raise ValueError("Robin boundary requires thermal_conductivity")
+        if self.thermal_boundary != ThermalBoundaryType.NEUMANN and self.thermal_flux is not None:
+            raise ValueError("thermal_flux is only supported for Neumann boundaries")
+        if self.thermal_boundary != ThermalBoundaryType.ROBIN and self.thermal_conductivity is not None:
+            raise ValueError("thermal_conductivity is only supported for Robin boundaries")
         return self
 
 

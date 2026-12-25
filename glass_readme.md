@@ -363,9 +363,10 @@ Tips:
 
 ## Checks
 
-Measured on upstream `main` at `e9dab46f` (22 December 2026). After updating to `1581cc7b` (24 December 2026),
-the three example cases were run again, once each. The time to cavity area 2 stayed within about 3 %, the neck
-movement was 0.088, 0.132 and 0.0009, and the SPHinXsim test suite passes.
+Measured on upstream `main` at `e9dab46f` (22 December 2026) and repeated after each update, last on `e8971df0`
+(25 December 2026). The time to cavity area 2 stays within about 4 %, and the SPHinXsim test suite passes. The
+neck movement varies most at Re 5: 0.074 to 0.097 in five runs. At Re 0.1 it is 0.132 to 0.137, and with the
+cold finish 0.0008 to 0.0009.
 
 **Viscosity against an exact solution.** A fluid column slides down between two no-slip walls. Its exact
 mean speed is known (gW²/(12ν) once steady, for wall distance W and kinematic viscosity ν = μ/ρ), so the

@@ -73,15 +73,10 @@ until it fills the mould.
 Expected result: the bubble grows from the pocket, rises towards the top of the mould, and leaves a
 hollow parison. With the cold finish, the neck glass stays in place and the bubble starts to grow later.
 
-![Two identical runs of each Re 0.1 case: final shape, bubble growth and neck glass movement](examples/glass_counter_blow/expected_result_Re0.1.png)
-
-*Two identical runs of each Re 0.1 case (iso = 1100 °C everywhere, 800C = cold finish). Blue: glass
-surface loaded by the gas. Yellow: cold, stiff glass.*
-
 > **At Re 0.1 the shape of the upper bubble is not repeatable.** The initial particle positions differ
 > slightly from run to run, and small differences grow during the blow, most likely because the wall
 > stretches fastest where it is already thinnest. Bubble growth and neck movement repeat well, but the
-> wall thickness does not. In one of the two 1100 °C runs above, the bubble broke through to the mould
+> wall thickness does not. In one of two identical 1100 °C runs, the bubble broke through to the mould
 > wall. Compare averages over several runs, not the shape of a single run. The Re 5 runs all gave nearly
 > the same shape.
 
@@ -433,7 +428,7 @@ the glass that starts in the finish (neck ring).
 | `sphinxsim/sph_simulation/simulation_builder/fluid_simulation/fluid_simulation_builder.cpp` | calls the two builders |
 | `sphinxsim/sph_simulation/sph_simulation.h` | friend declarations for the two builders |
 | `sphinxsim/config/schemas.py` | the two config blocks and their validation |
-| `examples/glass_counter_blow/` | new: example cases, `make_pvd.py` and the result figure |
+| `examples/glass_counter_blow/` | new: example cases and `make_pvd.py` |
 
 ## Next steps
 

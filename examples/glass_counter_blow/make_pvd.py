@@ -1,10 +1,4 @@
-"""Write ParaView .pvd files so a run opens as one animation with the correct time.
-
-SPHinXsim writes one <Body>_<time x 1e6>.vtp file per frame, e.g. GlassBody_0002500000.vtp is
-t = 2.5. This script writes one <Body>.pvd next to them, which lists all frames of that body.
-
-Usage: python make_pvd.py <run folder>
-"""
+"""Write one ParaView .pvd file per body. Usage: python make_pvd.py <run folder>"""
 import re
 import sys
 from pathlib import Path
@@ -18,7 +12,7 @@ if (folder / "output").is_dir():
 frames = {}
 for file in folder.glob("*.vtp"):
     match = re.fullmatch(r"(.+)_(\d+)", file.stem)
-    # skip particle relaxation steps (<Body>_ite_<n>.vtp) and internal probe files (__*)
+    # skip relaxation and internal files
     if match and not match[1].endswith("_ite") and not match[1].startswith("__"):
         frames.setdefault(match[1], []).append((int(match[2]) * 1e-6, file.name))
 if not frames:

@@ -28,7 +28,7 @@ namespace
 constexpr size_t max_iterations = 1000;
 constexpr size_t report_interval = 5000; // solves
 
-/** Linked cells for finding all points within one cell size of a position. */
+/** Cell list for neighbor search. */
 class LinkedCells
 {
   public:
@@ -45,7 +45,7 @@ class LinkedCells
         for (size_t i = 0; i != n; ++i)
         {
             Cell c = cellOf(points[i]);
-            if (!inside(c)) // e.g. wall particles far away from the fluid
+            if (!inside(c))
                 continue;
             size_t key = index(c);
             next_[i] = head_[key];
@@ -132,7 +132,7 @@ ImplicitViscosity::ImplicitViscosity(
     if (tolerance_ <= 0.0 || tolerance_ >= 1.0)
         throw std::runtime_error("implicit_viscosities: solver_tolerance must be between 0 and 1.");
 
-    particles_.addEvolvingVariable<Vecd>(dv_last_solution_); // keeps its order when particles are sorted
+    particles_.addEvolvingVariable<Vecd>(dv_last_solution_);
     particles_.addEvolvingVariable<Real>(dv_viscosity_);
     particles_.addVariableToWrite<Real>(dv_viscosity_);
 
@@ -178,7 +178,7 @@ void ImplicitViscosity::initialize()
         for (size_t i = 0; i != n; ++i)
         {
             Real t = law_.T_default;
-            for (const TemperatureBox &box : law_.boxes) // later boxes override earlier ones
+            for (const TemperatureBox &box : law_.boxes)
             {
                 bool inside = true;
                 for (int d = 0; d != Vecd::RowsAtCompileTime; ++d)
@@ -235,13 +235,13 @@ void ImplicitViscosity::buildMatrix()
         lower = lower.cwiseMin(pos[i]);
         upper = upper.cwiseMax(pos[i]);
     }
-    lower -= Vecd::Constant(cutoff_radius_); // wall neighbours lie at most this far outside
+    lower -= Vecd::Constant(cutoff_radius_);
     upper += Vecd::Constant(cutoff_radius_);
 
     const Real cutoff_sq = cutoff_radius_ * cutoff_radius_;
     auto is_neighbor = [&](Real r2)
     { return r2 < cutoff_sq && r2 > TinyReal; };
-    auto pair_weight = [&](Real r2) // -|r| dW / (r^2 + 0.01 h^2) >= 0
+    auto pair_weight = [&](Real r2)
     {
         Real r = std::sqrt(r2);
         return std::max(-r * kernel_gradient_(r) / (r2 + Real(0.01) * smoothing_length_sq_), Real(0));
@@ -270,7 +270,7 @@ void ImplicitViscosity::buildMatrix()
             if (!is_neighbor(r2))
                 return;
             Real mu_ij = 2.0 * (mu[i] * mu[j]) / (mu[i] + mu[j]);
-            Real w = 2.0 * mu_ij * pair_weight(r2) * (Vol[i] * Vol[j]); // symmetric in i and j
+            Real w = 2.0 * mu_ij * pair_weight(r2) * (Vol[i] * Vol[j]);
             column_[entry] = static_cast<UnsignedInt>(j);
             weight_[entry++] = w;
             diagonal_[i] += w; }); });
@@ -291,21 +291,21 @@ void ImplicitViscosity::buildMatrix()
 //=================================================================================================//
 size_t ImplicitViscosity::solve(Real dt)
 {
-    // Conjugate gradients for A x = m v*, with A = diag(m) + dt K and K the viscous coupling matrix.
+    // conjugate gradients with diagonal preconditioner
     const size_t n = particles_.TotalRealParticles();
     const IndexRange all(0, n);
     const Real *mass = dv_mass_->Data();
-    Vecd *vel = dv_vel_->Data();         // v* on entry, the solution on exit
-    Vecd *x = dv_last_solution_->Data(); // the flow changes little per step: start from the previous solution
+    Vecd *vel = dv_vel_->Data();
+    Vecd *x = dv_last_solution_->Data();
     residual_.resize(n);
     direction_.resize(n);
     product_.resize(n);
 
-    auto sum = [&](const auto &term) // over all particles
+    auto sum = [&](const auto &term)
     { return particle_reduce(ParallelPolicy(), all, Real(0), std::plus<Real>(), term); };
     auto diagonal = [&](size_t i)
     { return mass[i] + dt * diagonal_[i]; };
-    auto apply = [&](const auto &u, size_t i) -> Vecd // row i of A u
+    auto apply = [&](const auto &u, size_t i) -> Vecd
     {
         Vecd coupled = Vecd::Zero();
         for (size_t entry = row_begin_[i]; entry != row_begin_[i + 1]; ++entry)
@@ -313,8 +313,7 @@ size_t ImplicitViscosity::solve(Real dt)
         return diagonal(i) * u[i] - dt * coupled;
     };
 
-    // The residual is a leftover force impulse. Compare it with the impulse of pressure and body
-    // forces in this step, m (v* - v_last), so that tolerance_ is the relative error of the force balance.
+    // tolerance relative to the impulse of the other forces in this step
     const Real impulse_sq = sum([&](size_t i)
                                 { return (mass[i] * (vel[i] - x[i])).squaredNorm(); });
     const Real round_off_sq = sum([&](size_t i)
@@ -448,11 +447,10 @@ void ImplicitViscosityBuilder::buildImplicitViscositiesIfPresent(SPHSimulation &
         sim.getInitializationPipeline().insert_hook(
             InitializationHookPoint::AfterInitialCondition, [viscosity]()
             { viscosity->initialize(); });
-        // particles move only in the advection step: rebuild the matrix and mu(T) after it
         sim.getSimulationPipeline().insert_hook(
             SimulationHookPoint::AfterLinearCorrectionMatrix, [viscosity]()
             { viscosity->markConfigurationChanged(); });
-        // between the acoustic half steps: velocity already holds pressure and prior forces
+        // called between the two acoustic half steps
         sim.getSimulationPipeline().insert_hook(
             SimulationHookPoint::BoundaryCondition, [viscosity, &time_stepper]()
             { viscosity->exec(time_stepper.getGlobalTimeStepSize()); });

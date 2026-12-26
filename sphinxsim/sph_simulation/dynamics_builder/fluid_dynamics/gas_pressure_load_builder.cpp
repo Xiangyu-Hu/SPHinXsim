@@ -89,13 +89,11 @@ void GasCavityPressureLoad::exec()
 
     if (p != 0.0)
     {
-        // ---------------------------------------------------------------
-        // Gather all points (loaded body first, then contact bodies).
-        // ---------------------------------------------------------------
+        // all particles, loaded body first
         struct Point
         {
             Vecd x;
-            long index; // >= 0: loaded-body particle index, -1: contact particle
+            long index; // -1 for contact particles
         };
         StdVec<Point> points;
         points.reserve(n);
@@ -142,9 +140,7 @@ void GasCavityPressureLoad::exec()
             return c;
         };
 
-        // ---------------------------------------------------------------
-        // 1. Occupancy: a cell is matter if any particle covers its centre.
-        // ---------------------------------------------------------------
+        // cells covered by particles
         StdVec<unsigned char> occupied(static_cast<size_t>(nx * ny), 0);
         const long r = static_cast<long>(std::ceil(cover_radius_ / cell_size_));
         const Real cover2 = cover_radius_ * cover_radius_;
@@ -161,16 +157,14 @@ void GasCavityPressureLoad::exec()
                 }
         }
 
-        // ---------------------------------------------------------------
-        // 2. Flood fill the blown cavity from the ports (4-connectivity).
-        // ---------------------------------------------------------------
+        // flood fill from the ports
         StdVec<unsigned char> cavity(static_cast<size_t>(nx * ny), 0);
         std::deque<long> queue;
         for (const Vecd &port : ports_)
         {
             long ci, cj;
             cell_of(port, ci, cj);
-            // the port may sit just inside a covered rim: search a small ring for void
+            // nearest empty cell, the port itself may be covered
             bool seeded = false;
             for (long ring = 0; ring <= r + 2 && !seeded; ++ring)
                 for (long di = -ring; di <= ring && !seeded; ++di)
@@ -208,9 +202,7 @@ void GasCavityPressureLoad::exec()
             }
         }
 
-        // ---------------------------------------------------------------
-        // 3. Buckets for nearest-particle search (bucket size 2 dp).
-        // ---------------------------------------------------------------
+        // buckets for nearest particle search
         const Real bucket = 2.0 * spacing_;
         const long bx = static_cast<long>(std::ceil((hi[0] - lo[0]) / bucket)) + 1;
         const long by = static_cast<long>(std::ceil((hi[1] - lo[1]) / bucket)) + 1;
@@ -246,9 +238,7 @@ void GasCavityPressureLoad::exec()
             return best;
         };
 
-        // ---------------------------------------------------------------
-        // 4. Face tractions: p * face_length * n, n from gas into matter.
-        // ---------------------------------------------------------------
+        // pressure force on the cavity faces
         for (long ci = 0; ci != nx; ++ci)
             for (long cj = 0; cj != ny; ++cj)
             {
@@ -275,7 +265,7 @@ void GasCavityPressureLoad::exec()
             }
     }
 
-    // incremental update of the force prior (same scheme as ForcePriorCK)
+    // same as in ForcePriorCK
     for (size_t i = 0; i != n; ++i)
     {
         force_prior[i] += gas_force[i] - previous[i];

@@ -1,27 +1,8 @@
 /**
  * @file    gas_pressure_load_builder.h
- * @brief   Uniform gas-pressure traction on the free surface of a fluid body
- *          that faces a gas cavity connected to an inlet port.
- * @details Implements the free-surface condition n.sigma.n = -p_gas(t),
- *          t.sigma.n = 0 (gas pressure assumed spatially uniform inside the
- *          blown cavity, zero elsewhere). The gas is not modelled with particles.
- *
- *          Each advection step:
- *          1. the domain is rasterised on a fine grid; cells covered by any
- *             particle of the loaded body or of the contact (wall) bodies are
- *             "occupied", the rest are "void";
- *          2. the blown cavity is the set of void cells flood-filled from the
- *             port positions (gas only reaches where it is connected to the inlet,
- *             so the vented side of the glass stays at zero pressure);
- *          3. every face between a cavity cell and an occupied cell carries the
- *             force p_gas(t) * face_length * n (n pointing from gas into matter),
- *             assigned to the nearest particle; only loaded-body particles keep it.
- *          The resulting force is added to "ForcePrior" incrementally
- *          (same current/previous scheme as ForcePriorCK), and written to
- *          "GasPressureForce" for output.
- *          For a closed cavity the forces sum to the exact p * (area vector),
- *          so the net load is consistent with the continuous traction.
- *          Host-memory implementation (CPU builds only). 2D only at present.
+ * @brief   Uniform gas pressure on the free surface of a fluid body (2D, CPU only).
+ * @details The gas cavity is flood-filled from the ports on a background grid. Each
+ *          face between cavity and body adds p * length * normal to ForcePrior.
  */
 #ifndef GAS_PRESSURE_LOAD_BUILDER_H
 #define GAS_PRESSURE_LOAD_BUILDER_H

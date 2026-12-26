@@ -1118,10 +1118,7 @@ class FluidBoundaryConditionConfig(BaseModel):
 
 
 class GasPressureLoadConfig(BaseModel):
-    """Uniform gas pressure p(t) applied as a normal traction on the free surface of
-    a fluid body wherever it faces the gas cavity connected to one of the ports.
-    The cavity is found by flood fill through empty space, so surfaces facing other
-    (vented) voids stay at zero pressure. 2D only."""
+    """Gas pressure on the surface of a fluid body facing the cavity at the ports (2D)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1151,7 +1148,7 @@ class GasPressureLoadConfig(BaseModel):
 
 
 class TemperatureBoxConfig(BaseModel):
-    """Axis-aligned box of prescribed initial temperature."""
+    """Box with its own initial temperature."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1169,8 +1166,7 @@ class TemperatureBoxConfig(BaseModel):
 
 
 class InitialTemperatureFieldConfig(BaseModel):
-    """Prescribed initial temperature: a default value, overridden inside boxes
-    (later boxes override earlier ones)."""
+    """Default initial temperature, overridden by boxes (the last one wins)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1179,8 +1175,7 @@ class InitialTemperatureFieldConfig(BaseModel):
 
 
 class TemperatureDependenceConfig(BaseModel):
-    """Vogel-Fulcher-Tammann viscosity: log10(mu / mu_ref) = B/(T - T0) - B/(T_ref - T0).
-    mu_ref is the body's reference viscosity, taken at reference_temperature."""
+    """VFT law: log10(mu / mu_ref) = B / (T - T0) - B / (T_ref - T0)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1199,9 +1194,7 @@ class TemperatureDependenceConfig(BaseModel):
 
 
 class ImplicitViscosityConfig(BaseModel):
-    """Implicit (backward Euler, unconditionally stable) viscous step for a very viscous
-    fluid body, with optional temperature-dependent viscosity. Replaces the explicit
-    material viscosity of that body (which must then be omitted)."""
+    """Implicit viscous step for a fluid body, used instead of its material viscosity."""
 
     model_config = ConfigDict(extra="forbid")
 

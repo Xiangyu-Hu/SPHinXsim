@@ -114,8 +114,11 @@ MainBodyStatesRecording &RecordingBuilder::getBodyStatesRecording(
     return *dynamic_cast<MainBodyStatesRecording *>(body_states_recording);
 }
 //=================================================================================================//
+namespace
+{
+// internal linkage: not visible outside this TU
 template <class LocalReduceMethodType, typename... Args>
-static auto &addReducedQuantityRecorder(
+auto &addReducedQuantityRecorder(
     MainMethods &main_methods, Real physical_scaling_ref,
     const std::string &recording_name, Args &&...args)
 {
@@ -127,6 +130,7 @@ static auto &addReducedQuantityRecorder(
         recorder.setQuantityName(recording_name);
     return recorder;
 }
+} // namespace
 //=================================================================================================//
 void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
     SPHSimulation &sim, MainMethods &main_methods, const json &config)
@@ -176,7 +180,8 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
         {
             throw std::runtime_error(
                 "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
-                "unsupported target: " + target);
+                "unsupported target: " +
+                target);
         }
     };
 
@@ -218,7 +223,8 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
             {
                 throw std::runtime_error(
                     "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
-                    "unsupported quantity: " + quantity);
+                    "unsupported quantity: " +
+                    quantity);
             }
 
             RealBody &body = sph_system.getBodyByName<RealBody>(body_name);
@@ -251,13 +257,12 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                 const Real variable_scaling_ref = scaling_config.getScalingRef(variable, false);
 
                 for_each_target(entry, body, [&](auto &identifier)
-                {
+                                {
                     using Identifier = std::decay_t<decltype(identifier)>;
                     auto &recorder = addReducedQuantityRecorder<
                         QuantityAverage<Real, Identifier>>(
                         main_methods, variable_scaling_ref, name, identifier, variable);
-                    reduce_io.add(&recorder);
-                });
+                    reduce_io.add(&recorder); });
             }
             else if (quantity == "AverageVecd")
             {
@@ -265,13 +270,12 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                 const Real variable_scaling_ref = scaling_config.getScalingRef(variable, false);
 
                 for_each_target(entry, body, [&](auto &identifier)
-                {
+                                {
                     using Identifier = std::decay_t<decltype(identifier)>;
                     auto &recorder = addReducedQuantityRecorder<
                         QuantityAverage<Vecd, Identifier>>(
                         main_methods, variable_scaling_ref, name, identifier, variable);
-                    reduce_io.add(&recorder);
-                });
+                    reduce_io.add(&recorder); });
             }
             else if (quantity == "UpperFrontInAxisDirection")
             {
@@ -279,19 +283,19 @@ void RecordingBuilder::buildReducedQuantityRecordingIfPresent(
                 const Real position_scaling_ref = scaling_config.getScalingRef("Position");
 
                 for_each_target(entry, body, [&](auto &identifier)
-                {
+                                {
                     using Identifier = std::decay_t<decltype(identifier)>;
                     auto &recorder = addReducedQuantityRecorder<
                         UpperFrontInAxisDirectionCK<Identifier>>(
                         main_methods, position_scaling_ref, name, identifier, name, axis);
-                    reduce_io.add(&recorder);
-                });
+                    reduce_io.add(&recorder); });
             }
             else
             {
                 throw std::runtime_error(
                     "RecordingBuilder::buildReducedQuantityRecordingIfPresent: "
-                    "unsupported quantity: " + quantity);
+                    "unsupported quantity: " +
+                    quantity);
             }
         }
     }

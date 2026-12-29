@@ -367,6 +367,8 @@ def _oriented_box_bc_summary(bc: "FluidBoundaryConditionConfig") -> str:
         parts.append(f"target_speed={float(bc.target_speed):g} m/s")
     if bc.velocity is not None:
         parts.append(f"max_speed={float(bc.velocity.max_speed):g} m/s")
+    if bc.flow_rate is not None:
+        parts.append(f"flow_rate={float(bc.flow_rate):g} m^3/s")
     if bc.temperature is not None:
         parts.append(f"T={float(bc.temperature):g}")
     return ", ".join(parts)

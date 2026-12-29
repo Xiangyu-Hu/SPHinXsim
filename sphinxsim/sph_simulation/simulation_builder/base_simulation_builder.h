@@ -53,6 +53,7 @@ using SequenceMethods = ParticleMethodContainer<SequencedPolicy>;
 enum class SimulationHookPoint
 {
     BeforeMainPhysicalTimeStep,
+    PrepareBoundaryCondition,
     BoundaryCondition,
     CouplingSynchronization,
     PositionConstraint,

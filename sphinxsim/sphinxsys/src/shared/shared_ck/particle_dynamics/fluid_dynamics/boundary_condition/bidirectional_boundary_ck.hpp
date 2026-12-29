@@ -11,6 +11,52 @@ namespace SPH
 namespace fluid_dynamics
 {
 //=================================================================================================//
+template <typename DataType>
+BufferAxisAverageCK<DataType>::BufferAxisAverageCK(
+    OrientedBoxByCell &oriented_box_part, const std::string &variable_name)
+    : BaseDynamicsType(oriented_box_part, variable_name),
+      sv_oriented_box_(oriented_box_part.svOrientedBox()),
+      sv_buffer_axis_average_(this->particles_->template registerSingleVariable<Real>(
+          "BufferAxis" + variable_name + "Average" + oriented_box_part.PartIDName())),
+      dv_pos_(this->particles_->template getVariableByName<Vecd>("Position")),
+      transform_(&oriented_box_part.getOrientedBox().getTransform()),
+      axis_(oriented_box_part.getOrientedBox().ReferenceAxis())
+{
+    this->quantity_name_ = sv_buffer_axis_average_->Name();
+}
+//=================================================================================================//
+template <typename DataType>
+BufferAxisAverageCK<DataType>::FinishDynamics::FinishDynamics(BufferAxisAverageCK &encloser)
+    : sv_buffer_axis_average_(encloser.sv_buffer_axis_average_),
+      transform_(encloser.transform_),
+      axis_(encloser.axis_) {}
+//=================================================================================================//
+template <typename DataType>
+Real BufferAxisAverageCK<DataType>::FinishDynamics::Result(const Sample<DataType> &reduced_value)
+{
+    DataType average = reduced_value.first / reduced_value.second;
+    Real buffer_average = BufferAverage(average);
+    sv_buffer_axis_average_->setValue(buffer_average);
+    return buffer_average;
+}
+//=================================================================================================//
+template <typename DataType>
+template <class ExecutionPolicy, class EncloserType>
+BufferAxisAverageCK<DataType>::ReduceKernel::
+    ReduceKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+    : BaseDynamicsType::ReduceKernel(ex_policy, encloser),
+      zero_sample_(ZeroData<Sample<DataType>>::value),
+      oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
+      pos_(encloser.dv_pos_->DelegatedData(ex_policy)) {}
+//=================================================================================================//
+template <typename DataType>
+Sample<DataType> BufferAxisAverageCK<DataType>::ReduceKernel::reduce(size_t index_i, Real dt)
+{
+    return oriented_box_->checkContain(pos_[index_i])
+               ? BaseDynamicsType::ReduceKernel::reduce(index_i, dt)
+               : zero_sample_;
+}
+//=================================================================================================//
 template <class ExecutionPolicy, class EncloserType>
 BufferIndicationCK::UpdateKernel::
     UpdateKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
@@ -32,7 +78,7 @@ BufferInflowInjectionCK<ConditionType>::
     BufferInflowInjectionCK(OrientedBoxByCell &oriented_box_part, Args &&...args)
     : BaseLocalDynamics<OrientedBoxByCell>(oriented_box_part),
       fluid_(DynamicCast<FluidType>(this, sph_body_->getMatterMaterial())),
-      condition_method_(this->particles_, std::forward<Args>(args)...),
+      condition_method_(this->particles_, oriented_box_part, std::forward<Args>(args)...),
       sv_oriented_box_(oriented_box_part.svOrientedBox()),
       sv_total_real_particles_(this->particles_->svTotalRealParticles()),
       spawn_real_particle_method_(this->particles_),
@@ -126,7 +172,7 @@ PressureVelocityCondition<KernelCorrectionType, ConditionType>::
       BaseStateCondition(this->particles_),
       sv_oriented_box_(oriented_box_part.svOrientedBox()),
       kernel_correction_method_(this->particles_),
-      condition_method_(this->particles_, std::forward<Args>(args)...),
+      condition_method_(this->particles_, oriented_box_part, std::forward<Args>(args)...),
       sv_physical_time_(this->sph_system_->template getSystemVariableByName<Real>("PhysicalTime")),
       dv_kernel_gradient_integral_(this->particles_->template getVariableByName<Vecd>("KernelGradientIntegral")) {}
 //=================================================================================================//

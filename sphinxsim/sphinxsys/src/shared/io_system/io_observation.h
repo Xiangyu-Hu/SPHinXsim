@@ -33,6 +33,8 @@
 #include "general_interpolation.h"
 #include "io_plt.hpp"
 
+#include <type_traits>
+
 namespace SPH
 {
 
@@ -201,18 +203,24 @@ class SingleVariableRecording : public BaseQuantityRecording
 
     virtual void writeToFile(size_t iteration_step = 0) override
     {
+        DataType physical_quantity = variable_->getValue();
+        if constexpr (std::is_arithmetic_v<DataType> || std::is_same_v<DataType, Vecd>)
+        {
+            physical_quantity *= variable_->getScalingRef();
+        }
+
         if (!header_written_)
         {
             std::ofstream out_file(filefullpath_output_.c_str(), std::ios::out);
             out_file << "\"run_time\"" << "   ";
-            plt_engine_.writeAQuantityHeader(out_file, variable_->getValue(), quantity_name_);
+            plt_engine_.writeAQuantityHeader(out_file, physical_quantity, quantity_name_);
             out_file << "\n";
             out_file.close();
             header_written_ = true;
         }
         std::ofstream out_file(filefullpath_output_.c_str(), std::ios::app);
-        out_file << sv_physical_time_->getValue() << "   ";
-        plt_engine_.writeAQuantity(out_file, variable_->getValue());
+        out_file << sv_physical_time_->getValueWithScalingRef() << "   ";
+        plt_engine_.writeAQuantity(out_file, physical_quantity);
         out_file << "\n";
         out_file.close();
     };

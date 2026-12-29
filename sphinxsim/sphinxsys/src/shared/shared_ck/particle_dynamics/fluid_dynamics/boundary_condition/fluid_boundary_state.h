@@ -34,6 +34,7 @@
 #include "weakly_compressible_fluid.h"
 namespace SPH
 {
+class OrientedBoxByCell;
 
 class BaseStateCondition
 {
@@ -68,7 +69,7 @@ class PressurePrescribed
 {
   public:
     typedef FluidType Fluid;
-    PressurePrescribed(BaseParticles *particles, Real target_pressure)
+    PressurePrescribed(BaseParticles *particles, OrientedBoxByCell &oriented_box_part, Real target_pressure)
         : target_pressure_(target_pressure) {};
 
     class ComputingKernel

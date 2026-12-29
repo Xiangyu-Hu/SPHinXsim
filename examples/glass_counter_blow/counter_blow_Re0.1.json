@@ -1,0 +1,185 @@
+{
+  "characteristic_dimensions": [
+    {
+      "value": 1.0,
+      "name": "Length",
+      "hint": "geometries.primitives[name=MouldBlock].upper_bound"
+    },
+    {
+      "value": 1.0,
+      "name": "Gravity",
+      "hint": "gravity"
+    },
+    {
+      "value": 1.0,
+      "name": "Density",
+      "hint": "fluid_bodies[name=GlassBody].material.density"
+    }
+  ],
+  "simulation_type": "fluid_dynamics",
+  "geometries": {
+    "global_resolution": {
+      "particle_spacing": 0.025
+    },
+    "primitives": [
+      {
+        "name": "MouldBlock",
+        "type": "bounding_box",
+        "lower_bound": [-1.125, -0.125],
+        "upper_bound": [1.125, 5.125]
+      },
+      {
+        "name": "PlungerStub",
+        "type": "bounding_box",
+        "lower_bound": [-0.2, -0.125],
+        "upper_bound": [0.2, 0.1]
+      },
+      {
+        "name": "PlungerPocket",
+        "type": "bounding_box",
+        "lower_bound": [-0.2, -0.125],
+        "upper_bound": [0.2, 0.45]
+      }
+    ],
+    "shapes": [
+      {
+        "name": "GlassBody",
+        "type": "multipolygon",
+        "polygons": [
+          {
+            "operation": "union",
+            "type": "clockwise_points",
+            "points": [[-0.45, 0.0], [-0.45, 0.8], [-1.0, 1.5], [-1.0, 2.9851548245743675], [1.0, 2.9851548245743675], [1.0, 1.5], [0.45, 0.8], [0.45, 0.0], [-0.45, 0.0]]
+          },
+          {
+            "operation": "subtraction",
+            "type": "bounding_box",
+            "primitive": "PlungerPocket"
+          }
+        ]
+      },
+      {
+        "name": "BlankMould",
+        "type": "multipolygon",
+        "polygons": [
+          {
+            "operation": "union",
+            "type": "bounding_box",
+            "primitive": "MouldBlock"
+          },
+          {
+            "operation": "subtraction",
+            "type": "clockwise_points",
+            "points": [[-0.45, 0.0], [-0.45, 0.8], [-1.0, 1.5], [-1.0, 5.0], [1.0, 5.0], [1.0, 1.5], [0.45, 0.8], [0.45, 0.0], [-0.45, 0.0]]
+          },
+          {
+            "operation": "union",
+            "type": "bounding_box",
+            "primitive": "PlungerStub"
+          }
+        ]
+      }
+    ]
+  },
+  "particle_generation": {
+    "bodies": [
+      {
+        "name": "GlassBody",
+        "relaxation": {
+          "level_set": {}
+        }
+      },
+      {
+        "name": "BlankMould",
+        "solid_body": {},
+        "relaxation": {
+          "level_set": {}
+        }
+      }
+    ],
+    "relaxation_parameters": {
+      "total_iterations": 1000
+    }
+  },
+  "fluid_bodies": [
+    {
+      "name": "GlassBody",
+      "material": {
+        "type": "weakly_compressible_fluid",
+        "density": 1.0
+      }
+    }
+  ],
+  "implicit_viscosities": [
+    {
+      "body_name": "GlassBody",
+      "Reynolds_number": 0.1,
+      "wall_bodies": [
+        "BlankMould"
+      ]
+    }
+  ],
+  "solid_bodies": [
+    {
+      "name": "BlankMould",
+      "material": {
+        "type": "rigid_body"
+      }
+    }
+  ],
+  "gas_pressure_loads": [
+    {
+      "body_name": "GlassBody",
+      "contact_bodies": [
+        "BlankMould"
+      ],
+      "ports": [[0.0, 0.275]],
+      "pressure_history": [[0.0, 0.0], [0.5, 0.0], [1.0, 60.0]],
+      "report_interval": 50
+    }
+  ],
+  "gravity": [0.0, -1.0],
+  "observers": [
+    {
+      "name": "AxisObserver",
+      "observed_body": "GlassBody",
+      "variable": {
+        "real_type": "Pressure"
+      },
+      "positions": [[0.0, 0.55], [0.0, 1.5], [0.6, 1.5]]
+    }
+  ],
+  "extra_state_recording": [
+    {
+      "name": "GlassBody",
+      "variables": [
+        {
+          "real_type": [
+            "Pressure"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BlankMould",
+      "variables": [
+        {
+          "vector_type": [
+            "NormalDirection"
+          ]
+        }
+      ]
+    }
+  ],
+  "solver_parameters": {
+    "end_time": 6.0,
+    "output_interval": 0.1,
+    "screen_interval": 200,
+    "fluid_dynamics": {
+      "acoustic_cfl": 0.6,
+      "advection_cfl": 0.25,
+      "max_velocity_factor": 10.0,
+      "particle_sort_frequency": 100
+    }
+  }
+}

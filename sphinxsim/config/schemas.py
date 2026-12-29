@@ -1117,6 +1117,101 @@ class FluidBoundaryConditionConfig(BaseModel):
         return self
 
 
+class GasPressureLoadConfig(BaseModel):
+    """Gas pressure on the surface of a fluid body facing the cavity at the ports (2D)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body_name: str = Field(..., min_length=1)
+    contact_bodies: List[str] = Field(default_factory=list)
+    ports: List[List[float]] = Field(..., min_length=1)
+    pressure_history: List[List[float]] = Field(..., min_length=1)
+    cell_size_ratio: float = Field(default=0.5, gt=0)
+    cover_radius_ratio: float = Field(default=0.9, gt=0)
+    report_interval: int = Field(default=100, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_gas_pressure_load(self) -> "GasPressureLoadConfig":
+        for port in self.ports:
+            if len(port) != 2:
+                raise ValueError("gas_pressure_loads ports must be 2D points")
+        times = []
+        for row in self.pressure_history:
+            if len(row) != 2:
+                raise ValueError("gas_pressure_loads pressure_history rows must be [time, pressure]")
+            times.append(row[0])
+        if any(b < a for a, b in zip(times, times[1:])):
+            raise ValueError("gas_pressure_loads pressure_history times must be non-decreasing")
+        if self.cover_radius_ratio <= 0.5 * self.cell_size_ratio:
+            raise ValueError("gas_pressure_loads cover_radius_ratio must exceed half of cell_size_ratio")
+        return self
+
+
+class TemperatureBoxConfig(BaseModel):
+    """Box with its own initial temperature."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lower_bound: List[float] = Field(..., min_length=2, max_length=3)
+    upper_bound: List[float] = Field(..., min_length=2, max_length=3)
+    temperature: float
+
+    @model_validator(mode="after")
+    def _validate_box(self) -> "TemperatureBoxConfig":
+        if len(self.lower_bound) != len(self.upper_bound):
+            raise ValueError("temperature box bounds must have the same dimension")
+        if any(lo > hi for lo, hi in zip(self.lower_bound, self.upper_bound)):
+            raise ValueError("temperature box lower_bound must not exceed upper_bound")
+        return self
+
+
+class InitialTemperatureFieldConfig(BaseModel):
+    """Default initial temperature, overridden by boxes (the last one wins)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default: float
+    boxes: List[TemperatureBoxConfig] = Field(default_factory=list)
+
+
+class TemperatureDependenceConfig(BaseModel):
+    """VFT law: log10(mu / mu_ref) = B / (T - T0) - B / (T_ref - T0)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    law: Literal["vogel_fulcher_tammann"] = "vogel_fulcher_tammann"
+    B: float = Field(..., gt=0)
+    T0: float
+    reference_temperature: float
+    max_viscosity_ratio: float = Field(default=1.0e6, ge=1.0)
+    initial_temperature: InitialTemperatureFieldConfig
+
+    @model_validator(mode="after")
+    def _validate_vft(self) -> "TemperatureDependenceConfig":
+        if self.reference_temperature <= self.T0:
+            raise ValueError("temperature_dependence reference_temperature must exceed T0")
+        return self
+
+
+class ImplicitViscosityConfig(BaseModel):
+    """Implicit viscous step for a fluid body, used instead of its material viscosity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body_name: str = Field(..., min_length=1)
+    Reynolds_number: Optional[float] = Field(default=None, gt=0)
+    viscosity: Optional[float] = Field(default=None, gt=0)
+    wall_bodies: List[str] = Field(default_factory=list)
+    solver_tolerance: float = Field(default=1.0e-4, gt=0, lt=1)
+    temperature_dependence: Optional[TemperatureDependenceConfig] = None
+
+    @model_validator(mode="after")
+    def _validate_reference(self) -> "ImplicitViscosityConfig":
+        if (self.Reynolds_number is None) == (self.viscosity is None):
+            raise ValueError("implicit_viscosities needs exactly one of Reynolds_number or viscosity")
+        return self
+
+
 class InitialConditionAssignmentConfig(BaseModel):
     region: Optional[str] = None
     variable: VariableConfig
@@ -1246,6 +1341,8 @@ class SimulationConfig(BaseModel):
     startup_acceleration: Optional[StartupAccelerationConfig] = None
     observers: List[ObserverConfig] = Field(default_factory=list)
     fluid_boundary_conditions: List[FluidBoundaryConditionConfig] = Field(default_factory=list)
+    gas_pressure_loads: List[GasPressureLoadConfig] = Field(default_factory=list)
+    implicit_viscosities: List[ImplicitViscosityConfig] = Field(default_factory=list)
     extra_constraints: List[ExtraConstraintConfig] = Field(default_factory=list)
     initial_conditions: List[InitialConditionConfig] = Field(default_factory=list)
     extra_state_recording: List[ExtraStateRecordingConfig] = Field(default_factory=list)
@@ -1468,6 +1565,31 @@ class SimulationConfig(BaseModel):
                 raise ValueError("gravity and startup_acceleration cannot be combined")
             if self.startup_acceleration.body_name not in fluid_names:
                 raise ValueError("startup_acceleration body_name must reference an existing fluid body")
+        all_body_names = fluid_names | {b.name for b in self.solid_bodies} | {b.name for b in self.continuum_bodies}
+        for load in self.gas_pressure_loads:
+            if self.simulation_type != SimulationType.FLUID_DYNAMICS:
+                raise ValueError("gas_pressure_loads requires fluid_dynamics simulation")
+            if load.body_name not in fluid_names:
+                raise ValueError("gas_pressure_loads body_name must reference an existing fluid body")
+            for name in load.contact_bodies:
+                if name not in all_body_names:
+                    raise ValueError(f"gas_pressure_loads contact body '{name}' does not exist")
+        seen_implicit_bodies = set()
+        for entry in self.implicit_viscosities:
+            if self.simulation_type != SimulationType.FLUID_DYNAMICS:
+                raise ValueError("implicit_viscosities requires fluid_dynamics simulation")
+            if entry.body_name not in fluid_names:
+                raise ValueError("implicit_viscosities body_name must reference an existing fluid body")
+            if entry.body_name in seen_implicit_bodies:
+                raise ValueError(f"implicit_viscosities lists body '{entry.body_name}' twice")
+            seen_implicit_bodies.add(entry.body_name)
+            if fluid_body_map[entry.body_name].material.viscosity is not None:
+                raise ValueError(
+                    f"fluid body '{entry.body_name}' has implicit_viscosities: remove its material viscosity"
+                )
+            for name in entry.wall_bodies:
+                if name not in all_body_names:
+                    raise ValueError(f"implicit_viscosities wall body '{name}' does not exist")
         for bc in self.fluid_boundary_conditions:
             if bc.body_name not in fluid_names:
                 raise ValueError("fluid_boundary_conditions body_name must reference an existing fluid body")
